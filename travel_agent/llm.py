@@ -1,12 +1,9 @@
-"""DeepSeek 官方 API 调用（OpenAI 兼容格式），开启 strict 工具模式。
+"""大模型调用（OpenAI 兼容格式）：DeepSeek 云端 / 本地 Ollama 可切换。
 
-【关键修复】
-1. strict 工具模式必须显式设置 parallel_tool_calls=false（OpenAI/DeepSeek 规范要求），
-   否则 API 会返回 400 错误："Missing parameter: parallel_tool_calls is required when strict mode is enabled"，
-   导致所有工具调用失败、Agent永远无法完成规划。
-2. 端点从 /beta 改为主端点（strict模式已在正式版支持，beta端点已废弃）。
-3. 增加 session 连接复用、更稳的重试逻辑、超时放宽。
-4. strict 模式不支持时优雅降级为普通模式。
+- DeepSeek：strict 工具模式（/beta 端点），服务端拒绝结构化参数时自动降级重试。
+- Ollama  ：本地 /v1 兼容端点，自动剥离 strict，不需要密钥。
+
+后端由 config.LLM_PROVIDER 决定，取值 deepseek / ollama / auto（见 config.py）。
 """
 from __future__ import annotations
 
@@ -15,44 +12,25 @@ import time
 from typing import Any
 
 import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
 
 from . import config
 
 
 class LLMError(RuntimeError):
-    """模型调用失败（网络 / 配额 / Key 缺失）。"""
+    """模型调用失败（网络 / 配额 / 密钥缺失 / 本地服务未启动）。"""
 
 
 # strict 模式的真实生效情况：账号不支持时会被自动降级，预检脚本据此提示
 STRICT_STATUS: dict[str, Any] = {"downgraded": False, "reason": ""}
 
-# 全局复用 Session，开启连接池与 HTTP 层重试（只对连接超时/5xx生效，不覆盖业务重试）
-_session: requests.Session | None = None
 
-
-def _get_session() -> requests.Session:
-    global _session
-    if _session is None:
-        _session = requests.Session()
-        retry = Retry(
-            total=config.HTTP_RETRIES,
-            connect=config.HTTP_RETRIES,
-            read=0,  # 读超时不自动重试，避免重复发送大请求
-            backoff_factor=1,
-            status_forcelist=(500, 502, 503, 504, 429),
-            allowed_methods=frozenset(["POST", "GET"]),
-            respect_retry_after_header=True,
-        )
-        adapter = HTTPAdapter(max_retries=retry, pool_connections=4, pool_maxsize=8)
-        _session.mount("https://", adapter)
-        _session.mount("http://", adapter)
-    return _session
+def _has_strict(tools: list[dict[str, Any]] | None) -> bool:
+    """判断当前 tools 里是否还带着 strict 字段。"""
+    return any("strict" in (tool.get("function") or {}) for tool in (tools or []))
 
 
 def _strip_strict(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """账号不支持 strict 时自动降级为普通 tools 模式（移除 strict 字段）。"""
+    """去掉 tools 里的 strict 字段：账号不支持或换本地 Ollama 时降级用。"""
     cloned = copy.deepcopy(tools)
     for tool in cloned:
         tool.get("function", {}).pop("strict", None)
@@ -65,116 +43,84 @@ def chat(
     temperature: float = 0.2,
     max_tokens: int | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """返回 (assistant message, usage)。失败重试，最终抛 LLMError。"""
-    if not config.DEEPSEEK_API_KEY:
-        raise LLMError("DEEPSEEK_API_KEY 未配置：请在项目根目录 .env 或 Streamlit Secrets 中填写后重试")
+    """返回 (assistant message, usage)。失败重试若干次，最终抛 LLMError。"""
+    name = config.LLM_DISPLAY
+    if config.LLM_NEEDS_KEY and not config.LLM_API_KEY:
+        raise LLMError(f"{config.LLM_KEY_ENV} 未配置：请在项目根目录 .env 中填写后重试")
 
-    url = f"{config.DEEPSEEK_BASE_URL}/chat/completions"
+    url = f"{config.LLM_BASE_URL}/chat/completions"
     payload: dict[str, Any] = {
-        "model": config.DEEPSEEK_MODEL,
+        "model": config.LLM_MODEL,
         "messages": messages,
-        "temperature": temperature,  # 规划任务要稳，0.2 减少幻觉
+        "temperature": temperature,  # 规划任务要稳
         "max_tokens": max_tokens or config.MAX_OUTPUT_TOKENS,
         "stream": False,
     }
-
-    use_strict = config.STRICT_TOOLS
-    tools_to_send = tools
-
     if tools:
-        payload["tools"] = tools
+        # Ollama 不支持 strict，直接剥掉；DeepSeek 保留 strict（strict 模式）
+        payload["tools"] = tools if config.LLM_SUPPORTS_STRICT else _strip_strict(tools)
         payload["tool_choice"] = "auto"
-        # ========== 关键修复：strict 模式必须设置 parallel_tool_calls=false ==========
-        # DeepSeek/OpenAI 规范：开启任何一个 function 的 strict=true 时，
-        # 必须显式声明 parallel_tool_calls=false，否则直接 400 报错。
-        if use_strict:
-            payload["parallel_tool_calls"] = False
-        else:
-            payload["parallel_tool_calls"] = True
+
+    headers = {
+        "Authorization": f"Bearer {config.LLM_API_KEY or 'ollama'}",
+        "Content-Type": "application/json",
+    }
 
     last_error: Exception | None = None
-    session = _get_session()
-
     for attempt in range(config.LLM_RETRIES + 1):
         try:
-            resp = session.post(
+            resp = requests.post(
                 url,
                 json=payload,
-                headers={
-                    "Authorization": f"Bearer {config.DEEPSEEK_API_KEY}",
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                },
-                timeout=(10, config.LLM_TIMEOUT),  # (连接超时, 读取超时)
+                headers=headers,
+                timeout=config.LLM_TIMEOUT,
             )
-
-            # strict 模式不支持时自动降级（只在第一次尝试时触发）
-            if resp.status_code == 400 and attempt == 0 and tools and use_strict:
-                detail = resp.text or ""
-                if ("strict" in detail.lower()) or ("parallel_tool_calls" in detail.lower()):
-                    STRICT_STATUS["downgraded"] = True
-                    STRICT_STATUS["reason"] = detail[:300]
-                    use_strict = False
-                    payload["tools"] = _strip_strict(tools or [])
-                    payload["parallel_tool_calls"] = True
-                    tools_to_send = payload["tools"]
-                    time.sleep(1)
-                    continue
-                raise LLMError(f"DeepSeek 参数错误：{detail[:500]}")
-
+            # 结构化参数被服务端拒绝：首次就把 strict 去掉，再重试一次
+            if resp.status_code == 400 and attempt == 0 and _has_strict(payload.get("tools")):
+                STRICT_STATUS["downgraded"] = True
+                STRICT_STATUS["reason"] = (resp.text or "")[:200]
+                payload["tools"] = _strip_strict(payload["tools"])
+                continue
+            if resp.status_code == 400:
+                raise LLMError(f"{name} 参数错误：{(resp.text or '')[:300]}")
             if resp.status_code in (401, 403):
-                raise LLMError("DeepSeek 鉴权失败，请检查 DEEPSEEK_API_KEY 是否正确")
+                raise LLMError(f"{name} 鉴权失败，请检查密钥配置")
             if resp.status_code == 402:
-                raise LLMError("DeepSeek 账户余额不足，请充值后重试")
-            if resp.status_code == 429:
-                last_error = LLMError("DeepSeek 请求过于频繁，已重试多次仍被限流，请稍后再试")
-                if attempt < config.LLM_RETRIES:
-                    time.sleep(2 ** (attempt + 2))  # 4s -> 8s -> 16s
-                    continue
-                raise last_error
-            if resp.status_code >= 500:
-                last_error = LLMError(f"DeepSeek 服务端暂时不可用（HTTP {resp.status_code}）")
+                raise LLMError(f"{name} 账户余额不足，请充值后重试")
+            if resp.status_code == 404:
+                raise LLMError(
+                    f"{name} 接口不存在（404）：请检查模型名 {config.LLM_MODEL} "
+                    f"与地址 {config.LLM_BASE_URL}"
+                )
+            if resp.status_code == 429 or resp.status_code >= 500:
+                # 服务端抖动/限流：指数退避重试，别把外部故障算成规划失败
+                last_error = LLMError(f"{name} 服务端暂时不可用（HTTP {resp.status_code}）")
                 if attempt < config.LLM_RETRIES:
                     time.sleep(2 ** (attempt + 1))
                     continue
                 raise last_error
-
             resp.raise_for_status()
             data = resp.json()
             choices = data.get("choices") or []
             if not choices:
-                raise LLMError("DeepSeek 返回内容为空，请重试")
-
-            message = choices[0].get("message") or {}
-            finish_reason = choices[0].get("finish_reason") or ""
-
-            # 如果因为输出截断，自动把 max_tokens 加倍重试一次
-            if finish_reason == "length" and attempt == 0 and max_tokens is None:
-                payload["max_tokens"] = min(payload["max_tokens"] * 2, 16384)
-                time.sleep(1)
-                continue
-
-            return message, {
+                raise LLMError(f"{name} 返回内容为空")
+            return choices[0].get("message") or {}, {
                 **(data.get("usage") or {}),
-                "finish_reason": finish_reason,
+                "finish_reason": choices[0].get("finish_reason") or "",
             }
-
         except LLMError:
             raise
-        except requests.exceptions.Timeout:
-            last_error = LLMError(f"DeepSeek 调用超时（超过 {config.LLM_TIMEOUT} 秒）")
-            if attempt < config.LLM_RETRIES:
-                time.sleep(2 ** (attempt + 1))
-                continue
         except requests.exceptions.ConnectionError as exc:
-            last_error = LLMError(f"网络连接失败：{str(exc)[:200]}")
+            # 本地 Ollama 没启动时最常见的就是这个
+            last_error = LLMError(
+                f"无法连接 {name}（{config.LLM_BASE_URL}）：请确认服务已启动、端口未被占用"
+            )
             if attempt < config.LLM_RETRIES:
                 time.sleep(2 ** (attempt + 1))
                 continue
+            raise last_error from exc
         except Exception as exc:  # noqa: BLE001
             last_error = exc
             if attempt < config.LLM_RETRIES:
                 time.sleep(2 ** (attempt + 1))
-                continue
-
-    raise LLMError(f"DeepSeek 调用失败：{last_error}")
+    raise LLMError(f"{name} 调用失败：{last_error}")
