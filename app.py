@@ -4470,6 +4470,201 @@ def render_discovery() -> None:
 # ci-discover v1
 
 
+# ---------------------------------------------------------------------------
+# 城市页穷游化（第 10 部分 · 穷游式城市页）  # ci-city v1
+#
+# 学穷游 place.qyer.com「城市页」的排法：
+#   大图打头 → 城市速览（简介 + 最佳季节）→ 热门看点榜 → 玩法主题 → 邻近城市。
+# 数据只读本文件已有的 CITY_CARDS / DESTINATION_TREE / CITY_PRIORITY 以及
+# 第 9 部分的 _QY_MONTH_PICKS；口径全是站内数据，不引用也不编造外部评分，
+# 不给景点编星级分——「热门看点」按「出现在几条线路」排，写明是站内口径。
+# 零新增依赖、不联网取数，只加渲染与样式，不碰规划业务逻辑。
+# ---------------------------------------------------------------------------
+_QY_SEASONS = {"春": (3, 4, 5), "夏": (6, 7, 8), "秋": (9, 10, 11), "冬": (12, 1, 2)}
+
+
+def _qy_city_months(city: str) -> list:
+    """该城在站内「月度推荐」里出现的月份，升序。"""
+    return sorted(m for m, picks in _QY_MONTH_PICKS.items() if city in picks)
+
+
+def _qy_city_season(city: str) -> str:
+    """最佳季节：按站内月度推荐归属的季节计数取最多的一个；无数据返回空串。"""
+    months = _qy_city_months(city)
+    if not months:
+        return ""
+    order = ["春", "夏", "秋", "冬"]
+    counts = {s: 0 for s in order}
+    for m in months:
+        for s, ms in _QY_SEASONS.items():
+            if m in ms:
+                counts[s] += 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], order.index(kv[0])))[0][0]
+
+
+def _qy_city_stops(city: str, limit: int = 8) -> list:
+    """该城线路里出现过的主点，按「出现在几条线路」降序（站内热度口径）。"""
+    counts: dict = {}
+    for item in CITY_CARDS.get(city) or []:
+        for stop in item.get("stops") or []:
+            key = str(stop)
+            counts[key] = counts.get(key, 0) + 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
+
+
+def _qy_city_overview_html(city: str, preset: dict) -> str:
+    """城市速览卡：一句话简介 + 位置 / 最佳季节 / 建议停留 / 站内线路数 + 口径小注。"""
+    row = preset.get("payload") or {}
+    prov = _qy_city_province(city)
+    hook = _qy_city_hook(city)
+    months = _qy_city_months(city)
+    season = _qy_city_season(city)
+    days = int(row.get("days") or 0)
+    lines_n = len(CITY_CARDS.get(city) or [])
+    season_txt = (season + "季") if season else "全年皆宜"
+    month_txt = "、".join(str(m) for m in months)
+    note = ("站内推荐月份：" + month_txt + " 月") if month_txt else "站内暂无月度推荐，四季均可安排"
+    facts = [
+        ("位置", prov or "全国"),
+        ("最佳季节", season_txt),
+        ("建议停留", (str(days) + " 天") if days else "按线路定"),
+        ("站内线路", str(lines_n) + " 条"),
+    ]
+    return (
+        "<div class='qc-overview'>"
+        + "<div class='qc-ov-intro'>" + escape(hook or _qy_stem(city)) + "</div>"
+        + "<div class='qc-ov-facts'>"
+        + "".join(
+            "<span class='qc-ov-fact'><b>" + escape(k) + "</b>" + escape(v) + "</span>"
+            for k, v in facts
+        )
+        + "</div>"
+        + "<div class='qc-ov-note'>" + escape(note) + "</div>"
+        + "</div>"
+    )
+
+
+def _qy_city_stops_html(city: str) -> str:
+    """热门看点榜：排名 + 看点名 + 站内出现条数；没有标主点就给一句说明。"""
+    stops = _qy_city_stops(city, limit=8)
+    if not stops:
+        return "<div class='qc-empty'>这座城市的线路还没标主点，规划时会逐日排布。</div>"
+    rows = []
+    for idx, (name, count) in enumerate(stops, start=1):
+        rows.append(
+            "<li><span class='qc-rank'>" + str(idx) + "</span>"
+            + "<span class='qc-stop'>" + escape(name) + "</span>"
+            + "<span class='qc-heat'>" + str(count) + " 条线路包含</span></li>"
+        )
+    return "<ul class='qc-stops'>" + "".join(rows) + "</ul>"
+
+
+def _qy_city_theme_html(city: str) -> str:
+    """玩法主题胶囊：该城线路的偏好标签 + 条数。"""
+    counts: dict = {}
+    for item in CITY_CARDS.get(city) or []:
+        for pref in (item.get("payload") or {}).get("preferences") or []:
+            key = str(pref)
+            counts[key] = counts.get(key, 0) + 1
+    if not counts:
+        return ""
+    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
+    return "".join(
+        "<span class='qc-theme'>" + escape(k) + "<i>" + str(v) + "</i></span>"
+        for k, v in ordered
+    )
+
+
+def _qy_nearby_cities(city: str, limit: int = 4) -> list:
+    """邻近城市：先同省其它城市（按 DESTINATION_TREE 顺序），不足再用全国池补。"""
+    prov = _qy_city_province(city)
+    out: list = []
+    if prov:
+        for _country, provinces in DESTINATION_TREE.items():
+            for one in provinces.get(prov, []):
+                if one != city and one in CITY_CARDS and one not in out:
+                    out.append(one)
+    for one in CITY_PRIORITY:
+        if len(out) >= limit:
+            break
+        if one != city and one in CITY_CARDS and one not in out:
+            out.append(one)
+    return out[:limit]
+
+
+def _qy_nearby_cards(preset: dict, limit: int = 4) -> list:
+    """邻近城市各取第一条线路，复用原有推荐小卡渲染。"""
+    city = str((preset.get("payload") or {}).get("city") or "")
+    pool: list = []
+    for one in _qy_nearby_cities(city, limit=limit):
+        group = CITY_CARDS.get(one) or []
+        if group:
+            pool.append(group[0])
+    return pool
+
+
+_QC_CITY_CSS = """
+<style>
+/* ---- 城市页（第 10 部分 · 穷游式城市页）---- */
+[data-testid="stDialog"] .qc-hero-body {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 2;
+    padding: 14px 18px 16px 18px; pointer-events: none;
+}
+[data-testid="stDialog"] .qc-hero-crumb { font-size: 12px; color: rgba(255,255,255,.82); margin-bottom: 6px; }
+[data-testid="stDialog"] .qc-hero-crumb span { margin: 0 5px; color: rgba(255,255,255,.55); }
+[data-testid="stDialog"] .qc-hero-name {
+    font-size: 30px; font-weight: 800; color: #FFFFFF; letter-spacing: 1px;
+    line-height: 1.15; text-shadow: 0 2px 10px rgba(2,6,23,.45);
+}
+[data-testid="stDialog"] .qc-hero-sub { font-size: 12.5px; color: rgba(255,255,255,.88); margin-top: 5px; }
+[data-testid="stDialog"] .qc-hero-chips { margin-top: 8px; }
+[data-testid="stDialog"] .qc-hero-chip {
+    display: inline-block; font-size: 11.5px; color: #0B3B33;
+    background: rgba(255,255,255,.86); border-radius: 999px;
+    padding: 2px 10px; margin: 0 6px 6px 0;
+}
+[data-testid="stDialog"] .qc-sec { font-size: 16px; font-weight: 800; color: #14212B; margin: 18px 0 8px 0; }
+[data-testid="stDialog"] .qc-overview {
+    background: #FFFFFF; border: 1px solid rgba(31,42,55,.08);
+    border-radius: 14px; padding: 14px 16px;
+    box-shadow: 0 6px 20px rgba(20,33,43,.06);
+}
+[data-testid="stDialog"] .qc-ov-intro { font-size: 13.5px; color: #33475B; line-height: 1.7; }
+[data-testid="stDialog"] .qc-ov-facts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+[data-testid="stDialog"] .qc-ov-fact {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12.5px; color: #14212B; background: #F1F5F4;
+    border-radius: 10px; padding: 6px 10px;
+}
+[data-testid="stDialog"] .qc-ov-fact b { color: #0F8A72; font-weight: 700; }
+[data-testid="stDialog"] .qc-ov-note { font-size: 11.5px; color: #9AA9B4; margin-top: 9px; }
+[data-testid="stDialog"] .qc-stops { list-style: none; margin: 0; padding: 0; }
+[data-testid="stDialog"] .qc-stops li {
+    display: flex; align-items: center; padding: 7px 2px;
+    border-bottom: 1px dashed rgba(31,42,55,.10);
+}
+[data-testid="stDialog"] .qc-stops li:last-child { border-bottom: none; }
+[data-testid="stDialog"] .qc-rank {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px; border-radius: 50%; background: #E6F7F3;
+    color: #0F8A72; font-size: 11px; font-weight: 800; margin-right: 10px;
+}
+[data-testid="stDialog"] .qc-stop { font-size: 13.5px; font-weight: 700; color: #14212B; }
+[data-testid="stDialog"] .qc-heat { font-size: 11.5px; color: #6B7A88; margin-left: auto; }
+[data-testid="stDialog"] .qc-empty { font-size: 12.5px; color: #6B7A88; padding: 8px 2px; }
+[data-testid="stDialog"] .qc-themes { display: flex; flex-wrap: wrap; gap: 8px; }
+[data-testid="stDialog"] .qc-theme {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 12.5px; color: #14212B; background: #FFFFFF;
+    border: 1px solid rgba(31,42,55,.10); border-radius: 999px; padding: 5px 12px;
+    box-shadow: 0 3px 10px rgba(20,33,43,.05);
+}
+[data-testid="stDialog"] .qc-theme i { font-style: normal; font-size: 11px; color: #0F8A72; font-weight: 800; }
+</style>
+"""
+# ci-city v1
+
+
 def render_empty_state() -> None:
     """首屏视觉中心：Agent 身份 + 纵向 scroll snap 的多页推荐卡片。
 
@@ -4840,7 +5035,8 @@ def _related_cards(preset: dict[str, Any], limit: int = 4) -> list[dict[str, Any
 
 
 def _render_detail(preset: dict[str, Any]) -> None:
-    """详情正文：左栏叙事（图集 / 视频 / 逐日骨架），右栏事实（要点 / 看点 / 适合谁），底部相关推荐。"""
+    """详情正文：城市页（速览 / 热门看点 / 玩法主题 / 邻近城市）+ 行程面板 + 底部推荐。"""
+    st.markdown(_QC_CITY_CSS, unsafe_allow_html=True)
     row = preset["payload"]
     city = str(row.get("city") or "")
     country, province = _locate_city(city)
@@ -4850,11 +5046,25 @@ def _render_detail(preset: dict[str, Any]) -> None:
     days = int(row.get("days") or 0)
 
     cover = str(preset.get("img") or "")
+    city_short = _qy_stem(city) or str(city)
+    hero_chips = "".join(
+        "<span class='qc-hero-chip'>" + escape(t) + "</span>"
+        for t in _qy_city_themes(city, limit=3)
+    )
     if cover:
         st.markdown(
             "<div class='dt-hero'>"
             f"<img src='{escape(cover, quote=True)}' alt=''>"
             "<div class='dt-hero-shade'></div>"
+            "<div class='qc-hero-body'>"
+            "<div class='qc-hero-crumb'>首页 <span>›</span> 目的地发现 <span>›</span> "
+            + escape(city_short) + "</div>"
+            "<div class='qc-hero-name'>" + escape(city_short) + "</div>"
+            "<div class='qc-hero-sub'>" + escape(province or "全国")
+            + ("　·　站内 " + str(len(CITY_CARDS.get(city) or [])) + " 条线路" if city in CITY_CARDS else "")
+            + "</div>"
+            "<div class='qc-hero-chips'>" + hero_chips + "</div>"
+            "</div>"
             "</div>",
             unsafe_allow_html=True,
         )
@@ -4877,6 +5087,15 @@ def _render_detail(preset: dict[str, Any]) -> None:
     # 3D 片头只在「开始规划」跑完后播一次（见 _play_intro / _intro_pending），
     # 浏览详情页、换出发地都不会再触发，符合“只在开始规划时播放”的要求。
     _ = origin
+
+    st.markdown(
+        "<div class='qc-sec'>城市速览</div>" + _qy_city_overview_html(city, preset),
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        "<div class='qc-sec'>热门看点</div>" + _qy_city_stops_html(city),
+        unsafe_allow_html=True,
+    )
 
     left, right = st.columns([1.55, 1], gap="large")
 
@@ -4976,9 +5195,16 @@ def _render_detail(preset: dict[str, Any]) -> None:
             st.session_state["_pending_preset"] = preset
             st.rerun()
 
-    related = _related_cards(preset)
+    themes_html = _qy_city_theme_html(city)
+    if themes_html:
+        st.markdown(
+            "<div class='dt-sec'>玩法主题</div><div class='qc-themes'>" + themes_html + "</div>",
+            unsafe_allow_html=True,
+        )
+
+    related = _qy_nearby_cards(preset)
     if related:
-        st.markdown("<div class='dt-sec'>换个地方也行</div>", unsafe_allow_html=True)
+        st.markdown("<div class='dt-sec'>去过这里的也去了</div>", unsafe_allow_html=True)
         cols = st.columns(len(related), gap="small")
         for slot, (col, item) in enumerate(zip(cols, related)):
             with col:
