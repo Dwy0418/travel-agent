@@ -3322,6 +3322,69 @@ div[data-testid="stDownloadButton"] > button:focus-visible {
     border: 0;
 }
 /* ---------- /无障碍 ---------- */
+/* ---------- 第 11 部分：穷游式行程卡 ---------- */
+.qy-dayhead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 10px 0; }
+.qy-daybadge {
+    flex: 0 0 auto; width: 46px; height: 46px; border-radius: 14px;
+    background: linear-gradient(135deg, #00A98F, #00C2A8); color: #FFFFFF;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    box-shadow: 0 6px 16px rgba(0, 169, 143, 0.32); line-height: 1;
+}
+.qy-daybadge b { font-size: 17px; font-weight: 800; }
+.qy-daybadge span { font-size: 9px; letter-spacing: 1px; opacity: 0.92; margin-top: 3px; }
+.qy-dayhead-main { flex: 1 1 auto; min-width: 0; }
+.qy-dayhead-t {
+    font-size: 18px; font-weight: 800; color: #14212B;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.qy-dayhead-s { font-size: 12.5px; color: #6B7A88; margin-top: 3px; }
+.qy-weather {
+    font-size: 12px; font-weight: 600; color: #A16207; background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 166, 35, 0.30); border-radius: 999px; padding: 2px 10px;
+}
+.qy-date {
+    margin-left: auto; font-size: 12px; font-weight: 700; color: #0F8A72;
+    background: rgba(0, 169, 143, 0.10); border: 1px solid rgba(0, 169, 143, 0.25);
+    border-radius: 999px; padding: 3px 11px; white-space: nowrap;
+}
+.qy-chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 2px 0 12px 0; }
+.qy-chip {
+    font-size: 12px; color: #0F8A72; background: rgba(0, 169, 143, 0.08);
+    border: 1px solid rgba(0, 169, 143, 0.20); border-radius: 999px; padding: 2px 10px;
+}
+.qy-stops { position: relative; margin: 4px 0 0 0; }
+.qy-stop { position: relative; display: flex; gap: 12px; padding: 0 0 16px 0; }
+.qy-stop::before {
+    content: ""; position: absolute; left: 21px; top: 52px; bottom: 0; width: 2px;
+    background: linear-gradient(180deg, rgba(0, 169, 143, 0.55), rgba(0, 194, 168, 0.10));
+}
+.qy-stop:last-child::before { display: none; }
+.qy-thumb {
+    position: relative; flex: 0 0 44px; width: 44px; height: 44px; border-radius: 12px;
+    overflow: hidden; background: linear-gradient(135deg, #EAF6F3, #D6EDE8);
+    border: 2px solid #FFFFFF; box-shadow: 0 3px 10px rgba(20, 33, 43, 0.14);
+    display: flex; align-items: center; justify-content: center;
+}
+.qy-thumb .qy-thumb-ico { font-size: 19px; line-height: 1; }
+.qy-thumb.qy-thumb-img .qy-thumb-ico {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+}
+.qy-thumb img { position: relative; z-index: 1; width: 100%; height: 100%; object-fit: cover; display: block; }
+.qy-stop-main { flex: 1 1 auto; min-width: 0; }
+.qy-stop-top { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.qy-time { font-size: 12px; font-weight: 700; color: #0F8A72; letter-spacing: 0.3px; }
+.qy-name { font-size: 15px; font-weight: 700; color: #14212B; }
+.qy-line { font-size: 12.5px; color: #6B7A88; margin: 3px 0 0 0; }
+.qy-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 5px 0 0 0; }
+.qy-cost {
+    font-size: 12px; font-weight: 600; color: #0F8A72;
+    background: rgba(0, 169, 143, 0.10); border-radius: 999px; padding: 2px 9px;
+}
+.qy-cost-free { color: #6B7A88; background: rgba(107, 122, 136, 0.10); }
+.qy-open { font-size: 12px; color: #6B7A88; }
+.qy-note { font-size: 12.5px; color: #33475B; margin: 5px 0 0 0; line-height: 1.6; }
+.qy-foot { margin-top: 7px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* ---------- /穷游式行程卡 ---------- */
 __BG_LAYER_CSS__
 </style>
 """
@@ -6920,29 +6983,156 @@ def _timeline_html(items: list[dict[str, Any]]) -> str:
     return "<div>" + "".join(_node_html(item) for item in items) + "</div>"
 
 
+# ci-qyday v1 - 第 11 部分：每日安排改为穷游式行程卡
+_QY_WEEK = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+
+
+def _qy_day_date(c: dict[str, Any], day: dict[str, Any], index: int):
+    """某天的日历日期：优先当天自己的 date，其次出发日 + 偏移；都没有返回 None。"""
+    raw = str((day or {}).get("date") or "").strip()
+    if raw:
+        try:
+            return date.fromisoformat(raw[:10])
+        except ValueError:
+            pass
+    start_raw = str((c or {}).get("start_date") or "").strip()
+    if start_raw:
+        try:
+            return date.fromisoformat(start_raw[:10]) + timedelta(days=int(index))
+        except ValueError:
+            pass
+    return None
+
+
+def _qy_day_date_txt(c: dict[str, Any], day: dict[str, Any], index: int) -> str:
+    d = _qy_day_date(c, day, index)
+    if not d:
+        return ""
+    return "%d月%d日 %s" % (d.month, d.day, _QY_WEEK[d.weekday()])
+
+
+def _qy_day_chips(items: list[dict[str, Any]], city: str) -> str:
+    """途经城市 + 当天主要停留点，做成穷游那种胶囊条。"""
+    chips: list[str] = []
+    if city:
+        chips.append(city)
+    seen: list[str] = []
+    for it in items:
+        if str(it.get("type") or "") not in {"attraction", "food"}:
+            continue
+        nm = str(it.get("name") or "").strip()
+        if nm and nm not in seen:
+            seen.append(nm)
+        if len(seen) >= 5:
+            break
+    chips.extend(seen)
+    if not chips:
+        return ""
+    return "<div class='qy-chips'>" + "".join(
+        "<span class='qy-chip'>" + escape(x) + "</span>" for x in chips
+    ) + "</div>"
+
+
+def _qy_thumb_html(item: dict[str, Any]) -> str:
+    """穷游式方形图卡：有实拍图就用图，没有就用类型图标占位。"""
+    kind = str(item.get("type") or "attraction")
+    icon = TYPE_ICON.get(kind, "📍")
+    url = ""
+    for u in item.get("photos") or []:
+        if str(u).strip():
+            url = str(u).strip()
+            break
+    if not url:
+        url = str(item.get("pic") or item.get("photo") or "").strip()
+    if url.startswith("http://") or url.startswith("https://"):
+        return (
+            "<div class='qy-thumb qy-thumb-img'>"
+            "<span class='qy-thumb-ico'>" + icon + "</span>"
+            "<img src='" + escape(url, quote=True) + "' loading='lazy' onerror='this.remove()'/>"
+            "</div>"
+        )
+    return "<div class='qy-thumb'><span class='qy-thumb-ico'>" + icon + "</span></div>"
+
+
+def _qy_stop_html(item: dict[str, Any]) -> str:
+    """单个行程点：图卡 + 时间 + 名称 + 交通 + 花费 + 开放时间 + 备注 + 导航。"""
+    kind = str(item.get("type") or "attraction")
+    label = TYPE_LABEL.get(kind, "")
+    name = escape(str(item.get("name") or "未命名地点"))
+    start = escape(str(item.get("start") or ""))
+    end = escape(str(item.get("end") or ""))
+    time_txt = (start + " \u2013 " + end) if (start and end) else (start or end or "时间待定")
+    title = (escape(label) + "\uff1a") if label else ""
+    try:
+        cost = float(item.get("cost") or 0)
+    except (TypeError, ValueError):
+        cost = 0.0
+    cost_badge = (
+        "<span class='qy-cost'>\u00a5" + ("%g" % cost) + "</span>"
+        if cost else "<span class='qy-cost qy-cost-free'>\u514d\u8d39</span>"
+    )
+    note = escape(str(item.get("note") or ""))
+    note_html = ("<div class='qy-note'>" + note + "</div>") if note else ""
+    open_time = str(item.get("open_time") or "")
+    open_html = (
+        "<span class='qy-open'>\U0001f552 " + escape(open_time) + "</span>"
+    ) if open_time else ""
+    nav = _nav_anchor(item)
+    return (
+        "<div class='qy-stop'>"
+        + _qy_thumb_html(item)
+        + "<div class='qy-stop-main'>"
+        + "<div class='qy-stop-top'><span class='qy-time'>\U0001f552 " + time_txt + "</span>"
+        + "<span class='qy-name'>" + title + name + "</span></div>"
+        + "<div class='qy-line'>" + _transport_line(item) + "</div>"
+        + "<div class='qy-meta'>" + cost_badge + open_html + "</div>"
+        + note_html
+        + ("<div class='qy-foot'>" + nav + "</div>" if nav else "")
+        + "</div></div>"
+    )
+
+
 def render_day_card(day: dict[str, Any]) -> None:
+    """第 11 部分：每日安排改为穷游式行程卡（天数 + 出发日期 + 途经城市 + 图卡）。"""
     items = day.get("items") or []
     note = str(day.get("weather_note") or "")
     icon = _weather_icon(note)
     temp = _weather_temp(note)
-    weather_badge = f"{icon} {temp}".strip() or icon
+    weather_badge = (icon + " " + temp).strip() or icon
     day_no = int(day.get("day") or 1)
     theme = _day_theme(items)
 
+    result = st.session_state.get("result") or {}
+    c = result.get("constraints") or {}
+    itinerary = result.get("itinerary") or {}
+    city = str(itinerary.get("city") or c.get("city") or "")
+    date_txt = _qy_day_date_txt(c, day, day_no - 1)
+    date_badge = ("<span class='qy-date'>" + escape(date_txt) + "</span>") if date_txt else ""
+    sub_txt = theme or "自由安排"
+
     with card():
         st.markdown(
-            "<div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap;'>"
-            f"<div><div class='day-title'>第 {day_no} 天</div>"
-            f"<div class='day-theme2'>{escape(theme)}</div></div>"
-            f"<div class='day-weather'>{weather_badge}</div>"
-            "</div>",
+            "<div class='qy-dayhead'>"
+            "<div class='qy-daybadge'><b>" + str(day_no) + "</b><span>天</span></div>"
+            "<div class='qy-dayhead-main'>"
+            "<div class='qy-dayhead-t'>第 " + str(day_no) + " 天"
+            + ("<span class='qy-weather'>" + escape(weather_badge) + "</span>" if weather_badge else "")
+            + "</div>"
+            "<div class='qy-dayhead-s'>" + escape(sub_txt) + "</div>"
+            "</div>"
+            + date_badge
+            + "</div>"
+            + _qy_day_chips(items, city),
             unsafe_allow_html=True,
         )
         if not items:
             st.caption("本日暂无安排，可以自由逛逛。")
             _render_day_edit(day)
             return
-        st.markdown(_timeline_html(items), unsafe_allow_html=True)
+        st.markdown(
+            "<div class='qy-stops'>" + "".join(_qy_stop_html(it) for it in items) + "</div>",
+            unsafe_allow_html=True,
+        )
         _render_day_edit(day)
 
 

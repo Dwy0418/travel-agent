@@ -7,3 +7,6 @@ logs/
 .streamlit/secrets.toml
 
 *.bak-*
+app.py.bak 
+__pycache__/ 
+*.pyc
