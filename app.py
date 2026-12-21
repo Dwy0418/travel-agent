@@ -1017,18 +1017,23 @@ def _home_grid_html(cards: list[dict[str, Any]], eager: int = 4) -> str:
 
 
 def _inject_wz_lazy() -> None:
-    """卡片封面按视口懒加载：滚到附近 600px 才去下载，66 张指南不会一次全放出去。"""
+    """卡片封面懒加载：滚到附近 600px 才下载；2.5 秒后再兜底全部下完，绝不留灰块。"""
     html = (
         "<html><body style='margin:0'><script>(function(){var p=window.parent;var n=0;"
         "function load(f){var src=f.getAttribute('data-bg');f.removeAttribute('data-bg');"
         "if(src)f.style.backgroundImage=\"url('\"+src+\"')\";}"
+        "function all(){var els=[];try{els=p.document.querySelectorAll('.wz-img[data-bg]');}catch(e){}"
+        "for(var i=0;i<els.length;i++)load(els[i]);}"
         "function go(){var els=[];try{els=p.document.querySelectorAll('.wz-img[data-bg]');}catch(e){}"
         "if(!els.length){if(n++<40)setTimeout(go,150);return;}"
-        "if(!p.IntersectionObserver){for(var i=0;i<els.length;i++)load(els[i]);return;}"
+        "if(!p.IntersectionObserver){all();return;}"
+        # 真正的滚动容器是 stMain，观测根必须给它，否则滚到下面那几行永远不触发
+        "var root=null;try{root=p.document.querySelector('[data-testid=\"stMain\"]');}catch(e){}"
         "var io=new p.IntersectionObserver(function(es){for(var i=0;i<es.length;i++){"
         "if(es[i].isIntersecting){io.unobserve(es[i].target);load(es[i].target);}}},"
-        "{rootMargin:'600px 0px'});"
-        "for(var j=0;j<els.length;j++)io.observe(els[j]);}go();})();</script></body></html>"
+        "{root:root,rootMargin:'600px 0px'});"
+        "for(var j=0;j<els.length;j++)io.observe(els[j]);"
+        "setTimeout(all,2500);}go();})();</script></body></html>"
     )
     frame = getattr(st, "iframe", None)
     if callable(frame):
@@ -1120,8 +1125,9 @@ def _home_banner_html(cards: list[dict[str, Any]]) -> str:
             if bit
         ]
         slides.append(
+            # 背景图直接写在行内，保证图与文案永远同一张（重跑时 JS 补图会和文字错位）
             f"<div class='wz-slide' data-bg=\"{src}\" "
-            f"style=\"animation-delay:{idx * SLIDE_SEC:g}s\">"
+            f"style=\"animation-delay:{idx * SLIDE_SEC:g}s;background-image:url('{src}')\">"
             "<div class='wz-slide-shade'></div><div class='wz-slide-body'>"
             f"<div class='wz-kicker'>编辑精选 · 第 {idx + 1} 站</div>"
             f"<div class='wz-sh'>{escape(str(item['title']))}</div>"
@@ -1136,7 +1142,7 @@ def _home_banner_html(cards: list[dict[str, Any]]) -> str:
         )
     n = len(picks)
     dur = SLIDE_SEC * n
-    shown = f"{100 / n * 0.94:.2f}"  # 每张亮 94% 的时间，剩下 6% 做淡出，相邻两张轻微交叉
+    shown = f"{100 / n * 0.97:.2f}"  # 每张亮 97% 的时间，剩下 3% 淡出，尽量不出现两张叠字
     keyframes = (
         "<style>"
         f"#sec-top .wz-slide{{animation:wzRoll {dur:g}s linear infinite}}"
@@ -1169,8 +1175,7 @@ def _inject_banner_script() -> None:
         "if(!box||!box.querySelectorAll('.wz-slide').length){if(n++<40)setTimeout(boot,150);return;}"
         "var slides=box.querySelectorAll('.wz-slide'),dots=box.querySelectorAll('.wz-dot');"
         "for(var j=0;j<slides.length;j++)(function(el){var u=el.getAttribute('data-bg');"
-        "if(!u)return;var im=new p.Image();"
-        "im.onload=function(){el.style.backgroundImage='url(\"'+u+'\")';};im.src=u;})(slides[j]);"
+        "if(!u)return;var im=new p.Image();im.src=u;})(slides[j]);"
         # 重排动画的起点：把点中的那张放到相位 0，其余按顺序排后面
         "function jump(i){var len=slides.length;if(!len)return;"
         "i=((i%len)+len)%len;var dur=(5.2*len);"
@@ -1238,7 +1243,9 @@ def _home_browse_css() -> str:
   border-radius:999px;padding:9px 20px;white-space:nowrap;box-shadow:0 6px 16px rgba(240,86,44,.26)}
 .wz-pill:hover{background:#DC4A21}
 /* ---------- 页面骨架：白底、按内容自然滚动，底部给吸底输入卡留位置 ---------- */
-.st-key-home_site{background:#FFFFFF;padding-bottom:calc(var(--ci-composer-h,240px) + 24px)}
+/* 底部留白至少给一张卡的高度：输入卡量不到高度时也不会压住最后一行 */
+.st-key-home_site{background:#FFFFFF;
+  padding-bottom:max(168px,calc(var(--ci-composer-h,240px) + 28px))}
 /* Streamlit 自带的大块上留白会把标题顶下去，首页自己按导航高度让位 */
 div[data-testid="stMainBlockContainer"]:has(.wz-home-flag){padding-top:0!important}
 /* 首页的块间距用自己的 margin，Streamlit 默认 1rem 的 gap 会积成一截死区 */
@@ -1256,8 +1263,11 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
   box-shadow:0 10px 26px rgba(16,27,36,.10)}
 .wz-slides{position:absolute;inset:0}
 /* 翻页交给 CSS 动画（时长与切片在 banner 自己的 <style> 里按张数算），脚本只负责预加载图片 */
-.wz-slide{position:absolute;inset:0;background-size:cover;background-position:center;
-  opacity:0;visibility:hidden}
+.wz-slide{position:absolute;inset:0;background-color:#12202A;background-size:cover;
+  background-position:center;opacity:0;visibility:hidden}
+/* 没有任何动画样式时（样式被吞 / 首帧未就绪）至少把第一张亮着，横幅不会整块空掉 */
+#sec-top .wz-slide:first-child{opacity:1;visibility:visible}
+#sec-top .wz-dot:first-child{width:20px;background:#FFFFFF}
 .wz-slide-shade{position:absolute;inset:0;
   background:linear-gradient(90deg,rgba(8,20,28,.88) 0%,rgba(8,20,28,.64) 44%,rgba(8,20,28,.06) 80%)}
 .wz-slide-body{position:absolute;left:38px;bottom:32px;right:52%;color:#FFFFFF;
@@ -1375,7 +1385,7 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
 .st-key-home_more button:hover{border-color:#14212B!important;background:#F7FAFB!important}
 .wz-foot-note{max-width:1140px;margin:26px auto 0;padding:0 20px;font-size:12.5px;color:#8A97A2;
   text-align:center;line-height:1.9}
-.hf-empty{max-width:1140px;margin:40px auto calc(var(--ci-composer-h,240px) + 30px);
+.hf-empty{max-width:1140px;margin:40px auto max(168px,calc(var(--ci-composer-h,240px) + 30px));
   padding:34px 20px;text-align:center;color:#5A6874;
   font-size:14px;background:#FFFFFF;border:1px dashed #DDE5EA;border-radius:14px}
 /* 评论区弹窗里的一条：昵称在上、正文在下，左对齐不抢眼 */
@@ -1387,12 +1397,13 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
 @media (max-height:840px){
   :root{--hm-bar-h:56px}
   .wz-nav{height:56px}
-  .wz-banner{margin-top:calc(var(--hm-bar-h,56px) + 8px);aspect-ratio:1140/158;
+  /* 768 高的笔记本屏：横幅再压一档，保证第一行卡连点赞评论都落在输入卡上方 */
+  .wz-banner{margin-top:calc(var(--hm-bar-h,56px) + 6px);aspect-ratio:1140/124;
     border-radius:14px}
-  .wz-slide-body{left:30px;bottom:18px;gap:4px}
+  .wz-slide-body{left:26px;bottom:14px;gap:3px}
   .wz-sh{font-size:19px}
   .wz-sp{display:none}
-  .wz-kicker{font-size:10.5px;padding:2px 9px}
+  .wz-kicker{display:none}
   .wz-scta{margin-top:2px;padding:5px 14px;font-size:12.5px}
   .wz-sec{margin-top:2px}
   .st-key-home_filters{margin-top:0}
@@ -1418,7 +1429,7 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
   .wz-sp{display:none}
   .wz-sh{font-size:17px}
   .wz-arrow{width:28px;height:28px;font-size:17px}
-  .st-key-home_site{padding-bottom:calc(var(--ci-composer-h,320px) + 20px)}
+  .st-key-home_site{padding-bottom:max(300px,calc(var(--ci-composer-h,320px) + 20px))}
 }
 </style>
 """
@@ -2802,7 +2813,7 @@ section[data-testid="stSidebar"] [data-testid="stChatInput"] textarea {
 }
 /* 「精确设置」弹层：把原来三组控件收进一个入口 */
 section[data-testid="stSidebar"] [data-testid="stPopoverBody"] {
-    background: rgba(255, 255, 255, 0.94) !important;
+    background: rgba(255, 255, 255, 0.97) !important;
     border: 1px solid rgba(31, 42, 55, 0.165) !important;
     border-radius: 14px;
     padding: 10px 12px 14px 12px !important;
@@ -4801,6 +4812,23 @@ def _layout_sync_html() -> str:
   } catch (e) {}
   [80, 260, 700, 1400].forEach(function (ms) { setTimeout(apply, ms); });
   p.addEventListener('resize', apply);
+  // 保险：没有弹窗挡着的时候，输入卡必须是显示的；变量丢了就再量一次
+  function guard() {
+    var cur = doc.querySelector('.st-key-composer');
+    if (!cur) return;
+    if (cur !== comp) { comp = cur; try { new p.ResizeObserver(apply).observe(comp); } catch (e) {} }
+    var dialogs = doc.querySelectorAll('[data-testid="stDialog"]');
+    for (var i = 0; i < dialogs.length; i++) {
+      var dr = dialogs[i].getBoundingClientRect();
+      if (dr.width > 0 && dr.height > 0) return;
+    }
+    if (getComputedStyle(comp).display === 'none') {
+      comp.style.setProperty('display', 'flex', 'important');
+    }
+    var v = doc.documentElement.style.getPropertyValue('--ci-composer-h');
+    if (!v) apply();
+  }
+  p.setInterval(guard, 800);
 })();
 </script>
 """
@@ -9288,6 +9316,11 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
 
 
 
