@@ -1196,6 +1196,8 @@ p, li, label, span { color: #33475B; }
 
 /* 主内容区：去掉默认白色边框与顶栏色块，形成悬浮卡片感 */
 div[data-testid="stHeader"] { background: transparent !important; }
+/* 首页是全屏卡片墙：连顶栏一起藏掉，否则贴顶横幅与胶囊条会被压在 Deploy/Fork 那一排下面 */
+body:has(.st-key-home_pages) header[data-testid="stHeader"] { display: none !important; }
 div[data-testid="stDecoration"] { display: none !important; }
 div[data-testid="stToolbar"] { right: 1rem; }
 section.main > div.block-container,
