@@ -16,6 +16,7 @@ import math
 import re
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import date, timedelta
 from html import escape
@@ -626,6 +627,75 @@ PAGE_COUNT = math.ceil(CARD_SLOTS / PAGE_SLOTS)
 UNLIMITED_PROVINCE = "🗺️ 不限省份（看全国推荐）"
 UNLIMITED_CITY = "🏙️ 不限城市（看本省推荐）"
 
+# ---------------------------------------------------------------------------
+# 点赞与评论：真写 data/social.json，读不到就是零；不编造任何热度数字
+# 结构：{卡片key: {"likes": [会话id…], "comments": [{"who","text","at"}…]}}
+# likes 存匿名会话 id，天然去重，也支持「再点一次取消」
+# ---------------------------------------------------------------------------
+SOCIAL_PATH = Path(__file__).resolve().parent / "data" / "social.json"
+
+
+def _social_load() -> dict[str, dict[str, Any]]:
+    """读全站点赞评论表；文件缺失或写坏就当没人点过。"""
+    try:
+        raw = json.loads(SOCIAL_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _social_all() -> dict[str, dict[str, Any]]:
+    """本轮共用一份内存副本，避免每张卡都读一次磁盘。"""
+    if "_social" not in st.session_state:
+        st.session_state["_social"] = _social_load()
+    return st.session_state["_social"]
+
+
+def _social_save(data: dict[str, dict[str, Any]]) -> None:
+    """落盘并刷新缓存；写不进去（云容器只读）就退化成只在本会话生效。"""
+    st.session_state["_social"] = data
+    try:
+        SOCIAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        SOCIAL_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        st.warning("这台机器写不了 data/social.json，本次点赞与评论只保存在当前会话。")
+
+
+def _social_of(key: str) -> dict[str, Any]:
+    """取单张卡的点赞 id 列表与评论列表，没有记录就返回空壳。"""
+    row = _social_all().get(str(key)) or {}
+    if not isinstance(row, dict):
+        row = {}
+    return {
+        "likes": [str(x) for x in (row.get("likes") or [])],
+        "comments": [c for c in (row.get("comments") or []) if isinstance(c, dict)],
+    }
+
+
+def _me_id() -> str:
+    """一个浏览器会话一个匿名 id，用来判断「我赞过没有」。"""
+    if "_visitor" not in st.session_state:
+        st.session_state["_visitor"] = uuid.uuid4().hex[:12]
+    return st.session_state["_visitor"]
+
+
+def _social_score(key: str) -> float:
+    """热度分：1 个赞 1 分、1 条评论 2 分（打字比点赞更花力气），用于「最受欢迎」排序。"""
+    row = _social_of(key)
+    return len(row["likes"]) + 2 * len(row["comments"])
+
+
+def _toggle_like(key: str) -> None:
+    """点一次赞、再点一次取消，只改自己这条记录。"""
+    data = _social_all()
+    row = data.setdefault(str(key), {"likes": [], "comments": []})
+    likes = [str(x) for x in (row.get("likes") or [])]
+    me = _me_id()
+    row["likes"] = [x for x in likes if x != me] if me in likes else likes + [me]
+    row["comments"] = [c for c in (row.get("comments") or []) if isinstance(c, dict)]
+    data[str(key)] = row
+    _social_save(data)
+
 
 def _interleave(groups: list[list[Any]], limit: int) -> list[Any]:
     """跨城市轮流取：先各城第 1 个，再各城第 2 个……避免整屏同一个城市。"""
@@ -740,9 +810,9 @@ HOME_PREF_CHIPS: list[tuple[str, str, Any]] = [
     ("慢节奏", "hf_pref", ("少走路/休闲游",)),
     ("亲子友好", "hf_pref", ("亲子友好",)),
 ]
-# 排序组：只用卡片里真实存在的「人均 / 天数」，不编造任何热度或销量
+# 排序组：默认按点赞+评论热度，另有「人均 / 天数」两种真实字段排序
 HOME_SORT_CHIPS: list[tuple[str, str, Any]] = [
-    ("📊 默认排序", "hf_sort", ""),
+    ("🔥 最受欢迎", "hf_sort", ""),
     ("💰 人均从低到高", "hf_sort", "budget"),
     ("📅 天数从长到短", "hf_sort", "days"),
 ]
@@ -751,7 +821,6 @@ HOME_SORT_LABELS = {"budget": "人均从低到高", "days": "天数从长到短"
 APP_REPO_URL = "https://github.com/Dwy0418/travel-agent"
 HOME_NAV_LINKS = [
     ("旅行指南", "guide", "#sec-guides"),
-    ("热门目的地", "dest", "#sec-dest"),
     ("分类筛选", "filter", "#sec-filter"),
 ]
 HOME_CHIP_ANCHOR = {"guide": 0, "prov": 1, "comp": 10, "pref": 16, "sort": 25}
@@ -775,7 +844,7 @@ def _home_filter_state() -> tuple[str, tuple[str, ...], tuple[str, ...], str]:
 
 
 def _sort_cards(cards: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
-    """按真实字段排序：人均从低到高 / 天数从长到短；默认保持编辑顺序。"""
+    """排序：默认按点赞+评论热度（全新站点全是 0 时稳定保持编辑顺序），另有真实字段的两种排法。"""
     if mode == "budget":
         return sorted(
             cards,
@@ -784,6 +853,8 @@ def _sort_cards(cards: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
         )
     if mode == "days":
         return sorted(cards, key=lambda c: -((c.get("payload") or {}).get("days", 0)))
+    if mode == "hot":
+        return sorted(cards, key=lambda c: -_social_score(str(c.get("key"))))
     return cards
 
 
@@ -803,7 +874,10 @@ def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tup
 
 
 def _home_nav_html(active: str = "guide") -> str:
-    """顶部导航条（照 wanderlog）：品牌在左，分区锚点在中间，右上是仓库外链和「开始规划」橙色胶囊。"""
+    """顶部导航条：品牌在左，两个分区锚点在中间，右上是仓库外链。
+
+    「开始规划」不做第二次：底部吸底输入卡那颗绿按钮就是唯一入口，导航里再放一颗只是重复。
+    """
     links = "".join(
         f"<a class='wz-link{' on' if key == active else ''}' href='{href}'>{label}</a>"
         for label, key, href in HOME_NAV_LINKS
@@ -814,42 +888,47 @@ def _home_nav_html(active: str = "guide") -> str:
         f"<nav class='wz-links'>{links}</nav>"
         "<div class='wz-right'>"
         f"<a class='wz-gh' href='{APP_REPO_URL}' target='_blank' rel='noopener'>GitHub ↗</a>"
-        "<a class='wz-pill' href='#sec-filter'>开始规划</a>"
         "</div></div>"
     )
 
 
 def _wz_card_html(preset: dict[str, Any], eager: bool = False) -> str:
-    """wanderlog 版指南卡：16:9 封面在上、白底文字块在下、整卡可点（图片与标题进详情），底部一条生成按钮。"""
+    """指南卡：16:9 封面 + 白底文字块 + 底部「生成 / 点赞 / 评论」一行，点击图片标题进详情。"""
     payload = preset.get("payload") or {}
     days = int(payload.get("days") or 0)
     people = int(payload.get("people") or 0)
     budget = float(payload.get("budget") or 0)
     key = escape(str(preset["key"]), quote=True)
-    city = str(payload.get("city") or "").replace("市", "").replace("州", "")
     src = escape(_cover_url(preset["img"]), quote=True)
     # 首批直接内联背景图（首屏不等脚本），其余挂 data-bg 由视口脚本按需加载
     img = f"<div class='wz-img' style=\"background-image:url('{src}')\"></div>" if eager else (
         f"<div class='wz-img' data-bg=\"{src}\"></div>"
     )
+    # 只留天数与人均：城市名在标题里已经出现过一次，不再重复一遍
     meta = []
-    if city:
-        meta.append(f"<span>📍 {escape(city)}</span>")
     if days:
         meta.append(f"<span>🗓 {days}天{max(days - 1, 0)}晚</span>")
     if budget and people:
         meta.append(f"<span class='wz-price'>人均¥{budget / people:,.0f}</span>")
+    soc = _social_of(str(preset["key"]))
+    liked = _me_id() in soc["likes"]
+    like_cls = "wz-like on" if liked else "wz-like"
     return (
         f"<div class='wz-card'><a class='wz-main' href='?c={key}'>"
         f"{img}<div class='wz-body'><div class='wz-tag'>{escape(preset['tag'])}</div>"
         f"<div class='wz-title'>{escape(preset['title'])}</div>"
         f"<div class='wz-desc'>{escape(preset['desc'])}</div>"
         f"<div class='wz-foot'>{''.join(meta)}</div></div></a>"
-        f"<a class='wz-gen' href='?r={key}'>⚡ 一键生成这个行程</a></div>"
+        "<div class='wz-actions'>"
+        f"<a class='wz-gen' href='?r={key}'>⚡ 一键生成</a>"
+        f"<a class='{like_cls}' href='?like={key}' title='点赞'>{'💚' if liked else '👍'} "
+        f"{len(soc['likes'])}</a>"
+        f"<a class='wz-cmt' href='?cmt={key}' title='评论'>💬 {len(soc['comments'])}</a>"
+        "</div></div>"
     )
 
 
-def _home_grid_html(cards: list[dict[str, Any]], eager: int = 8) -> str:
+def _home_grid_html(cards: list[dict[str, Any]], eager: int = 4) -> str:
     """卡片网格：纯 CSS grid 一次铺出来，列数由样式决定，不用 Streamlit 的列做格子。"""
     body = "".join(_wz_card_html(item, eager=idx < eager) for idx, item in enumerate(cards))
     return f"<div class='wz-grid'>{body}</div>"
@@ -897,10 +976,114 @@ def _inject_home_script(anchor: int | None = None) -> None:
         "<html><body style='margin:0'><script>(function(){var p=window.parent;"
         "var k=0;function fix(){var as=[];try{as=p.document.querySelectorAll("
         "'.wz-link[target],.wz-brand[target],.wz-pill[target],.wz-main[target],"
-        ".wz-gen[target],.wz-dest a[target]');}catch(e){}"
+        ".wz-gen[target],.wz-dest a[target],.wz-scta[target],.wz-like[target],"
+        ".wz-cmt[target]');}catch(e){}"
         "for(var i=0;i<as.length;i++)as[i].removeAttribute('target');"
         "if(k++<12)setTimeout(fix,200);}fix();"
         f"{scroll}}})();</script></body></html>"
+    )
+    frame = getattr(st, "iframe", None)
+    if callable(frame):
+        try:
+            frame(html, height=1)
+            return
+        except TypeError:
+            pass
+    st_components.html(html, height=0)
+
+
+HOME_BANNER_SLIDES = 5
+
+
+def _city_short(city: str) -> str:
+    """城市短名：去掉「市 / 地区 / 自治州」后缀；三字以上的「…州」再去掉州（甘孜州→甘孜），广州这类两字州名保留。"""
+    name = re.sub(r"(市|地区|自治州)$", "", str(city or ""))
+    if name.endswith("州") and len(name) >= 3:
+        name = name[:-1]
+    return name
+
+
+def _home_banner_html(cards: list[dict[str, Any]]) -> str:
+    """顶部通栏广告位：一城一张的长方形翻页推荐，左文右图，自带箭头与圆点。"""
+    picks: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in cards:
+        city = str((item.get("payload") or {}).get("city") or item.get("key") or "")
+        if city in seen:
+            continue
+        seen.add(city)
+        picks.append(item)
+        if len(picks) >= HOME_BANNER_SLIDES:
+            break
+    if not picks:
+        return ""
+    slides: list[str] = []
+    dots: list[str] = []
+    for idx, item in enumerate(picks):
+        payload = item.get("payload") or {}
+        key = escape(str(item["key"]), quote=True)
+        src = escape(_cover_url(item["img"]), quote=True)
+        days = int(payload.get("days") or 0)
+        people = int(payload.get("people") or 0)
+        budget = float(payload.get("budget") or 0)
+        city = _city_short(str(payload.get("city") or ""))
+        bits = [
+            bit
+            for bit in (
+                city,
+                f"{days}天{max(days - 1, 0)}晚" if days else "",
+                f"人均¥{budget / people:,.0f}" if budget and people else "",
+            )
+            if bit
+        ]
+        slides.append(
+            f"<div class='wz-slide{' on' if idx == 0 else ''}' data-bg=\"{src}\">"
+            "<div class='wz-slide-shade'></div><div class='wz-slide-body'>"
+            f"<div class='wz-kicker'>编辑精选 · 第 {idx + 1} 站</div>"
+            f"<div class='wz-sh'>{escape(str(item['title']))}</div>"
+            f"<div class='wz-sp'>{escape(str(item['desc']))}</div>"
+            f"<div class='wz-smeta'>{' · '.join(escape(b) for b in bits)}</div>"
+            f"<a class='wz-scta' href='?c={key}'>查看行程 →</a>"
+            "</div></div>"
+        )
+        dots.append(
+            f"<div class='wz-dot{' on' if idx == 0 else ''}' "
+            f"role='button' aria-label='第 {idx + 1} 张'></div>"
+        )
+    return (
+        "<div class='wz-banner' id='sec-top'><div class='wz-slides'>"
+        + "".join(slides)
+        + "</div><div class='wz-arrow wz-prev' role='button' aria-label='上一张'>‹</div>"
+        "<div class='wz-arrow wz-next' role='button' aria-label='下一张'>›</div>"
+        "<div class='wz-dots'>"
+        + "".join(dots)
+        + "</div></div>"
+    )
+
+
+def _inject_banner_script() -> None:
+    """同源脚本：先把每张图预加载再写进背景（不然首帧常常是块空色），然后 5.2 秒自动翻页。"""
+    html = (
+        "<html><body style='margin:0'><script>(function(){var p=window.parent,d=p.document,n=0;"
+        "function boot(){var box=d.querySelector('.wz-banner');"
+        "if(!box){if(n++<40)setTimeout(boot,150);return;}"
+        "if(p.__wzBanTimer){clearInterval(p.__wzBanTimer);p.__wzBanTimer=null;}"
+        "var slides=box.querySelectorAll('.wz-slide'),dots=box.querySelectorAll('.wz-dot');"
+        "if(!slides.length)return;var i=0,timer=null;"
+        "for(var j=0;j<slides.length;j++)(function(el){var u=el.getAttribute('data-bg');"
+        "if(!u)return;var im=new p.Image();"
+        "im.onload=function(){el.style.backgroundImage='url(\"'+u+'\")';};im.src=u;})(slides[j]);"
+        "function go(k){i=(k+slides.length)%slides.length;"
+        "for(var j=0;j<slides.length;j++)slides[j].className='wz-slide'+(j===i?' on':'');"
+        "for(var m=0;m<dots.length;m++)dots[m].className='wz-dot'+(m===i?' on':'');}"
+        "function auto(){if(timer)clearInterval(timer);"
+        "timer=setInterval(function(){go(i+1);},5200);p.__wzBanTimer=timer;}"
+        "var pv=box.querySelector('.wz-prev'),nx=box.querySelector('.wz-next');"
+        "if(pv)pv.onclick=function(e){e.preventDefault();go(i-1);auto();};"
+        "if(nx)nx.onclick=function(e){e.preventDefault();go(i+1);auto();};"
+        "for(var q=0;q<dots.length;q++)(function(idx){dots[idx].onclick=function(e){"
+        "e.preventDefault();go(idx);auto();};})(q);"
+        "go(0);auto();}boot();})();</script></body></html>"
     )
     frame = getattr(st, "iframe", None)
     if callable(frame):
@@ -961,22 +1144,49 @@ body:has(.st-key-home_site) .stApp{background:#FFFFFF!important}
 body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
 /* Streamlit 自己的块间距会把内容拆散，统一收掉，间距交给下面的 CSS */
 .st-key-home_site div[data-testid="stVerticalBlock"]{gap:0!important}
-/* ---------- 首屏大标题 ---------- */
-.wz-hero{max-width:1140px;margin:0 auto;padding:calc(var(--hm-bar-h,64px) + 24px) 20px 0}
-.wz-hero h1{margin:0;font-size:clamp(23px,2.2vw,31px);line-height:1.2;font-weight:800;
-  color:#101B24;letter-spacing:-.8px}
-.wz-hero-sub{margin:12px 0 0;font-size:13.5px;color:#61707C;line-height:2}
-.wz-hero-sub em{font-style:normal;margin-right:10px}
-.wz-dest{display:inline-flex;flex-wrap:wrap;gap:7px;vertical-align:-3px}
-.wz-dest a{font-size:13px;font-weight:700;color:#0B6BCB;text-decoration:none;
-  background:#F1F6FC;border-radius:999px;padding:4px 12px;line-height:1.4}
-.wz-dest a:hover{background:#0B6BCB;color:#FFFFFF}
+/* ---------- 顶部通栏推荐位：长方形翻页广告 ---------- */
+.wz-banner{position:relative;width:min(1140px,calc(100% - 40px));
+  margin:calc(var(--hm-bar-h,64px) + 14px) auto 0;
+  aspect-ratio:1140/212;border-radius:16px;overflow:hidden;background:#12202A;
+  box-shadow:0 10px 26px rgba(16,27,36,.10)}
+.wz-slides{position:absolute;inset:0}
+.wz-slide{position:absolute;inset:0;display:none;background-size:cover;background-position:center}
+.wz-slide.on{display:block;animation:wzFade .45s ease}
+@keyframes wzFade{from{opacity:.25}to{opacity:1}}
+.wz-slide-shade{position:absolute;inset:0;
+  background:linear-gradient(90deg,rgba(8,20,28,.88) 0%,rgba(8,20,28,.64) 44%,rgba(8,20,28,.06) 80%)}
+.wz-slide-body{position:absolute;left:38px;bottom:32px;right:52%;color:#FFFFFF;
+  display:flex;flex-direction:column;gap:7px;align-items:flex-start}
+.wz-kicker{font-size:11.5px;font-weight:800;letter-spacing:1.2px;color:#FFC8A8;
+  background:rgba(240,86,44,.22);border:1px solid rgba(255,200,168,.45);
+  border-radius:999px;padding:3px 10px;line-height:1.3}
+.wz-sh{font-size:clamp(18px,2vw,26px);font-weight:800;line-height:1.25;letter-spacing:-.4px;
+  text-shadow:0 2px 12px rgba(0,0,0,.35)}
+.wz-sp{font-size:13.5px;color:rgba(255,255,255,.86);line-height:1.6}
+.wz-smeta{font-size:12px;color:rgba(255,255,255,.74)}
+.wz-scta{margin-top:4px;font-size:13px;font-weight:800;color:#14212B;background:#FFFFFF;
+  text-decoration:none;border-radius:999px;padding:8px 18px;box-shadow:0 6px 16px rgba(0,0,0,.22)}
+.wz-scta:hover{background:#F0562C;color:#FFFFFF}
+/* 箭头默认隐身，鼠标进到横幅里才浮出来，免得压住左侧标题 */
+.wz-arrow{position:absolute;top:50%;transform:translateY(-50%);width:34px;height:34px;
+  border-radius:50%;cursor:pointer;font-size:20px;line-height:1;color:#14212B;
+  background:rgba(255,255,255,.9);box-shadow:0 4px 12px rgba(0,0,0,.18);
+  display:grid;place-items:center;padding-bottom:3px;z-index:3;user-select:none;
+  opacity:0;transition:opacity .2s ease}
+.wz-banner:hover .wz-arrow,.wz-banner:focus-within .wz-arrow{opacity:1}
+.wz-arrow:hover{background:#FFFFFF}
+.wz-prev{left:14px}.wz-next{right:14px}
+.wz-dots{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;
+  display:flex;gap:7px;z-index:3}
+.wz-dot{width:7px;height:7px;border-radius:50%;cursor:pointer;background:rgba(255,255,255,.42);
+  transition:width .2s ease,background .2s ease}
+.wz-dot.on{width:20px;border-radius:999px;background:#FFFFFF}
 /* ---------- 分区标题 ---------- */
 .wz-sec{max-width:1140px;margin:6px auto 0;padding:0 20px;display:flex;align-items:baseline;gap:12px}
 .wz-sec h2{margin:0;font-size:20px;font-weight:800;color:#101B24;letter-spacing:-.3px}
 .wz-sec .wz-count{margin-left:auto;font-size:12.5px;color:#7A8794}
 /* ---------- 指南卡网格：4 / 3 / 2 / 1 列 ---------- */
-.wz-grid{max-width:1140px;margin:10px auto 0;padding:0 20px;display:grid;
+.wz-grid{max-width:1140px;margin:4px auto 0;padding:0 20px;display:grid;
   grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 24px}
 .wz-card{display:flex;flex-direction:column;background:#FFFFFF;border:1px solid #EBF0F4;
   border-radius:14px;overflow:hidden;transition:box-shadow .22s ease,transform .22s ease,
@@ -995,9 +1205,16 @@ body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
 .wz-foot{display:flex;flex-wrap:nowrap;gap:0 12px;margin-top:7px;font-size:11.5px;
   color:#7A8794;white-space:nowrap;overflow:hidden}
 .wz-price{color:#0F8A72;font-weight:800}
-.wz-gen{margin:0 14px 10px;padding:6px 0;text-align:center;font-size:12.5px;font-weight:800;
+/* 卡片底部一行：生成主按钮占满，右侧点赞与评论两枚小胶囊 */
+.wz-actions{display:flex;align-items:center;gap:6px;margin:0 14px 10px}
+.wz-gen{flex:1 1 auto;padding:6px 0;text-align:center;font-size:12.5px;font-weight:800;
   color:#0F8A72;background:#EAF7F3;border-radius:8px;text-decoration:none;transition:all .18s ease}
 .wz-gen:hover{background:#0F8A72;color:#FFFFFF}
+.wz-like,.wz-cmt{flex:0 0 auto;font-size:12.5px;font-weight:800;color:#33424C;text-decoration:none;
+  background:#F4F7F9;border:1px solid #E3EAEF;border-radius:8px;padding:6px 8px;line-height:1;
+  white-space:nowrap;transition:all .18s ease}
+.wz-like:hover,.wz-cmt:hover{background:#EAF7F3;border-color:#BFE6DA;color:#0F8A72}
+.wz-like.on{background:#E7F7F1;border-color:#9FDCC8;color:#0F8A72}
 /* 首页的吸底输入卡：调成几乎不透明白卡，卡片从它下面滑过时不会透出半截文字 */
 body:has(.st-key-home_site) .st-key-composer{background:rgba(255,255,255,.975);
   padding:10px clamp(12px,1.5vw,20px)}
@@ -1016,7 +1233,7 @@ body:has(.st-key-home_site) .st-key-composer:focus-within [data-testid="stTextAr
 /* 设置弹层的面板挂在 body 上：只要弹层开着，就别把触发它的那一行收回去 */
 body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]){display:block!important}
 /* ---------- 筛选胶囊：一行横向滑动，跟着内容走，不带任何发光/动画 ---------- */
-.st-key-home_filters{position:static!important;margin:6px auto 0;max-width:1140px;
+.st-key-home_filters{position:static!important;margin:2px auto 0;max-width:1140px;
   padding:0 20px!important;background:none!important;backdrop-filter:none!important}
 .st-key-home_filters div[data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;
   overflow-x:auto!important;overflow-y:hidden!important;gap:7px!important;scrollbar-width:none;
@@ -1045,26 +1262,35 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
 .wz-foot-note{max-width:1140px;margin:26px auto 0;padding:0 20px;font-size:12.5px;color:#8A97A2;
   text-align:center;line-height:1.9}
 .hf-empty{max-width:1140px;margin:40px auto 0;padding:34px 20px;text-align:center;color:#5A6874;
-  font-size:14px;background:#F8FAFB;border:1px dashed #E1E8ED;border-radius:14px}
+  font-size:14px;background:#FFFFFF;border:1px dashed #DDE5EA;border-radius:14px}
+/* 评论区弹窗里的一条：昵称在上、正文在下，左对齐不抢眼 */
+.wz-cmt-row{padding:9px 0;border-bottom:1px solid #EEF2F5;line-height:1.65}
+.wz-cmt-row b{display:block;font-size:12.5px;color:#0F8A72}
+.wz-cmt-row span{font-size:13.5px;color:#2A3740}
 /* ---------- 断点 ---------- */
 /* 矮一点的笔记本屏（1280×800 / 1366×768）：导航压矮、去掉摘要行，保证整张卡连按钮都落在输入卡上方 */
 @media (max-height:840px){
   :root{--hm-bar-h:56px}
   .wz-nav{height:56px}
-  .wz-hero{padding-top:calc(var(--hm-bar-h,56px) + 12px)}
-  .wz-hero h1{font-size:24px}
-  .wz-hero-sub{margin-top:6px}
-  .wz-sec{margin-top:0}
+  .wz-banner{margin-top:calc(var(--hm-bar-h,56px) + 8px);aspect-ratio:1140/158;
+    border-radius:14px}
+  .wz-slide-body{left:30px;bottom:18px;gap:4px}
+  .wz-sh{font-size:19px}
+  .wz-sp{display:none}
+  .wz-kicker{font-size:10.5px;padding:2px 9px}
+  .wz-scta{margin-top:2px;padding:5px 14px;font-size:12.5px}
+  .wz-sec{margin-top:2px}
   .st-key-home_filters{margin-top:0}
   .wz-grid{margin-top:2px;gap:18px 24px}
-  .wz-gen{padding:4px 0;margin-bottom:8px}
+  .wz-gen{padding:4px 0}
+  .wz-actions{margin-bottom:8px}
 }
 @media (max-width:1040px){.wz-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:820px){
   .wz-nav{gap:16px;padding:0 16px}
   .wz-links{display:none}
   .wz-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-  .wz-hero{padding-top:28px}
+  .wz-banner{width:calc(100% - 32px)}
 }
 @media (max-width:560px){
   .wz-grid{grid-template-columns:1fr}
@@ -1072,7 +1298,11 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
   .wz-sec{flex-wrap:wrap;gap:2px 10px}
   .wz-sec h2{font-size:18px}
   .wz-sec .wz-count{margin-left:0;width:100%}
-  .wz-hero h1{font-size:22px}
+  .wz-banner{width:calc(100% - 28px);aspect-ratio:16/11;margin-top:calc(var(--hm-bar-h,56px) + 10px)}
+  .wz-slide-body{left:18px;right:36%;bottom:18px;gap:5px}
+  .wz-sp{display:none}
+  .wz-sh{font-size:17px}
+  .wz-arrow{width:28px;height:28px;font-size:17px}
   .st-key-home_site{padding-bottom:calc(var(--ci-composer-h,320px) + 20px)}
 }
 </style>
@@ -1859,9 +2089,9 @@ section[data-testid="stSidebar"] [data-testid="stCheckbox"] p {
 
 /* ---------- 维度一：背景与层次 ---------- */
 /* 主题背景：原「航线图」矢量纹理下线，画面交给页面最底层的 .tv-bg 图片轮播。
-   这里只留 html/body 的深色底：图片加载前后都不闪白，也是遮罩之外的最终底色。 */
+   底色统一纯白：图片加载前后都不闪灰，首页与结果页共用同一块白底。 */
 html, body {
-    background: #F4F7F5 !important;
+    background: #FFFFFF !important;
 }
 .stApp,
 [data-testid="stAppViewContainer"],
@@ -5167,38 +5397,100 @@ _QC_CITY_CSS = """
 # ci-city v1
 
 
-def render_empty_state() -> None:
-    """首屏（照 wanderlog 旅行指南页）：顶部导航 + 大标题 + 热门目的地文字链接 + 分区标题 + 指南卡网格。
+def _comment_panel(preset: dict[str, Any]) -> None:
+    """评论区：先列真实评论，再给昵称与正文输入，发出去就落盘并刷新。"""
+    key = str(preset["key"])
+    soc = _social_of(key)
+    st.caption(f"👍 {len(soc['likes'])} 人点赞 · 💬 {len(soc['comments'])} 条评论")
+    if soc["comments"]:
+        for one in list(reversed(soc["comments"]))[:30]:
+            st.markdown(
+                f"<div class='wz-cmt-row'><b>{escape(str(one.get('who') or '匿名旅行者'))}"
+                f" · {escape(str(one.get('at') or ''))}</b>"
+                f"<span>{escape(str(one.get('text') or ''))}</span></div>",
+                unsafe_allow_html=True,
+            )
+    else:
+        st.caption("还没有评论，第一条就留给你了。")
+    who = st.text_input(
+        "昵称（可不填）", key=f"cmt_who_{key}", max_chars=20, placeholder="匿名旅行者"
+    )
+    body = st.text_area(
+        "你想说点什么", key=f"cmt_text_{key}", max_chars=300, height=88,
+        placeholder="这条线路值不值、哪一步要注意……",
+    )
+    col_send, col_close = st.columns(2)
+    if col_send.button("发表评论", key=f"cmt_send_{key}", type="primary", use_container_width=True):
+        text = body.strip()
+        if not text:
+            st.warning("先写点什么再发。")
+        else:
+            data = _social_all()
+            row = data.setdefault(key, {"likes": [], "comments": []})
+            row["comments"] = [
+                c for c in (row.get("comments") or []) if isinstance(c, dict)
+            ] + [
+                {
+                    "who": (who.strip() or "匿名旅行者")[:20],
+                    "text": text[:300],
+                    "at": time.strftime("%m-%d %H:%M"),
+                }
+            ]
+            row["likes"] = [str(x) for x in (row.get("likes") or [])]
+            data[key] = row
+            _social_save(data)
+            st.rerun()
+    if col_close.button("关闭", key=f"cmt_close_{key}", use_container_width=True):
+        st.session_state["_cmt_open"] = ""
+        st.rerun()
 
-    卡片改成「16:9 封面在上、白底文字块在下、整卡是链接」，页面自然滚动，
-    首屏只铺 HOME_BATCH 张，点「加载更多」每次再加一批，图片按视口懒加载。
+
+def _render_comment_dialog(cards: list[dict[str, Any]]) -> None:
+    """?cmt=key 唤起的评论弹窗；卡片池里找不到这条就直接收掉，不留空窗。"""
+    key = str(st.session_state.get("_cmt_open") or "")
+    if not key:
+        return
+    target = next((c for c in cards if str(c.get("key")) == key), None) or find_card(key)
+    if not target:
+        st.session_state["_cmt_open"] = ""
+        return
+
+    @st.dialog(f"评论 · {target['title']}", width="large")
+    def _dlg() -> None:
+        _comment_panel(target)
+
+    _dlg()
+
+
+def render_empty_state() -> None:
+    """首屏：顶部导航 + 通栏翻页推荐 + 分区标题 + 分类胶囊 + 指南卡网格（可点赞、可评论）。
+
+    卡片「16:9 封面 + 白底文字块 + 底部一行生成/点赞/评论」，页面自然滚动，
+    首屏只铺 HOME_BATCH 张，点「加载更多」再加一批，图片按视口懒加载。
     """
     cards, scope = pick_recommendations()
     # 分类条件在卡片池上做交集过滤；过滤后为空就只留筛选条，让用户自己改回来
     prov, comp, pref, sort = _home_filter_state()
     if prov or comp or pref or sort:
-        cards = _sort_cards(_filter_cards(cards, prov, comp, pref), sort)
+        cards = _filter_cards(cards, prov, comp, pref)
         picked = [prov.replace("省", "").replace("市", "")] if prov else []
         picked += ["/".join(comp)] if comp else []
         picked += ["/".join(pref)] if pref else []
         picked += [HOME_SORT_LABELS[sort]] if sort in HOME_SORT_LABELS else []
         scope = " · ".join(picked) + f" · {len(cards)} 张"
+    # 不选排序时默认按「点赞 + 评论」热度优先；数据全为 0 就保持编辑顺序
+    cards = _sort_cards(cards, sort or "hot")
 
     inject_css()
     st.markdown(_home_browse_css(), unsafe_allow_html=True)
     active = "sort" if sort else "pref" if pref else "prov" if (prov or comp) else "guide"
     st.markdown(_home_nav_html(active), unsafe_allow_html=True)
 
-    # 大标题 + 热门目的地文字链接（点一下就是一次省份筛选，链接走 ?p=）
-    dest = "".join(f"<a href='?p={p}'>{label}</a>" for p, label in HOME_DEST_LINKS)
-    st.markdown(
-        "<div class='wz-hero' id='sec-top'>"
-        "<h1>探索旅行指南和行程</h1>"
-        f"<p class='wz-hero-sub' id='sec-dest'><em>或浏览我们的热门目的地：</em>"
-        f"<span class='wz-dest'>{dest}</span></p></div>",
-        unsafe_allow_html=True,
-    )
-    # 分区标题：范围说明放右侧，替代原来浮在左上角的页码
+    # 顶部通栏翻页推荐（广告位）：过滤后没卡片就退回全国池，不至于空一块
+    banner = _home_banner_html(cards or pick_recommendations()[0])
+    if banner:
+        st.markdown(banner, unsafe_allow_html=True)
+    # 分区标题：范围说明放右侧
     count = f"{len(cards)} 篇指南" if cards else "0 篇指南"
     st.markdown(
         f"<div class='wz-sec' id='sec-guides'><h2>最近的旅行指南</h2>"
@@ -5207,8 +5499,10 @@ def render_empty_state() -> None:
     )
     with st.container(key="home_filters"):
         _home_chip_row(prov, comp, pref, sort)
-    # 链接改成同页跳转（Streamlit 默认给所有 a 加 target=_blank）
+    # 链接改成同页跳转（Streamlit 默认给所有 a 加 target=_blank），并驱动顶部轮播
     _inject_home_script(HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or "")))
+    if banner:
+        _inject_banner_script()
 
     if not cards:
         st.markdown(
@@ -5221,7 +5515,7 @@ def render_empty_state() -> None:
     shown = max(HOME_BATCH, int(st.session_state.get("_home_shown") or 0))
     shown = min(shown, len(cards))
     with st.container(key="home_site"):
-        st.markdown(_home_grid_html(cards[:shown], eager=8), unsafe_allow_html=True)
+        st.markdown(_home_grid_html(cards[:shown], eager=4), unsafe_allow_html=True)
         if shown < len(cards):
             with st.container(key="home_more"):
                 if st.button(f"加载更多指南（还有 {len(cards) - shown} 篇）", key="home_more_btn"):
@@ -5234,6 +5528,7 @@ def render_empty_state() -> None:
                 unsafe_allow_html=True,
             )
     _inject_wz_lazy()
+    _render_comment_dialog(cards)
 
 
 
@@ -8734,13 +9029,15 @@ def _play_intro(result: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def apply_home_anchor() -> None:
-    """首页链接落地：?g= 滚到胶囊分组，?p= 选省份，?c= 开详情，?r= 直接生成；参数用完即删。"""
+    """首页链接落地：?g= 滚到胶囊分组，?p= 选省份，?c= 开详情，?r= 直接生成，?like= 点赞，?cmt= 开评论。"""
     qp = st.query_params
     g = str(qp.get("g") or "")
     prov = str(qp.get("p") or "")
     detail = str(qp.get("c") or "")
     run = str(qp.get("r") or "")
-    if not any((g, prov, detail, run)):
+    like = str(qp.get("like") or "")
+    cmt = str(qp.get("cmt") or "")
+    if not any((g, prov, detail, run, like, cmt)):
         return
     if g in HOME_CHIP_ANCHOR:
         st.session_state["_chip_scroll"] = g
@@ -8757,7 +9054,14 @@ def apply_home_anchor() -> None:
                 st.session_state["_pending_preset"] = item
                 st.session_state["_run_preset"] = True
                 break
-    for name in ("g", "p", "c", "r"):
+    if like:
+        # 同一个人再点一次就是取消赞；热度和排名下一次渲染立刻生效
+        was_liked = _me_id() in _social_of(like)["likes"]
+        _toggle_like(like)
+        st.toast("已取消点赞" if was_liked else "已点赞，排序会按热度更新", icon="👍")
+    if cmt:
+        st.session_state["_cmt_open"] = cmt
+    for name in ("g", "p", "c", "r", "like", "cmt"):
         try:
             del st.query_params[name]
         except Exception:
@@ -8874,3 +9178,8 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
+
+
+
