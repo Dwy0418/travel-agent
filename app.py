@@ -999,9 +999,22 @@ body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
   color:#0F8A72;background:#EAF7F3;border-radius:8px;text-decoration:none;transition:all .18s ease}
 .wz-gen:hover{background:#0F8A72;color:#FFFFFF}
 /* 首页的吸底输入卡：调成几乎不透明白卡，卡片从它下面滑过时不会透出半截文字 */
-body:has(.st-key-home_site) .st-key-composer{background:rgba(255,255,255,.975)}
+body:has(.st-key-home_site) .st-key-composer{background:rgba(255,255,255,.975);
+  padding:10px clamp(12px,1.5vw,20px)}
 body:has(.st-key-home_site) .st-key-composer .ci-composer-hint{display:none}
-body:has(.st-key-home_site) .st-key-composer [data-testid="stTextArea"] textarea{min-height:52px!important}
+/* 首页输入卡默认压成一条窄栏：藏掉「精确设置」和「大致想法」标签，输入框只留一行；
+   点进输入框（:focus-within）或设置弹层打开时，这些再原样展开，回到完整输入卡 */
+body:has(.st-key-home_site) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]),
+body:has(.st-key-home_site) .st-key-composer > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]){display:none}
+body:has(.st-key-home_site) .st-key-composer [data-testid="stTextArea"] textarea{
+  height:38px!important;min-height:38px!important}
+body:has(.st-key-home_site) .st-key-composer:focus-within > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]),
+body:has(.st-key-home_site) .st-key-composer:focus-within > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]),
+body:has(.st-key-home_site) .st-key-composer .st-key-f_idea:focus-within ~ div[data-testid="stElementContainer"]{display:block}
+body:has(.st-key-home_site) .st-key-composer:focus-within [data-testid="stTextArea"] textarea{
+  height:62px!important;min-height:62px!important}
+/* 设置弹层的面板挂在 body 上：只要弹层开着，就别把触发它的那一行收回去 */
+body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]){display:block!important}
 /* ---------- 筛选胶囊：一行横向滑动，跟着内容走，不带任何发光/动画 ---------- */
 .st-key-home_filters{position:static!important;margin:6px auto 0;max-width:1140px;
   padding:0 20px!important;background:none!important;backdrop-filter:none!important}
@@ -1045,7 +1058,6 @@ body:has(.st-key-home_site) .st-key-composer [data-testid="stTextArea"] textarea
   .st-key-home_filters{margin-top:0}
   .wz-grid{margin-top:2px;gap:18px 24px}
   .wz-gen{padding:4px 0;margin-bottom:8px}
-  .wz-desc{display:none}
 }
 @media (max-width:1040px){.wz-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:820px){
