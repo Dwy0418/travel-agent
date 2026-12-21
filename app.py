@@ -968,6 +968,9 @@ def _home_nav_html(active: str = "guide") -> str:
         "<div class='wz-right'>"
         f"<a class='wz-gh' href='{APP_REPO_URL}' target='_blank' rel='noopener'>GitHub ↗</a>"
         "</div></div>"
+        # 首页标记：只要它在，白底 / 隐藏动态背景 / 折叠输入卡这些规则就生效，
+        # 空结果、只筛出一张卡的时候也不会退回深色底图。
+        "<span class='wz-home-flag'></span>"
     )
 
 
@@ -1072,6 +1075,7 @@ def _inject_home_script(anchor: int | None = None) -> None:
 
 
 HOME_BANNER_SLIDES = 5
+SLIDE_SEC = 5.2  # 横幅每张停留秒数（CSS 动画与脚本跳页共用）
 
 
 def _city_short(city: str) -> str:
@@ -1116,7 +1120,8 @@ def _home_banner_html(cards: list[dict[str, Any]]) -> str:
             if bit
         ]
         slides.append(
-            f"<div class='wz-slide{' on' if idx == 0 else ''}' data-bg=\"{src}\">"
+            f"<div class='wz-slide' data-bg=\"{src}\" "
+            f"style=\"animation-delay:{idx * SLIDE_SEC:g}s\">"
             "<div class='wz-slide-shade'></div><div class='wz-slide-body'>"
             f"<div class='wz-kicker'>编辑精选 · 第 {idx + 1} 站</div>"
             f"<div class='wz-sh'>{escape(str(item['title']))}</div>"
@@ -1126,11 +1131,27 @@ def _home_banner_html(cards: list[dict[str, Any]]) -> str:
             "</div></div>"
         )
         dots.append(
-            f"<div class='wz-dot{' on' if idx == 0 else ''}' "
-            f"role='button' aria-label='第 {idx + 1} 张'></div>"
+            f"<div class='wz-dot' role='button' data-i='{idx}' "
+            f"aria-label='第 {idx + 1} 张' style=\"animation-delay:{idx * SLIDE_SEC:g}s\"></div>"
         )
+    n = len(picks)
+    dur = SLIDE_SEC * n
+    shown = f"{100 / n * 0.94:.2f}"  # 每张亮 94% 的时间，剩下 6% 做淡出，相邻两张轻微交叉
+    keyframes = (
+        "<style>"
+        f"#sec-top .wz-slide{{animation:wzRoll {dur:g}s linear infinite}}"
+        f"#sec-top .wz-dot{{animation:wzDot {dur:g}s linear infinite}}"
+        f"@keyframes wzRoll{{0%{{opacity:1;visibility:visible}}{shown}%{{opacity:1;visibility:visible}}"
+        f"{100 / n:.2f}%{{opacity:0;visibility:hidden}}100%{{opacity:0;visibility:hidden}}}}"
+        f"@keyframes wzDot{{0%{{width:20px;background:#FFFFFF}}{shown}%{{width:20px;background:#FFFFFF}}"
+        f"{100 / n:.2f}%{{width:7px;background:rgba(255,255,255,.42)}}"
+        "100%{width:7px;background:rgba(255,255,255,.42)}}"
+        "</style>"
+    )
     return (
-        "<div class='wz-banner' id='sec-top'><div class='wz-slides'>"
+        "<div class='wz-banner' id='sec-top'>"
+        + keyframes
+        + "<div class='wz-slides'>"
         + "".join(slides)
         + "</div><div class='wz-arrow wz-prev' role='button' aria-label='上一张'>‹</div>"
         "<div class='wz-arrow wz-next' role='button' aria-label='下一张'>›</div>"
@@ -1141,28 +1162,33 @@ def _home_banner_html(cards: list[dict[str, Any]]) -> str:
 
 
 def _inject_banner_script() -> None:
-    """同源脚本：先把每张图预加载再写进背景（不然首帧常常是块空色），然后 5.2 秒自动翻页。"""
+    """只做两件事：预加载横幅图片；点箭头/圆点时把 CSS 动画重新对齐到那一张。"""
     html = (
         "<html><body style='margin:0'><script>(function(){var p=window.parent,d=p.document,n=0;"
         "function boot(){var box=d.querySelector('.wz-banner');"
-        "if(!box){if(n++<40)setTimeout(boot,150);return;}"
-        "if(p.__wzBanTimer){clearInterval(p.__wzBanTimer);p.__wzBanTimer=null;}"
+        "if(!box||!box.querySelectorAll('.wz-slide').length){if(n++<40)setTimeout(boot,150);return;}"
         "var slides=box.querySelectorAll('.wz-slide'),dots=box.querySelectorAll('.wz-dot');"
-        "if(!slides.length)return;var i=0,timer=null;"
         "for(var j=0;j<slides.length;j++)(function(el){var u=el.getAttribute('data-bg');"
         "if(!u)return;var im=new p.Image();"
         "im.onload=function(){el.style.backgroundImage='url(\"'+u+'\")';};im.src=u;})(slides[j]);"
-        "function go(k){i=(k+slides.length)%slides.length;"
-        "for(var j=0;j<slides.length;j++)slides[j].className='wz-slide'+(j===i?' on':'');"
-        "for(var m=0;m<dots.length;m++)dots[m].className='wz-dot'+(m===i?' on':'');}"
-        "function auto(){if(timer)clearInterval(timer);"
-        "timer=setInterval(function(){go(i+1);},5200);p.__wzBanTimer=timer;}"
+        # 重排动画的起点：把点中的那张放到相位 0，其余按顺序排后面
+        "function jump(i){var len=slides.length;if(!len)return;"
+        "i=((i%len)+len)%len;var dur=(5.2*len);"
+        "for(var k=0;k<len;k++){var dl=(((k-i+len)%len)*5.2)+'s';"
+        "slides[k].style.animation='none';void slides[k].offsetWidth;"
+        "slides[k].style.animation='wzRoll '+dur+'s linear infinite';"
+        "slides[k].style.animationDelay=dl;"
+        "if(dots[k]){dots[k].style.animation='none';void dots[k].offsetWidth;"
+        "dots[k].style.animation='wzDot '+dur+'s linear infinite';"
+        "dots[k].style.animationDelay=dl;}}"
+        "box.setAttribute('data-i',i);}"
+        "function cur(){var v=parseInt(box.getAttribute('data-i')||'0',10);"
+        "return isNaN(v)?0:v;}"
         "var pv=box.querySelector('.wz-prev'),nx=box.querySelector('.wz-next');"
-        "if(pv)pv.onclick=function(e){e.preventDefault();go(i-1);auto();};"
-        "if(nx)nx.onclick=function(e){e.preventDefault();go(i+1);auto();};"
-        "for(var q=0;q<dots.length;q++)(function(idx){dots[idx].onclick=function(e){"
-        "e.preventDefault();go(idx);auto();};})(q);"
-        "go(0);auto();}boot();})();</script></body></html>"
+        "if(pv)pv.onclick=function(e){e.preventDefault();jump(cur()-1);};"
+        "if(nx)nx.onclick=function(e){e.preventDefault();jump(cur()+1);};"
+        "for(var q=0;q<dots.length;q++)(function(k){dots[k].onclick=function(e){"
+        "e.preventDefault();jump(k);};})(q);}boot();})();</script></body></html>"
     )
     frame = getattr(st, "iframe", None)
     if callable(frame):
@@ -1214,13 +1240,13 @@ def _home_browse_css() -> str:
 /* ---------- 页面骨架：白底、按内容自然滚动，底部给吸底输入卡留位置 ---------- */
 .st-key-home_site{background:#FFFFFF;padding-bottom:calc(var(--ci-composer-h,240px) + 24px)}
 /* Streamlit 自带的大块上留白会把标题顶下去，首页自己按导航高度让位 */
-div[data-testid="stMainBlockContainer"]:has(.st-key-home_site){padding-top:0!important}
+div[data-testid="stMainBlockContainer"]:has(.wz-home-flag){padding-top:0!important}
 /* 首页的块间距用自己的 margin，Streamlit 默认 1rem 的 gap 会积成一截死区 */
-div[data-testid="stMainBlockContainer"]:has(.st-key-home_site) > div[data-testid="stVerticalBlock"]{
+div[data-testid="stMainBlockContainer"]:has(.wz-home-flag) > div[data-testid="stVerticalBlock"]{
   gap:8px!important}
-body:has(.st-key-home_site) .tv-bg,body:has(.st-key-home_site) .tv-bg-stage{display:none!important}
-body:has(.st-key-home_site) .stApp{background:#FFFFFF!important}
-body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
+body:has(.wz-home-flag) .tv-bg,body:has(.wz-home-flag) .tv-bg-stage{display:none!important}
+body:has(.wz-home-flag) .stApp{background:#FFFFFF!important}
+body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
 /* Streamlit 自己的块间距会把内容拆散，统一收掉，间距交给下面的 CSS */
 .st-key-home_site div[data-testid="stVerticalBlock"]{gap:0!important}
 /* ---------- 顶部通栏推荐位：长方形翻页广告 ---------- */
@@ -1229,9 +1255,9 @@ body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
   aspect-ratio:1140/212;border-radius:16px;overflow:hidden;background:#12202A;
   box-shadow:0 10px 26px rgba(16,27,36,.10)}
 .wz-slides{position:absolute;inset:0}
-.wz-slide{position:absolute;inset:0;display:none;background-size:cover;background-position:center}
-.wz-slide.on{display:block;animation:wzFade .45s ease}
-@keyframes wzFade{from{opacity:.25}to{opacity:1}}
+/* 翻页交给 CSS 动画（时长与切片在 banner 自己的 <style> 里按张数算），脚本只负责预加载图片 */
+.wz-slide{position:absolute;inset:0;background-size:cover;background-position:center;
+  opacity:0;visibility:hidden}
 .wz-slide-shade{position:absolute;inset:0;
   background:linear-gradient(90deg,rgba(8,20,28,.88) 0%,rgba(8,20,28,.64) 44%,rgba(8,20,28,.06) 80%)}
 .wz-slide-body{position:absolute;left:38px;bottom:32px;right:52%;color:#FFFFFF;
@@ -1257,13 +1283,22 @@ body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
 .wz-prev{left:14px}.wz-next{right:14px}
 .wz-dots{position:absolute;left:50%;transform:translateX(-50%);bottom:12px;
   display:flex;gap:7px;z-index:3}
-.wz-dot{width:7px;height:7px;border-radius:50%;cursor:pointer;background:rgba(255,255,255,.42);
-  transition:width .2s ease,background .2s ease}
-.wz-dot.on{width:20px;border-radius:999px;background:#FFFFFF}
+.wz-dot{width:7px;height:7px;border-radius:999px;cursor:pointer;background:rgba(255,255,255,.42)}
 /* ---------- 分区标题 ---------- */
 .wz-sec{max-width:1140px;margin:6px auto 0;padding:0 20px;display:flex;align-items:baseline;gap:12px}
 .wz-sec h2{margin:0;font-size:20px;font-weight:800;color:#101B24;letter-spacing:-.3px}
 .wz-sec .wz-count{margin-left:auto;font-size:12.5px;color:#7A8794}
+/* 分类胶囊排成一行、横向滑动：标签按自身宽度排开，不会被列宽挤到出屏 */
+.st-key-home_filters [data-testid="stHorizontalBlock"]{display:flex!important;flex-wrap:nowrap!important;
+  gap:8px!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
+  padding:2px 2px 6px;justify-content:flex-start!important}
+.st-key-home_filters [data-testid="stHorizontalBlock"]::-webkit-scrollbar{display:none}
+.st-key-home_filters [data-testid="stColumn"]{flex:0 0 auto!important;width:auto!important;
+  min-width:0!important;max-width:none!important}
+.st-key-home_filters button{white-space:nowrap}
+/* 右侧淡出，暗示这排胶囊还能往右滑 */
+.st-key-home_filters{-webkit-mask-image:linear-gradient(90deg,#000 92%,transparent 100%);
+  mask-image:linear-gradient(90deg,#000 92%,transparent 100%)}
 /* ---------- 指南卡网格：4 / 3 / 2 / 1 列 ---------- */
 .wz-grid{max-width:1140px;margin:4px auto 0;padding:0 20px;display:grid;
   grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 24px}
@@ -1295,19 +1330,19 @@ body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
 .wz-like:hover,.wz-cmt:hover{background:#EAF7F3;border-color:#BFE6DA;color:#0F8A72}
 .wz-like.on{background:#E7F7F1;border-color:#9FDCC8;color:#0F8A72}
 /* 首页的吸底输入卡：调成几乎不透明白卡，卡片从它下面滑过时不会透出半截文字 */
-body:has(.st-key-home_site) .st-key-composer{background:rgba(255,255,255,.975);
+body:has(.wz-home-flag) .st-key-composer{background:rgba(255,255,255,.975);
   padding:10px clamp(12px,1.5vw,20px)}
-body:has(.st-key-home_site) .st-key-composer .ci-composer-hint{display:none}
+body:has(.wz-home-flag) .st-key-composer .ci-composer-hint{display:none}
 /* 首页输入卡默认压成一条窄栏：藏掉「精确设置」和「大致想法」标签，输入框只留一行；
    点进输入框（:focus-within）或设置弹层打开时，这些再原样展开，回到完整输入卡 */
-body:has(.st-key-home_site) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]),
-body:has(.st-key-home_site) .st-key-composer > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]){display:none}
-body:has(.st-key-home_site) .st-key-composer [data-testid="stTextArea"] textarea{
+body:has(.wz-home-flag) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]),
+body:has(.wz-home-flag) .st-key-composer > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]){display:none}
+body:has(.wz-home-flag) .st-key-composer [data-testid="stTextArea"] textarea{
   height:38px!important;min-height:38px!important}
-body:has(.st-key-home_site) .st-key-composer:focus-within > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]),
-body:has(.st-key-home_site) .st-key-composer:focus-within > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]),
-body:has(.st-key-home_site) .st-key-composer .st-key-f_idea:focus-within ~ div[data-testid="stElementContainer"]{display:block}
-body:has(.st-key-home_site) .st-key-composer:focus-within [data-testid="stTextArea"] textarea{
+body:has(.wz-home-flag) .st-key-composer:focus-within > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]),
+body:has(.wz-home-flag) .st-key-composer:focus-within > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]),
+body:has(.wz-home-flag) .st-key-composer .st-key-f_idea:focus-within ~ div[data-testid="stElementContainer"]{display:block}
+body:has(.wz-home-flag) .st-key-composer:focus-within [data-testid="stTextArea"] textarea{
   height:62px!important;min-height:62px!important}
 /* 设置弹层的面板挂在 body 上：只要弹层开着，就别把触发它的那一行收回去 */
 body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]){display:block!important}
@@ -1340,7 +1375,8 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
 .st-key-home_more button:hover{border-color:#14212B!important;background:#F7FAFB!important}
 .wz-foot-note{max-width:1140px;margin:26px auto 0;padding:0 20px;font-size:12.5px;color:#8A97A2;
   text-align:center;line-height:1.9}
-.hf-empty{max-width:1140px;margin:40px auto 0;padding:34px 20px;text-align:center;color:#5A6874;
+.hf-empty{max-width:1140px;margin:40px auto calc(var(--ci-composer-h,240px) + 30px);
+  padding:34px 20px;text-align:center;color:#5A6874;
   font-size:14px;background:#FFFFFF;border:1px dashed #DDE5EA;border-radius:14px}
 /* 评论区弹窗里的一条：昵称在上、正文在下，左对齐不抢眼 */
 .wz-cmt-row{padding:9px 0;border-bottom:1px solid #EEF2F5;line-height:1.65}
@@ -1374,9 +1410,9 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
 @media (max-width:560px){
   .wz-grid{grid-template-columns:1fr}
   .wz-gh{display:none}
-  .wz-sec{flex-wrap:wrap;gap:2px 10px}
+  .wz-sec{flex-wrap:wrap;gap:2px 10px;margin-bottom:6px}
   .wz-sec h2{font-size:18px}
-  .wz-sec .wz-count{margin-left:0;width:100%}
+  .wz-sec .wz-count{margin-left:0;width:100%;font-size:11.5px}
   .wz-banner{width:calc(100% - 28px);aspect-ratio:16/11;margin-top:calc(var(--hm-bar-h,56px) + 10px)}
   .wz-slide-body{left:18px;right:36%;bottom:18px;gap:5px}
   .wz-sp{display:none}
@@ -1747,7 +1783,7 @@ p, li, label, span { color: #33475B; }
 div[data-testid="stHeader"] { background: transparent !important; }
 /* 首页是全屏卡片墙：连顶栏一起藏掉，否则贴顶横幅与胶囊条会被压在 Deploy/Fork 那一排下面 */
 body:has(.st-key-home_pages) header[data-testid="stHeader"],
-body:has(.st-key-home_site) header[data-testid="stHeader"] { display: none !important; }
+body:has(.wz-home-flag) header[data-testid="stHeader"] { display: none !important; }
 div[data-testid="stDecoration"] { display: none !important; }
 div[data-testid="stToolbar"] { right: 1rem; }
 section.main > div.block-container,
@@ -9252,6 +9288,8 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
+
 
 
 
