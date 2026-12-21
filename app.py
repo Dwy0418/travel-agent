@@ -747,15 +747,21 @@ HOME_SORT_CHIPS: list[tuple[str, str, Any]] = [
     ("📅 天数从长到短", "hf_sort", "days"),
 ]
 HOME_SORT_LABELS = {"budget": "人均从低到高", "days": "天数从长到短"}
-# 顶部导航（参考旅行内容站的分区导航）：链接走 ?g= 锚点，落地后清空筛选并横向滚到对应胶囊组
+# 顶部导航（照 wanderlog 的内容站导航）：链接是页内分区锚点，不触发 rerun
 APP_REPO_URL = "https://github.com/Dwy0418/travel-agent"
 HOME_NAV_LINKS = [
-    ("旅行指南", "guide", "?g=guide"),
-    ("热门城市", "prov", "?g=prov"),
-    ("主题玩法", "pref", "?g=pref"),
-    ("排行榜", "sort", "?g=sort"),
+    ("旅行指南", "guide", "#sec-guides"),
+    ("热门目的地", "dest", "#sec-dest"),
+    ("分类筛选", "filter", "#sec-filter"),
 ]
 HOME_CHIP_ANCHOR = {"guide": 0, "prov": 1, "comp": 10, "pref": 16, "sort": 25}
+# 首批渲染多少张指南：66 张一次铺完会让首屏多等好几秒，点「加载更多」每次再加一屏
+HOME_BATCH = 16
+# 首屏「热门目的地」文字链接：省份名 -> 省份全称（点一下就是一次省份筛选）
+HOME_DEST_LINKS = [
+    ("北京市", "北京"), ("上海市", "上海"), ("广东省", "广东"), ("四川省", "四川"),
+    ("浙江省", "浙江"), ("云南省", "云南"), ("福建省", "福建"), ("陕西省", "陕西"),
+]
 
 
 def _home_filter_state() -> tuple[str, tuple[str, ...], tuple[str, ...], str]:
@@ -796,38 +802,81 @@ def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tup
     return out
 
 
-def _home_ticker_html() -> str:
-    """编辑精选跑马灯内容：每个城市取首卡，只念真实字段（城市 / 标题 / 人均）。"""
-    items: list[str] = []
-    for city in CITY_PRIORITY:
-        group = CITY_CARDS.get(city) or []
-        if not group:
-            continue
-        card = group[0]
-        payload = card.get("payload") or {}
-        people = int(payload.get("people") or 0)
-        budget = float(payload.get("budget") or 0)
-        price = f"人均 ¥{budget / people:,.0f}" if people and budget else ""
-        items.append(
-            f"<span class='hm-item'>{escape(city.replace('市', ''))} · {escape(card['title'])}"
-            f"<b>　{price}</b></span>"
-        )
-    strip = "<span class='hm-tag'>✍️ 编辑精选</span>" + "".join(items[:6])
-    # 内容复制两遍，动画位移 -50% 时正好首尾相接，看不出循环点
-    return strip + strip
-
-
 def _home_nav_html(active: str = "guide") -> str:
-    """顶部导航条：品牌 + 四个分区锚点链接 + 精选跑马灯 + 仓库外链（参考内容站的导航栏）。"""
+    """顶部导航条（照 wanderlog）：品牌在左，分区锚点在中间，右上是仓库外链和「开始规划」橙色胶囊。"""
     links = "".join(
-        f"<a class='hm-link{' on' if key == active else ''}' href='{href}'>{label}</a>"
+        f"<a class='wz-link{' on' if key == active else ''}' href='{href}'>{label}</a>"
         for label, key, href in HOME_NAV_LINKS
     )
     return (
-        f"<div class='hm-nav'><a class='hm-brand' href='?g=guide'>✈️ 旅游规划助手</a>{links}"
-        f"<div class='hm-ticker'><div class='hm-track'>{_home_ticker_html()}</div></div>"
-        f"<a class='hm-gh' href='{APP_REPO_URL}' target='_blank' rel='noopener'>GitHub ↗</a></div>"
+        "<div class='wz-nav'>"
+        "<a class='wz-brand' href='#sec-top'><span class='wz-logo'>✈️</span>旅游规划助手</a>"
+        f"<nav class='wz-links'>{links}</nav>"
+        "<div class='wz-right'>"
+        f"<a class='wz-gh' href='{APP_REPO_URL}' target='_blank' rel='noopener'>GitHub ↗</a>"
+        "<a class='wz-pill' href='#sec-filter'>开始规划</a>"
+        "</div></div>"
     )
+
+
+def _wz_card_html(preset: dict[str, Any], eager: bool = False) -> str:
+    """wanderlog 版指南卡：16:9 封面在上、白底文字块在下、整卡可点（图片与标题进详情），底部一条生成按钮。"""
+    payload = preset.get("payload") or {}
+    days = int(payload.get("days") or 0)
+    people = int(payload.get("people") or 0)
+    budget = float(payload.get("budget") or 0)
+    key = escape(str(preset["key"]), quote=True)
+    city = str(payload.get("city") or "").replace("市", "").replace("州", "")
+    src = escape(_cover_url(preset["img"]), quote=True)
+    # 首批直接内联背景图（首屏不等脚本），其余挂 data-bg 由视口脚本按需加载
+    img = f"<div class='wz-img' style=\"background-image:url('{src}')\"></div>" if eager else (
+        f"<div class='wz-img' data-bg=\"{src}\"></div>"
+    )
+    meta = []
+    if city:
+        meta.append(f"<span>📍 {escape(city)}</span>")
+    if days:
+        meta.append(f"<span>🗓 {days}天{max(days - 1, 0)}晚</span>")
+    if budget and people:
+        meta.append(f"<span class='wz-price'>人均¥{budget / people:,.0f}</span>")
+    return (
+        f"<div class='wz-card'><a class='wz-main' href='?c={key}'>"
+        f"{img}<div class='wz-body'><div class='wz-tag'>{escape(preset['tag'])}</div>"
+        f"<div class='wz-title'>{escape(preset['title'])}</div>"
+        f"<div class='wz-desc'>{escape(preset['desc'])}</div>"
+        f"<div class='wz-foot'>{''.join(meta)}</div></div></a>"
+        f"<a class='wz-gen' href='?r={key}'>⚡ 一键生成这个行程</a></div>"
+    )
+
+
+def _home_grid_html(cards: list[dict[str, Any]], eager: int = 8) -> str:
+    """卡片网格：纯 CSS grid 一次铺出来，列数由样式决定，不用 Streamlit 的列做格子。"""
+    body = "".join(_wz_card_html(item, eager=idx < eager) for idx, item in enumerate(cards))
+    return f"<div class='wz-grid'>{body}</div>"
+
+
+def _inject_wz_lazy() -> None:
+    """卡片封面按视口懒加载：滚到附近 600px 才去下载，66 张指南不会一次全放出去。"""
+    html = (
+        "<html><body style='margin:0'><script>(function(){var p=window.parent;var n=0;"
+        "function load(f){var src=f.getAttribute('data-bg');f.removeAttribute('data-bg');"
+        "if(src)f.style.backgroundImage=\"url('\"+src+\"')\";}"
+        "function go(){var els=[];try{els=p.document.querySelectorAll('.wz-img[data-bg]');}catch(e){}"
+        "if(!els.length){if(n++<40)setTimeout(go,150);return;}"
+        "if(!p.IntersectionObserver){for(var i=0;i<els.length;i++)load(els[i]);return;}"
+        "var io=new p.IntersectionObserver(function(es){for(var i=0;i<es.length;i++){"
+        "if(es[i].isIntersecting){io.unobserve(es[i].target);load(es[i].target);}}},"
+        "{rootMargin:'600px 0px'});"
+        "for(var j=0;j<els.length;j++)io.observe(els[j]);}go();})();</script></body></html>"
+    )
+    frame = getattr(st, "iframe", None)
+    if callable(frame):
+        try:
+            frame(html, height=1)
+            return
+        except TypeError:
+            pass
+    st_components.html(html, height=0)
 
 
 def _inject_home_script(anchor: int | None = None) -> None:
@@ -846,7 +895,9 @@ def _inject_home_script(anchor: int | None = None) -> None:
         )
     html = (
         "<html><body style='margin:0'><script>(function(){var p=window.parent;"
-        "var k=0;function fix(){var as=[];try{as=p.document.querySelectorAll('.hm-link[target],.hm-brand[target]');}catch(e){}"
+        "var k=0;function fix(){var as=[];try{as=p.document.querySelectorAll("
+        "'.wz-link[target],.wz-brand[target],.wz-pill[target],.wz-main[target],"
+        ".wz-gen[target],.wz-dest a[target]');}catch(e){}"
         "for(var i=0;i<as.length;i++)as[i].removeAttribute('target');"
         "if(k++<12)setTimeout(fix,200);}fix();"
         f"{scroll}}})();</script></body></html>"
@@ -875,54 +926,143 @@ def _home_chip_row(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
 
 
 def _home_browse_css() -> str:
-    """导航条 + 胶囊条固定贴顶，页面整体下移让位（--hm-bar-h），不影响吸底输入卡。"""
+    """wanderlog 版首页样式：白底内容站，顶部导航 + 大标题 + 分区标题 + 16:9 卡网格，吸底输入卡照旧。"""
     return """
 <style>
-:root{--hm-bar-h:76px}
-.hm-nav{position:fixed;top:0;left:0;right:0;height:34px;display:flex;align-items:center;
-  gap:16px;padding:0 16px;z-index:42;font-size:13px;background:rgba(255,255,255,.94);
-  backdrop-filter:blur(10px);border-bottom:1px solid rgba(31,42,55,.08)}
-.hm-brand{display:flex;align-items:center;gap:6px;font-weight:800;color:#0F8A72;
-  text-decoration:none;white-space:nowrap;font-size:13.5px}
-.hm-link{color:#3D5A6C;text-decoration:none;white-space:nowrap;padding:3px 1px;
-  border-bottom:2px solid transparent;line-height:1.2}
-.hm-link:hover{color:#0F8A72;border-bottom-color:rgba(15,138,114,.45)}
-.hm-link.on{color:#0F8A72;font-weight:700;border-bottom-color:#0F8A72}
-.hm-ticker{flex:1;min-width:0;overflow:hidden;padding-left:10px;
-  border-left:1px solid rgba(31,42,55,.09);margin-left:2px;
-  -webkit-mask-image:linear-gradient(to right,transparent 0,#000 20px,#000 calc(100% - 20px),transparent 100%);
-  mask-image:linear-gradient(to right,transparent 0,#000 20px,#000 calc(100% - 20px),transparent 100%)}
-.hm-track{display:flex;gap:26px;white-space:nowrap;animation:hm-run 38s linear infinite;
-  padding-left:8px;color:#6B7A88;font-size:12px}
-.hm-item b{color:#C2410C;font-weight:700}
-.hm-tag{color:#0F8A72;font-weight:800;margin-right:6px}
-.hm-gh{color:#6B7A88;text-decoration:none;white-space:nowrap;font-size:12px;
-  border:1px solid rgba(31,42,55,.16);border-radius:999px;padding:3px 10px}
-.hm-gh:hover{color:#0F8A72;border-color:#0F8A72}
-@keyframes hm-run{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-.st-key-home_filters{position:fixed;top:34px;left:0;right:0;z-index:40;
-  padding:5px 14px 7px;background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.55));
-  backdrop-filter:blur(10px)}
+:root{--hm-bar-h:64px}
+/* ---------- 顶部导航（wanderlog 同款：白底细线、橙色胶囊） ---------- */
+.wz-nav{position:fixed;top:0;left:0;right:0;height:64px;display:flex;align-items:center;gap:30px;
+  padding:0 max(20px,calc((100vw - 1140px)/2));z-index:60;background:#FFFFFF;
+  border-bottom:1px solid #ECF0F3;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+.wz-brand{display:flex;align-items:center;gap:8px;font-size:18px;font-weight:800;color:#14212B;
+  text-decoration:none;white-space:nowrap;letter-spacing:-.2px}
+.wz-logo{font-size:19px}
+.wz-links{display:flex;align-items:center;gap:26px}
+.wz-link{font-size:14.5px;font-weight:600;color:#4B5B68;text-decoration:none;white-space:nowrap;
+  padding:6px 0;border-bottom:2px solid transparent}
+.wz-link:hover{color:#14212B;border-bottom-color:#FF6B35}
+.wz-link.on{color:#14212B;border-bottom-color:#FF6B35}
+.wz-right{margin-left:auto;display:flex;align-items:center;gap:12px}
+.wz-gh{font-size:13px;font-weight:600;color:#5A6874;text-decoration:none;border:1px solid #E2E8ED;
+  border-radius:999px;padding:7px 14px;white-space:nowrap}
+.wz-gh:hover{color:#14212B;border-color:#C7D2DA}
+.wz-pill{font-size:14px;font-weight:800;color:#FFFFFF;background:#F0562C;text-decoration:none;
+  border-radius:999px;padding:9px 20px;white-space:nowrap;box-shadow:0 6px 16px rgba(240,86,44,.26)}
+.wz-pill:hover{background:#DC4A21}
+/* ---------- 页面骨架：白底、按内容自然滚动，底部给吸底输入卡留位置 ---------- */
+.st-key-home_site{background:#FFFFFF;padding-bottom:calc(var(--ci-composer-h,240px) + 24px)}
+/* Streamlit 自带的大块上留白会把标题顶下去，首页自己按导航高度让位 */
+div[data-testid="stMainBlockContainer"]:has(.st-key-home_site){padding-top:0!important}
+/* 首页的块间距用自己的 margin，Streamlit 默认 1rem 的 gap 会积成一截死区 */
+div[data-testid="stMainBlockContainer"]:has(.st-key-home_site) > div[data-testid="stVerticalBlock"]{
+  gap:8px!important}
+body:has(.st-key-home_site) .tv-bg,body:has(.st-key-home_site) .tv-bg-stage{display:none!important}
+body:has(.st-key-home_site) .stApp{background:#FFFFFF!important}
+body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
+/* Streamlit 自己的块间距会把内容拆散，统一收掉，间距交给下面的 CSS */
+.st-key-home_site div[data-testid="stVerticalBlock"]{gap:0!important}
+/* ---------- 首屏大标题 ---------- */
+.wz-hero{max-width:1140px;margin:0 auto;padding:20px 20px 0}
+.wz-hero h1{margin:0;font-size:clamp(23px,2.2vw,31px);line-height:1.2;font-weight:800;
+  color:#101B24;letter-spacing:-.8px}
+.wz-hero-sub{margin:12px 0 0;font-size:13.5px;color:#61707C;line-height:2}
+.wz-hero-sub em{font-style:normal;margin-right:10px}
+.wz-dest{display:inline-flex;flex-wrap:wrap;gap:7px;vertical-align:-3px}
+.wz-dest a{font-size:13px;font-weight:700;color:#0B6BCB;text-decoration:none;
+  background:#F1F6FC;border-radius:999px;padding:4px 12px;line-height:1.4}
+.wz-dest a:hover{background:#0B6BCB;color:#FFFFFF}
+/* ---------- 分区标题 ---------- */
+.wz-sec{max-width:1140px;margin:6px auto 0;padding:0 20px;display:flex;align-items:baseline;gap:12px}
+.wz-sec h2{margin:0;font-size:20px;font-weight:800;color:#101B24;letter-spacing:-.3px}
+.wz-sec .wz-count{margin-left:auto;font-size:12.5px;color:#7A8794}
+/* ---------- 指南卡网格：4 / 3 / 2 / 1 列 ---------- */
+.wz-grid{max-width:1140px;margin:10px auto 0;padding:0 20px;display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 24px}
+.wz-card{display:flex;flex-direction:column;background:#FFFFFF;border:1px solid #EBF0F4;
+  border-radius:14px;overflow:hidden;transition:box-shadow .22s ease,transform .22s ease,
+  border-color .22s ease}
+.wz-card:hover{transform:translateY(-3px);box-shadow:0 14px 30px rgba(16,27,36,.13);
+  border-color:#DDE6EC}
+.wz-main{display:block;text-decoration:none;color:inherit}
+.wz-img{aspect-ratio:16/9;background-size:cover;background-position:center;
+  background-color:#EEF2F5;background-repeat:no-repeat}
+.wz-body{padding:12px 14px 10px}
+.wz-tag{font-size:11px;font-weight:800;color:#F0562C;letter-spacing:.4px;margin-bottom:5px}
+.wz-title{font-size:15px;font-weight:700;color:#1A242C;line-height:1.4;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.wz-desc{margin-top:4px;font-size:12px;color:#6C7A85;line-height:1.5;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.wz-foot{display:flex;flex-wrap:nowrap;gap:0 12px;margin-top:7px;font-size:11.5px;
+  color:#7A8794;white-space:nowrap;overflow:hidden}
+.wz-price{color:#0F8A72;font-weight:800}
+.wz-gen{margin:0 14px 10px;padding:6px 0;text-align:center;font-size:12.5px;font-weight:800;
+  color:#0F8A72;background:#EAF7F3;border-radius:8px;text-decoration:none;transition:all .18s ease}
+.wz-gen:hover{background:#0F8A72;color:#FFFFFF}
+/* 首页的吸底输入卡：调成几乎不透明白卡，卡片从它下面滑过时不会透出半截文字 */
+body:has(.st-key-home_site) .st-key-composer{background:rgba(255,255,255,.975)}
+body:has(.st-key-home_site) .st-key-composer .ci-composer-hint{display:none}
+body:has(.st-key-home_site) .st-key-composer [data-testid="stTextArea"] textarea{min-height:52px!important}
+/* ---------- 筛选胶囊：一行横向滑动，跟着内容走，不带任何发光/动画 ---------- */
+.st-key-home_filters{position:static!important;margin:6px auto 0;max-width:1140px;
+  padding:0 20px!important;background:none!important;backdrop-filter:none!important}
 .st-key-home_filters div[data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;
-  overflow-x:auto;gap:7px!important;scrollbar-width:none;padding-bottom:2px;
-  -webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent 100%);
-  mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent 100%)}
+  overflow-x:auto!important;overflow-y:hidden!important;gap:7px!important;scrollbar-width:none;
+  padding-bottom:2px;
+  -webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 30px),transparent 100%);
+  mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 30px),transparent 100%)}
 .st-key-home_filters div[data-testid="stHorizontalBlock"]::-webkit-scrollbar{display:none}
 .st-key-home_filters div[data-testid="stHorizontalBlock"]>div{flex:0 0 auto!important;
-  width:auto!important;min-width:0!important}
-/* 同行人、特色、排序几组前面加一条竖线，几组条件不连成一串 */
-.st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(10),
-.st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(16),
-.st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(25){
-  padding-left:15px;margin-left:2px;border-left:1px solid rgba(31,42,55,.16)}
-.st-key-home_filters button{height:28px;min-height:28px;padding:0 12px;border-radius:999px!important;
-  font-size:12.5px;white-space:nowrap;line-height:1}
-.st-key-home_filters button[kind="secondary"]{background:rgba(255,255,255,.92)!important;
-  color:#33475B!important;border:1px solid #DCE6EC!important}
-.st-key-home_filters button[kind="primary"]{background:#0F8A72!important;color:#fff!important;
-  border:1px solid #0F8A72!important}
-.hf-empty{position:relative;z-index:3;margin:32vh auto 0;max-width:420px;text-align:center;
-  color:#365063;font-size:14px;background:rgba(255,255,255,.9);border-radius:14px;padding:18px}
+  width:auto!important;min-width:0!important;padding:0!important;margin:0!important;
+  border-left:none!important}
+.st-key-home_filters button{height:30px;min-height:30px;padding:0 13px;border-radius:999px!important;
+  font-size:12.5px;font-weight:600;white-space:nowrap;line-height:1;box-shadow:none!important;
+  animation:none!important;transform:none!important}
+.st-key-home_filters button[kind="secondary"]{background:#FFFFFF!important;color:#4B5B68!important;
+  border:1px solid #E1E8ED!important}
+.st-key-home_filters button[kind="secondary"]:hover{border-color:#B9C6CF!important;color:#14212B!important;box-shadow:none!important}
+.st-key-home_filters button[kind="primary"]{background:#14212B!important;color:#FFFFFF!important;
+  border:1px solid #14212B!important;box-shadow:none!important}
+.st-key-home_filters button[kind="primary"]:hover{background:#0B131A!important;box-shadow:none!important;transform:none!important}
+/* 「加载更多」：描边胶囊，居中 */
+.st-key-home_more{max-width:1140px;margin:32px auto 8px;padding:0 20px;display:flex;justify-content:center}
+.st-key-home_more button{height:44px;min-height:44px;padding:0 34px;border-radius:999px!important;
+  font-size:14px;font-weight:800;color:#14212B!important;background:#FFFFFF!important;
+  border:1px solid #D8E1E8!important;box-shadow:0 4px 14px rgba(16,27,36,.06)}
+.st-key-home_more button:hover{border-color:#14212B!important;background:#F7FAFB!important}
+.wz-foot-note{max-width:1140px;margin:26px auto 0;padding:0 20px;font-size:12.5px;color:#8A97A2;
+  text-align:center;line-height:1.9}
+.hf-empty{max-width:1140px;margin:40px auto 0;padding:34px 20px;text-align:center;color:#5A6874;
+  font-size:14px;background:#F8FAFB;border:1px dashed #E1E8ED;border-radius:14px}
+/* ---------- 断点 ---------- */
+/* 矮一点的笔记本屏（1280×800 / 1366×768）：导航压矮、去掉摘要行，保证整张卡连按钮都落在输入卡上方 */
+@media (max-height:840px){
+  :root{--hm-bar-h:56px}
+  .wz-nav{height:56px}
+  .wz-hero{padding-top:calc(var(--hm-bar-h,56px) + 8px)}
+  .wz-hero h1{font-size:24px}
+  .wz-hero-sub{margin-top:6px}
+  .wz-sec{margin-top:0}
+  .st-key-home_filters{margin-top:0}
+  .wz-grid{margin-top:2px;gap:18px 24px}
+  .wz-gen{padding:4px 0;margin-bottom:8px}
+  .wz-desc{display:none}
+}
+@media (max-width:1040px){.wz-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:820px){
+  .wz-nav{gap:16px;padding:0 16px}
+  .wz-links{display:none}
+  .wz-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .wz-hero{padding-top:28px}
+}
+@media (max-width:560px){
+  .wz-grid{grid-template-columns:1fr}
+  .wz-gh{display:none}
+  .wz-sec{flex-wrap:wrap;gap:2px 10px}
+  .wz-sec h2{font-size:18px}
+  .wz-sec .wz-count{margin-left:0;width:100%}
+  .wz-hero h1{font-size:22px}
+  .st-key-home_site{padding-bottom:calc(var(--ci-composer-h,320px) + 20px)}
+}
 </style>
 """
 
@@ -1285,7 +1425,8 @@ p, li, label, span { color: #33475B; }
 /* 主内容区：去掉默认白色边框与顶栏色块，形成悬浮卡片感 */
 div[data-testid="stHeader"] { background: transparent !important; }
 /* 首页是全屏卡片墙：连顶栏一起藏掉，否则贴顶横幅与胶囊条会被压在 Deploy/Fork 那一排下面 */
-body:has(.st-key-home_pages) header[data-testid="stHeader"] { display: none !important; }
+body:has(.st-key-home_pages) header[data-testid="stHeader"],
+body:has(.st-key-home_site) header[data-testid="stHeader"] { display: none !important; }
 div[data-testid="stDecoration"] { display: none !important; }
 div[data-testid="stToolbar"] { right: 1rem; }
 section.main > div.block-container,
@@ -5015,11 +5156,10 @@ _QC_CITY_CSS = """
 
 
 def render_empty_state() -> None:
-    """首屏视觉中心：Agent 身份 + 纵向 scroll snap 的多页推荐卡片。
+    """首屏（照 wanderlog 旅行指南页）：顶部导航 + 大标题 + 热门目的地文字链接 + 分区标题 + 指南卡网格。
 
-    一页 8 张（4 列 × 2 行），页数 = ceil(卡片总数 / 8)。所有页同时在 DOM 里，
-    由前端 CSS scroll-snap 吸附、滚轮一次切一页；服务端不再维护页码。
-    封面图只预加载第一页，其余页由滚动脚本按「邻页 ±1」懒加载。
+    卡片改成「16:9 封面在上、白底文字块在下、整卡是链接」，页面自然滚动，
+    首屏只铺 HOME_BATCH 张，点「加载更多」每次再加一批，图片按视口懒加载。
     """
     cards, scope = pick_recommendations()
     # 分类条件在卡片池上做交集过滤；过滤后为空就只留筛选条，让用户自己改回来
@@ -5031,37 +5171,32 @@ def render_empty_state() -> None:
         picked += ["/".join(pref)] if pref else []
         picked += [HOME_SORT_LABELS[sort]] if sort in HOME_SORT_LABELS else []
         scope = " · ".join(picked) + f" · {len(cards)} 张"
-    total = max(1, math.ceil(len(cards) / PAGE_SLOTS))
-    first_page = cards[:PAGE_SLOTS]
 
-    # 只预加载第一页的封面：66 张全预载会白吃好几 MB 带宽。
-    # 预载必须挂在比卡片 CSS 更早的块里（这里的 hero 哨兵不可见，只负责锚点）。
-    st.markdown(
-        "<div class='hero' style='display:none'><div class='hero-title'></div></div>"
-        + _cover_preload_html(first_page),
-        unsafe_allow_html=True,
-    )
-    # 预载哨兵之后、66 张卡之前注入全局样式：
-    # 否则卡片会先按自动高度摊开（一屏看到多页），再被 100dvh 顶回去。
     inject_css()
-    # 第一页的图走 CSS 保证首屏即出；其余页由脚本按 data-bg 懒加载
-    st.markdown(_card_photo_css(first_page), unsafe_allow_html=True)
-    # 页码浮在左上角，随滚动实时更新；不参与任何一页的排版（筛空时只留条件说明）
-    page_no = f"<span class='pc-page-no'>第 1 / {total} 页</span>" if cards else ""
-    st.markdown(
-        f"<div class='pc-page'>{page_no}"
-        f"<span class='pc-page-scope'>{escape(scope)}</span></div>",
-        unsafe_allow_html=True,
-    )
-    # 贴顶两条：导航条（品牌 + 分区链接 + 精选跑马灯）+ 分类胶囊，卡片页靠 --hm-bar-h 下移让位
     st.markdown(_home_browse_css(), unsafe_allow_html=True)
     active = "sort" if sort else "pref" if pref else "prov" if (prov or comp) else "guide"
     st.markdown(_home_nav_html(active), unsafe_allow_html=True)
+
+    # 大标题 + 热门目的地文字链接（点一下就是一次省份筛选，链接走 ?p=）
+    dest = "".join(f"<a href='?p={p}'>{label}</a>" for p, label in HOME_DEST_LINKS)
+    st.markdown(
+        "<div class='wz-hero' id='sec-top'>"
+        "<h1>探索旅行指南和行程</h1>"
+        f"<p class='wz-hero-sub' id='sec-dest'><em>或浏览我们的热门目的地：</em>"
+        f"<span class='wz-dest'>{dest}</span></p></div>",
+        unsafe_allow_html=True,
+    )
+    # 分区标题：范围说明放右侧，替代原来浮在左上角的页码
+    count = f"{len(cards)} 篇指南" if cards else "0 篇指南"
+    st.markdown(
+        f"<div class='wz-sec' id='sec-guides'><h2>最近的旅行指南</h2>"
+        f"<span class='wz-count'>{escape(scope)} · {count}</span></div>",
+        unsafe_allow_html=True,
+    )
     with st.container(key="home_filters"):
         _home_chip_row(prov, comp, pref, sort)
-    # 导航链接改成同页跳转，锚点落地时再把胶囊行横向滚到对应分组（滚完清标记）
-    anchor = HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or ""))
-    _inject_home_script(anchor)
+    # 链接改成同页跳转（Streamlit 默认给所有 a 加 target=_blank）
+    _inject_home_script(HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or "")))
 
     if not cards:
         st.markdown(
@@ -5070,41 +5205,23 @@ def render_empty_state() -> None:
         )
         return
 
-    with st.container(key="home_pages"):
-        for page in range(total):
-            page_cards = cards[page * PAGE_SLOTS: (page + 1) * PAGE_SLOTS]
-            with st.container(key=f"home_page_{page}"):
-                if page == 0:
-                    # hero 只属于第一页：跟着 scroll snap 一起滚走，不占后续页的高度
-                    st.markdown(
-                        "<div class='hero'>"
-                        "<div class='hero-title'>✈️ 旅游规划助手</div>"
-                        "<div class='hero-sub'>挑一张卡片直接出行程，或在最下方一句话告诉管家。</div>"
-                        "</div>",
-                        unsafe_allow_html=True,
-                    )
-                for row_start in (0, 4):
-                    row_cards = page_cards[row_start: row_start + 4]
-                    if not row_cards:
-                        continue
-                    cols = st.columns(4, gap="medium")
-                    for slot, (col, preset) in enumerate(zip(cols, row_cards)):
-                        # 全局序号：_card_photo_css 与 data-bg 都按这个序号对图
-                        order = page * PAGE_SLOTS + row_start + slot
-                        with col:
-                            with card():
-                                st.markdown(_card_face(preset, order, slot), unsafe_allow_html=True)
-                                # 不加 help：Streamlit 会把按钮包进 tooltip 容器，照片上的点击层就不好铺满
-                                if st.button("看详情", key=f"detail_{preset['key']}"):
-                                    st.session_state["_open_detail"] = preset["key"]
-                                    st.rerun()
-                                if full_width_button("⚡ 一键生成这个行程", key=f"preset_{preset['key']}"):
-                                    # 不再只回填侧栏：套用即开跑，用户不用再点一次「开始规划」
-                                    st.session_state["_pending_preset"] = preset
-                                    st.session_state["_run_preset"] = True
-                                    st.rerun()
-
-    _embed_home_scroll(total)
+    # 分批铺卡：首屏一批，点「加载更多」再追加一批，避免 66 张一次性渲染
+    shown = max(HOME_BATCH, int(st.session_state.get("_home_shown") or 0))
+    shown = min(shown, len(cards))
+    with st.container(key="home_site"):
+        st.markdown(_home_grid_html(cards[:shown], eager=8), unsafe_allow_html=True)
+        if shown < len(cards):
+            with st.container(key="home_more"):
+                if st.button(f"加载更多指南（还有 {len(cards) - shown} 篇）", key="home_more_btn"):
+                    st.session_state["_home_shown"] = min(shown + HOME_BATCH, len(cards))
+                    st.rerun()
+        else:
+            st.markdown(
+                f"<div class='wz-foot-note'>已经是全部 {len(cards)} 篇指南了 · "
+                "在下方输入一句话，也可以让管家直接从零规划。</div>",
+                unsafe_allow_html=True,
+            )
+    _inject_wz_lazy()
 
 
 
@@ -8605,16 +8722,34 @@ def _play_intro(result: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def apply_home_anchor() -> None:
-    """导航条锚点链接落地（?g=prov 之类）：丢掉参数，把落点记进 session，首页渲染时滚到对应分组。"""
-    anchor = str(st.query_params.get("g") or "")
-    if not anchor:
+    """首页链接落地：?g= 滚到胶囊分组，?p= 选省份，?c= 开详情，?r= 直接生成；参数用完即删。"""
+    qp = st.query_params
+    g = str(qp.get("g") or "")
+    prov = str(qp.get("p") or "")
+    detail = str(qp.get("c") or "")
+    run = str(qp.get("r") or "")
+    if not any((g, prov, detail, run)):
         return
-    if anchor in HOME_CHIP_ANCHOR:
-        st.session_state["_chip_scroll"] = anchor
-    try:
-        del st.query_params["g"]
-    except Exception:
-        pass
+    if g in HOME_CHIP_ANCHOR:
+        st.session_state["_chip_scroll"] = g
+    if prov:
+        # 省份链接（北京 / 广东 …）落到胶囊同款状态值
+        st.session_state["hf_prov"] = prov if prov.endswith(("省", "市")) else prov + "省"
+        st.session_state["_home_shown"] = 0
+    if detail:
+        st.session_state["_open_detail"] = detail
+    if run:
+        # 卡片底部的「一键生成」= 详情弹窗里那颗按钮，直接套用并开跑
+        for item in pick_recommendations(limit=CARD_SLOTS)[0]:
+            if str(item.get("key")) == run:
+                st.session_state["_pending_preset"] = item
+                st.session_state["_run_preset"] = True
+                break
+    for name in ("g", "p", "c", "r"):
+        try:
+            del st.query_params[name]
+        except Exception:
+            pass
 
 
 def main() -> None:
