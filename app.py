@@ -13,6 +13,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import re
 import threading
 import time
@@ -22,6 +23,7 @@ from datetime import date, timedelta
 from html import escape
 from pathlib import Path
 from typing import Any
+import urllib.request
 from urllib.parse import quote, urlencode
 
 import streamlit as st
@@ -628,37 +630,117 @@ UNLIMITED_PROVINCE = "🗺️ 不限省份（看全国推荐）"
 UNLIMITED_CITY = "🏙️ 不限城市（看本省推荐）"
 
 # ---------------------------------------------------------------------------
-# 点赞与评论：真写 data/social.json，读不到就是零；不编造任何热度数字
+# 点赞与评论：配了 Supabase 就存云表（跨重启、跨用户共享），没配就落本地 data/social.json
 # 结构：{卡片key: {"likes": [会话id…], "comments": [{"who","text","at"}…]}}
 # likes 存匿名会话 id，天然去重，也支持「再点一次取消」
 # ---------------------------------------------------------------------------
 SOCIAL_PATH = Path(__file__).resolve().parent / "data" / "social.json"
+SOCIAL_TABLE = "/rest/v1/wz_social"
+SOCIAL_TTL = 15.0  # 云表缓存多少秒后重拉，别每次 rerun 都请求一遍
+
+
+def _social_cloud() -> tuple[str, str] | None:
+    """读 Supabase 配置：优先 st.secrets[supabase]，其次环境变量；缺一个就返回 None 走本地。"""
+    url = key = ""
+    try:
+        conf = st.secrets.get("supabase", {}) or {}
+        url = str(conf.get("url") or "")
+        key = str(conf.get("key") or "")
+    except Exception:
+        pass
+    url = url or os.environ.get("SUPABASE_URL", "")
+    key = key or os.environ.get("SUPABASE_KEY", "") or os.environ.get("SUPABASE_ANON_KEY", "")
+    return (url.rstrip("/"), key) if url and key else None
+
+
+def _sb_call(method: str, query: str, payload: Any = None) -> tuple[bool, Any]:
+    """打一次 Supabase REST：成功返回 (True, 数据)，任何失败都返回 (False, None) 让上层退回本地。"""
+    conf = _social_cloud()
+    if not conf:
+        return False, None
+    url, key = conf
+    body = None if payload is None else json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url + SOCIAL_TABLE + query, data=body, method=method)
+    req.add_header("apikey", key)
+    req.add_header("Authorization", f"Bearer {key}")
+    req.add_header("Content-Type", "application/json")
+    # 主键冲突就合并更新，不报 409
+    req.add_header("Prefer", "resolution=merge-duplicates,return=minimal")
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            raw = resp.read().decode("utf-8") or "[]"
+            return True, json.loads(raw)
+    except Exception:
+        return False, None
+
+
+def _clean_row(row: Any) -> dict[str, Any]:
+    """把一行数据规整成 {"likes": [id…], "comments": [{who,text,at}…]}，脏数据直接丢。"""
+    if not isinstance(row, dict):
+        return {"likes": [], "comments": []}
+    likes, comments = row.get("likes") or [], row.get("comments") or []
+    if isinstance(likes, str):
+        try:
+            likes = json.loads(likes)
+        except ValueError:
+            likes = []
+    if isinstance(comments, str):
+        try:
+            comments = json.loads(comments)
+        except ValueError:
+            comments = []
+    return {
+        "likes": [str(x) for x in likes if isinstance(x, (str, int))],
+        "comments": [c for c in comments if isinstance(c, dict)],
+    }
 
 
 def _social_load() -> dict[str, dict[str, Any]]:
-    """读全站点赞评论表；文件缺失或写坏就当没人点过。"""
+    """读全表：云表优先，没配或请求失败就退回本地 JSON，两边都空就是零。"""
+    ok, rows = _sb_call("GET", "?select=item_key,likes,comments")
+    if ok and isinstance(rows, list):
+        out: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            name = str((row or {}).get("item_key") or "")
+            if name:
+                out[name] = _clean_row(row)
+        return out
     try:
         raw = json.loads(SOCIAL_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return raw if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): _clean_row(v) for k, v in raw.items()}
 
 
 def _social_all() -> dict[str, dict[str, Any]]:
-    """本轮共用一份内存副本，避免每张卡都读一次磁盘。"""
-    if "_social" not in st.session_state:
+    """本轮共用一份内存副本；过期（默认 15 秒）就重拉，别人点的赞也能看到。"""
+    now = time.time()
+    stale = now - float(st.session_state.get("_social_at") or 0) > SOCIAL_TTL
+    if "_social" not in st.session_state or stale:
         st.session_state["_social"] = _social_load()
+        st.session_state["_social_at"] = now
     return st.session_state["_social"]
 
 
-def _social_save(data: dict[str, dict[str, Any]]) -> None:
-    """落盘并刷新缓存；写不进去（云容器只读）就退化成只在本会话生效。"""
+def _social_save(key: str, row: dict[str, Any]) -> None:
+    """写一条：先更缓存，再推云表；云表不可用就把整张表写回本地文件。"""
+    key = str(key)
+    data = _social_all()
+    data[key] = row
     st.session_state["_social"] = data
+    st.session_state["_social_at"] = time.time()
+    ok, _ = _sb_call(
+        "POST", "", [{"item_key": key, "likes": row["likes"], "comments": row["comments"]}]
+    )
+    if ok:
+        return
     try:
         SOCIAL_PATH.parent.mkdir(parents=True, exist_ok=True)
         SOCIAL_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     except OSError:
-        st.warning("这台机器写不了 data/social.json，本次点赞与评论只保存在当前会话。")
+        st.warning("云端与本机都写不进去，本次点赞与评论只保存在当前会话。")
 
 
 def _social_of(key: str) -> dict[str, Any]:
@@ -687,14 +769,11 @@ def _social_score(key: str) -> float:
 
 def _toggle_like(key: str) -> None:
     """点一次赞、再点一次取消，只改自己这条记录。"""
-    data = _social_all()
-    row = data.setdefault(str(key), {"likes": [], "comments": []})
-    likes = [str(x) for x in (row.get("likes") or [])]
+    key = str(key)
+    row = _social_of(key)
     me = _me_id()
-    row["likes"] = [x for x in likes if x != me] if me in likes else likes + [me]
-    row["comments"] = [c for c in (row.get("comments") or []) if isinstance(c, dict)]
-    data[str(key)] = row
-    _social_save(data)
+    row["likes"] = [x for x in row["likes"] if x != me] if me in row["likes"] else row["likes"] + [me]
+    _social_save(key, row)
 
 
 def _interleave(groups: list[list[Any]], limit: int) -> list[Any]:
@@ -5425,20 +5504,15 @@ def _comment_panel(preset: dict[str, Any]) -> None:
         if not text:
             st.warning("先写点什么再发。")
         else:
-            data = _social_all()
-            row = data.setdefault(key, {"likes": [], "comments": []})
-            row["comments"] = [
-                c for c in (row.get("comments") or []) if isinstance(c, dict)
-            ] + [
+            row = _social_of(key)
+            row["comments"] = row["comments"] + [
                 {
                     "who": (who.strip() or "匿名旅行者")[:20],
                     "text": text[:300],
                     "at": time.strftime("%m-%d %H:%M"),
                 }
             ]
-            row["likes"] = [str(x) for x in (row.get("likes") or [])]
-            data[key] = row
-            _social_save(data)
+            _social_save(key, row)
             st.rerun()
     if col_close.button("关闭", key=f"cmt_close_{key}", use_container_width=True):
         st.session_state["_cmt_open"] = ""
@@ -9178,6 +9252,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 
