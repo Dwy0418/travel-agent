@@ -740,15 +740,36 @@ HOME_PREF_CHIPS: list[tuple[str, str, Any]] = [
     ("慢节奏", "hf_pref", ("少走路/休闲游",)),
     ("亲子友好", "hf_pref", ("亲子友好",)),
 ]
+# 排序组：只用卡片里真实存在的「人均 / 天数」，不编造任何热度或销量
+HOME_SORT_CHIPS: list[tuple[str, str, Any]] = [
+    ("📊 默认排序", "hf_sort", ""),
+    ("💰 人均从低到高", "hf_sort", "budget"),
+    ("📅 天数从长到短", "hf_sort", "days"),
+]
+HOME_SORT_LABELS = {"budget": "人均从低到高", "days": "天数从长到短"}
 
 
-def _home_filter_state() -> tuple[str, tuple[str, ...], tuple[str, ...]]:
-    """读首页三个分类条件：省份 / 同行人 / 特色，空值表示该维度不过滤。"""
+def _home_filter_state() -> tuple[str, tuple[str, ...], tuple[str, ...], str]:
+    """读首页四个条件：省份 / 同行人 / 特色 / 排序，空值表示该维度不过滤。"""
     return (
         str(st.session_state.get("hf_prov", "") or ""),
         tuple(st.session_state.get("hf_comp", ()) or ()),
         tuple(st.session_state.get("hf_pref", ()) or ()),
+        str(st.session_state.get("hf_sort", "") or ""),
     )
+
+
+def _sort_cards(cards: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
+    """按真实字段排序：人均从低到高 / 天数从长到短；默认保持编辑顺序。"""
+    if mode == "budget":
+        return sorted(
+            cards,
+            key=lambda c: (c.get("payload") or {}).get("budget", 0)
+            / max(1, (c.get("payload") or {}).get("people", 1)),
+        )
+    if mode == "days":
+        return sorted(cards, key=lambda c: -((c.get("payload") or {}).get("days", 0)))
+    return cards
 
 
 def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tuple) -> list[dict[str, Any]]:
@@ -787,10 +808,10 @@ def _home_marquee_html() -> str:
     return f"<div class='hm-bar'><div class='hm-track'>{strip}{strip}</div></div>"
 
 
-def _home_chip_row(prov: str, comp: tuple, pref: tuple) -> None:
-    """一行横向滑动的分类胶囊：省份 + 同行人 + 特色，单选，点「全部」清空该维度。"""
-    chips = HOME_PROVINCE_CHIPS + HOME_COMPANION_CHIPS + HOME_PREF_CHIPS
-    current = {"hf_prov": prov, "hf_comp": comp, "hf_pref": pref}
+def _home_chip_row(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
+    """一行横向滑动的分类胶囊：省份 + 同行人 + 特色 + 排序，单选，点「全部」清空该维度。"""
+    chips = HOME_PROVINCE_CHIPS + HOME_COMPANION_CHIPS + HOME_PREF_CHIPS + HOME_SORT_CHIPS
+    current = {"hf_prov": prov, "hf_comp": comp, "hf_pref": pref, "hf_sort": sort}
     cols = st.columns(len(chips), gap="small")
     for col, (label, key, value) in zip(cols, chips):
         active = (not value and not current[key]) or (bool(value) and value == current[key])
@@ -823,9 +844,10 @@ def _home_browse_css() -> str:
 .st-key-home_filters div[data-testid="stHorizontalBlock"]::-webkit-scrollbar{display:none}
 .st-key-home_filters div[data-testid="stHorizontalBlock"]>div{flex:0 0 auto!important;
   width:auto!important;min-width:0!important}
-/* 同行人、特色两组前面加一条竖线，三组条件不连成一串 */
+/* 同行人、特色、排序几组前面加一条竖线，几组条件不连成一串 */
 .st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(10),
-.st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(16){
+.st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(16),
+.st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(25){
   padding-left:15px;margin-left:2px;border-left:1px solid rgba(31,42,55,.16)}
 .st-key-home_filters button{height:28px;min-height:28px;padding:0 12px;border-radius:999px!important;
   font-size:12.5px;white-space:nowrap;line-height:1}
@@ -4930,12 +4952,13 @@ def render_empty_state() -> None:
     """
     cards, scope = pick_recommendations()
     # 分类条件在卡片池上做交集过滤；过滤后为空就只留筛选条，让用户自己改回来
-    prov, comp, pref = _home_filter_state()
-    if prov or comp or pref:
-        cards = _filter_cards(cards, prov, comp, pref)
+    prov, comp, pref, sort = _home_filter_state()
+    if prov or comp or pref or sort:
+        cards = _sort_cards(_filter_cards(cards, prov, comp, pref), sort)
         picked = [prov.replace("省", "").replace("市", "")] if prov else []
         picked += ["/".join(comp)] if comp else []
         picked += ["/".join(pref)] if pref else []
+        picked += [HOME_SORT_LABELS[sort]] if sort in HOME_SORT_LABELS else []
         scope = " · ".join(picked) + f" · {len(cards)} 张"
     total = max(1, math.ceil(len(cards) / PAGE_SLOTS))
     first_page = cards[:PAGE_SLOTS]
@@ -4963,7 +4986,7 @@ def render_empty_state() -> None:
     st.markdown(_home_browse_css(), unsafe_allow_html=True)
     st.markdown(_home_marquee_html(), unsafe_allow_html=True)
     with st.container(key="home_filters"):
-        _home_chip_row(prov, comp, pref)
+        _home_chip_row(prov, comp, pref, sort)
 
     if not cards:
         st.markdown(
