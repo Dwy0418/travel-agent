@@ -2511,6 +2511,8 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
     /* 卡内按钮收窄内边距，长标签折两行也不顶出卡片圆角 */
     .st-key-home_pages button { font-size: 12px; min-height: 32px; padding: 4px 3px;
         line-height: 1.25; }
+    /* 手机两列时标签再小一号并禁止折行，「一键生成这个行程」保持单行 */
+    .st-key-home_pages button p { font-size: 11.5px; white-space: nowrap; }
     .st-key-home_pages .pc-meta { flex-wrap: wrap; gap: 3px 8px; font-size: 11.5px; white-space: nowrap; }
     .st-key-home_pages .pc-price { font-size: 11.5px; padding: 1px 6px; }
 }
