@@ -20,7 +20,7 @@ STRICT_STATUS: dict[str, Any] = {"downgraded": False, "reason": ""}
 
 def _backend() -> str:
     """当前实际使用的后端名，仅用于拼提示信息。"""
-    return "Ollama" if config.LLM_PROVIDER == "ollama" else "DeepSeek"
+    return config.LLM_LABEL
 
 
 def _strip_strict(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -59,6 +59,11 @@ def chat(
     if config.LLM_PROVIDER == "deepseek" and not config.DEEPSEEK_THINKING:
         payload["thinking"] = {"type": "disabled"}
 
+    # 智谱 GLM-5 系列「始终思考」，关不掉，只能限档 low/high/max。默认档一次 2 天行程
+    # 要 27 秒且把输出额度全烧在思维链上（返回空正文）；low 档实测 7 秒出完整行程。
+    if config.LLM_PROVIDER == "zhipu":
+        payload["reasoning_effort"] = config.ZHIPU_REASONING
+
     # 本机 Ollama + Qwen3 系列默认开启思考（thinking），9B 模型会先长篇推理再给结果，
     # 生成多天行程 JSON 时可能多花几分钟并挤占输出额度。默认经模板参数关闭，
     # 需要思考时在 .env 设 OLLAMA_THINKING=1。Ollama OpenAI 兼容端点会把该参数透传给模型模板。
@@ -93,7 +98,7 @@ def chat(
             if resp.status_code in (401, 403):
                 raise LLMError(f"{_backend()} 鉴权失败，请检查密钥配置")
             if resp.status_code == 402:
-                raise LLMError("DeepSeek 账户余额不足，请充值后重试")
+                raise LLMError(f"{_backend()} 账户余额不足，请充值后重试")
             if resp.status_code == 429 or resp.status_code >= 500:
                 # 服务端抖动/限流：指数退避重试，别把外部故障算成规划失败
                 last_error = LLMError(f"{_backend()} 服务端暂时不可用（HTTP {resp.status_code}）")
@@ -105,7 +110,7 @@ def chat(
             data = resp.json()
             choices = data.get("choices") or []
             if not choices:
-                raise LLMError("DeepSeek 返回内容为空")
+                raise LLMError(f"{_backend()} 返回内容为空")
             return choices[0].get("message") or {}, {
                 **(data.get("usage") or {}),
                 "finish_reason": choices[0].get("finish_reason") or "",

@@ -2203,9 +2203,10 @@ div[data-testid="stHorizontalBlock"]:has(.pc-face) > div[data-testid="stColumn"]
 .st-key-home_pages [class*="st-key-home_page_"] {
     display: flex !important;
     flex-direction: column;
-    justify-content: center;
+    /* 顶对齐：内容自上而下铺满，剩下的余量全部留给底部输入卡，不会顶到它 */
+    justify-content: flex-start;
     gap: clamp(8px, 1.2vh, 14px) !important;
-    padding: 0 clamp(4px, 1vw, 14px);
+    padding: clamp(6px, 1.4vh, 16px) clamp(4px, 1vw, 14px) 0;
 }
 /* 首页主区让位给吸附容器：去掉上下留白，main 不再自己滚 */
 main[data-testid="stMain"]:has(.st-key-home_pages) {
@@ -2222,12 +2223,52 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
     margin-inline: auto;
     width: 100%;
 }
-.st-key-home_pages { --pc-face-h: clamp(120px, calc((100dvh - 420px) / 2), 240px); }
-/* 末页给吸底输入卡让出高度；输入卡全程钉底，翻到最后一页的末排卡片才需要多让这一截 */
-.st-key-home_pages > div[data-testid="stLayoutWrapper"]:last-child [class*="st-key-home_page_"],
-.st-key-home_pages > div[data-testid="stElementContainer"]:last-child [class*="st-key-home_page_"],
-.st-key-home_pages > [class*="st-key-home_page_"]:last-child {
-    padding-bottom: calc(var(--ci-composer-h, 180px) + 12px);
+/* 封面高按「实测输入卡高 + hero + 两行正文 + 呼吸」反推：卡越高封面越矮，永远不压在一起 */
+.st-key-home_pages {
+    --pc-face-h: clamp(64px, calc((100dvh - var(--ci-composer-h, 228px) - 354px) / 2), 240px);
+}
+/* 每一页都给吸底输入卡让位：底部留出「输入卡实测高度 + 一点呼吸」，卡片整体上移居中 */
+.st-key-home_pages > div[data-testid="stLayoutWrapper"] [class*="st-key-home_page_"],
+.st-key-home_pages > div[data-testid="stElementContainer"] [class*="st-key-home_page_"],
+.st-key-home_pages > [class*="st-key-home_page_"] {
+    padding-bottom: calc(var(--ci-composer-h, 190px) + 14px);
+}
+/* 卡片高度掉到 120 以下时，描述行会和标题、价格挤成一团：先舍描述，保住标题/天数/价格 */
+@media (max-height: 899px) {
+    .st-key-home_pages .pc-desc { display: none; }
+    .st-key-home_pages .pc-title { -webkit-line-clamp: 1; font-size: 14px; }
+    .st-key-home_pages .pc-meta { margin-top: 4px; }
+}
+/* 再矮一档连角标也挤到标题上：撤掉角标，只留标题/天数/价格 */
+@media (max-height: 780px) {
+    .st-key-home_pages .pc-tag { display: none; }
+}
+/* 手机 / 极矮窗口：一屏怎么算都放不下，改成自然滚动，输入卡常驻底部、内容从它后面滑过去 */
+@media (max-width: 640px), (max-height: 709px) {
+    .st-key-home_pages {
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        scroll-snap-type: none !important;
+        padding-bottom: calc(var(--ci-composer-h, 320px) + 16px);
+    }
+    .st-key-home_pages [class*="st-key-home_page_"] {
+        height: auto !important;
+        min-height: 0 !important;
+        scroll-snap-align: none !important;
+        padding-bottom: 20px;
+    }
+    /* 内容比一屏长，主区得能滚，否则后几页永远看不到 */
+    main[data-testid="stMain"]:has(.st-key-home_pages) { overflow-y: auto !important; }
+}
+@media (max-width: 640px) {
+    .st-key-home_pages { --pc-face-h: clamp(140px, 42vw, 200px); }
+    .st-key-home_pages div[data-testid="stHorizontalBlock"]:has(.pc-face) {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+}
+@media (max-height: 709px) and (min-width: 641px) {
+    .st-key-home_pages { --pc-face-h: clamp(130px, 24vh, 200px); }
 }
 /* 左上角页码：固定定位，随滚动由前端脚本改文字 */
 .pc-page {
@@ -2258,24 +2299,20 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
     max-width: 1180px;
     margin-inline: auto;
     padding: 11px clamp(12px, 1.5vw, 20px) 13px clamp(12px, 1.5vw, 20px);
-    background: rgba(255, 255, 255, 0.65);
+    background: rgba(255, 255, 255, 0.86);
     backdrop-filter: blur(16px) saturate(160%);
     -webkit-backdrop-filter: blur(16px) saturate(160%);
     border: 1px solid rgba(31, 42, 55, 0.06);
     border-radius: 18px;
     box-shadow: 0 18px 44px rgba(15, 23, 42, 0.121);
-    /* 输入卡只在最后一页升起：transform 滑入滑出，不改 height，
-       否则每页的吸附高度会跟着变。默认藏在视口下 24px。 */
-    transform: translateY(calc(100% + 24px));
-    opacity: 0;
-    visibility: hidden;
-    transition: transform .42s cubic-bezier(.22, .61, .36, 1), opacity .3s ease, visibility .42s;
+    /* 输入卡常驻屏幕最底：不再按「最后一页」显隐，每页卡片靠底部内边距给它让位 */
 }
-html.ci-last-page .st-key-composer {
-    transform: translateY(0);
-    opacity: 1;
-    visibility: visible;
-}
+/* 卡内纵向间距收紧：输入卡越矮，首页卡片能用的高度就越宽裕 */
+.st-key-composer [data-testid="stVerticalBlock"] { gap: 6px !important; }
+.st-key-composer [data-testid="stTextArea"] textarea { min-height: 62px !important; }
+/* 「大致想法」标题与提示压成一行：窄屏也不额外占高度 */
+.st-key-composer .sec-title { font-size: 13px; font-weight: 700; color: #33475B; }
+.st-key-composer .sec-sub { font-size: 11.5px; font-weight: 500; color: #7A8894; margin-left: 2px; }
 /* 输入卡里的控件自己还铺着一层实色（主题给的），会把毛玻璃糊回一块板：
    输入框与内层容器全部让路，只留一条细边标出可输入区域。 */
 .st-key-composer [data-testid="stChatInput"],
@@ -6083,14 +6120,18 @@ def _idea_input(key: str) -> str:
     首页 composer 用 f_idea，结果页调整面板用 q_idea；两处文案一致，
     同行人与偏好都由这句话派生，不再让用户逐项勾选。
     """
-    st.markdown("<div class='sec-title'>📝 大致想法</div>", unsafe_allow_html=True)
-    st.caption("(如带老人或者想要室内景点多一点请说明)")
+    # 标题与提示合成一行：吸底卡越矮，首页卡片越有地方待，不用把字堆成三行
+    st.markdown(
+        "<div class='sec-title'>📝 大致想法"
+        "<span class='sec-sub'>（带老人、想多点室内景点之类，写在这里）</span></div>",
+        unsafe_allow_html=True,
+    )
     seed_state(key, str(st.session_state.get("f_idea") or CONSTRAINT_DEFAULTS["idea"]))
     value = str(
         st.text_area(
             "大致想法",
             key=key,
-            height=84,
+            height=62,
             label_visibility="collapsed",
             placeholder="例如：带老人，想多看博物馆，节奏别太赶",
         )

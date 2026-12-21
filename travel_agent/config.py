@@ -73,13 +73,23 @@ DEEPSEEK_THINKING = _cfg("DEEPSEEK_THINKING", "0").strip().lower() not in ("0", 
 # strict 工具模式；置 0 可关闭（兼容不支持 strict 的账号）
 STRICT_TOOLS = _cfg("STRICT_TOOLS", "1") != "0"
 
-# ---- 大模型后端切换：云端 DeepSeek / 本机 Ollama ----
-# LLM_PROVIDER：deepseek=只用云端；ollama=只用本机；auto=默认，
-# 配了云端 Key 就走云端，否则自动落到本机 Ollama。
+# ---- 智谱 GLM（OpenAI 兼容端点）----
+ZHIPU_API_KEY = _cfg("ZHIPU_API_KEY")
+ZHIPU_BASE_URL = _cfg("ZHIPU_BASE_URL", "https://open.bigmodel.cn/api/paas/v4").rstrip("/")
+ZHIPU_MODEL = _cfg("ZHIPU_MODEL", "glm-5.3")
+# GLM-5 系列「始终思考」，关不掉，只能限档：low / high / max。
+# 实测默认档一次 2 天行程要 27 秒还把输出额度全吃光，low 档 7 秒出完整行程。
+ZHIPU_REASONING = _cfg("ZHIPU_REASONING", "low").strip().lower()
+
+# ---- 大模型后端切换：云端 DeepSeek / 智谱 GLM / 本机 Ollama ----
+# LLM_PROVIDER：deepseek / zhipu（别名 glm）/ ollama；auto=默认，
+# 按「配了哪家 Key」自动选，都没有就落到本机 Ollama。
 # 切换后其余模块无需改动：下面会把 DEEPSEEK_* 变量重定向到实际选中的后端。
 LLM_PROVIDER = _cfg("LLM_PROVIDER", "auto").strip().lower()
-if LLM_PROVIDER not in ("deepseek", "ollama"):
-    LLM_PROVIDER = "deepseek" if DEEPSEEK_API_KEY else "ollama"
+if LLM_PROVIDER in ("glm", "zhipuai", "bigmodel"):
+    LLM_PROVIDER = "zhipu"
+if LLM_PROVIDER not in ("deepseek", "zhipu", "ollama"):
+    LLM_PROVIDER = "deepseek" if DEEPSEEK_API_KEY else ("zhipu" if ZHIPU_API_KEY else "ollama")
 
 OLLAMA_BASE_URL = _cfg("OLLAMA_BASE_URL", "http://localhost:11434/v1").rstrip("/")
 OLLAMA_MODEL = _cfg("OLLAMA_MODEL", "qwen3.5:9b")
@@ -91,6 +101,13 @@ if LLM_PROVIDER == "ollama":
     DEEPSEEK_MODEL = OLLAMA_MODEL
     STRICT_TOOLS = False        # 本机模型不认 strict 工具模式，直接关掉
     DEEPSEEK_THINKING = False   # 不发 DeepSeek 专有的 thinking 字段
+elif LLM_PROVIDER == "zhipu":
+    # 智谱走 OpenAI 兼容端点，工具调用实测可用；strict 未验证，先按关闭处理。
+    DEEPSEEK_API_KEY = ZHIPU_API_KEY
+    DEEPSEEK_BASE_URL = ZHIPU_BASE_URL
+    DEEPSEEK_MODEL = ZHIPU_MODEL
+    STRICT_TOOLS = False
+    DEEPSEEK_THINKING = False   # GLM 用 reasoning_effort 限档，不发 DeepSeek 的 thinking 字段
 
 # ---- 硬性网络规则 ----
 HTTP_TIMEOUT = 10          # 所有接口 10 秒超时
@@ -134,6 +151,10 @@ def require_keys(need_llm: bool = True) -> list[str]:
     if not AMAP_KEY:
         missing.append("AMAP_KEY")
     return missing
+
+
+# 界面和报错里显示的后端名：一处定义，避免各处硬编码「DeepSeek」
+LLM_LABEL = {"zhipu": "智谱 GLM", "ollama": "本机 Ollama"}.get(LLM_PROVIDER, "DeepSeek")
 
 
 def map_js_ready() -> bool:

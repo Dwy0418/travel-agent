@@ -240,10 +240,8 @@ check("addEventListener('wheel'" in snap_src and "passive: false" in snap_src
       "滚轮监听 passive:false，切页后冻结 800ms")
 check("sc.scrollTo({ top: target * sc.clientHeight, behavior: 'smooth' })" in snap_src,
       "滚轮一次只平滑跳到目标页，不会连飞两三页")
-check("root.classList.toggle('ci-last-page'" in snap_src
-      and "html.ci-last-page .st-key-composer" in snap_src
-      and "transform: translateY(calc(100% + 24px))" in snap_src,
-      "输入卡回到远端外观：默认藏在视口下，末页由 IntersectionObserver 用 translateY 滑进来")
+check("html.ci-last-page .st-key-composer" not in snap_src,
+      "输入卡常驻屏幕最底，不再靠 ci-last-page 类滑入")
 check(".st-key-precise" not in snap_src, "整页摊开那张表单卡的样式已删除，精确设置回到弹层")
 grid_rules = "\n".join(re.findall(r":has\(\.pc-face\)[^{]*\{[^}]*\}", snap_src))
 check("repeat(6" not in grid_rules, "卡片网格列数只剩 8 的因数（1/2/4），末行不缺格")
@@ -257,8 +255,8 @@ assert composer_css, "app.py 里找不到 .st-key-composer 规则"
 cbody = composer_css.group(1)
 check("position: fixed" in cbody and "bottom:" in cbody, "输入卡是 fixed 钉底，不随主区滚动", cbody[:50].strip())
 check("z-index: 30" in cbody, "层级退回远端的 30，卡片从它下面滚过去")
-check("visibility: hidden" in cbody and "opacity: 0" in cbody,
-      "默认整卡藏在视口外，末页才升起，不盖第一页的卡片")
+check("visibility: hidden" not in cbody and "opacity: 0" not in cbody,
+      "输入卡常驻可见，任何一页都不藏")
 check("max-height" not in cbody and "overflow-y" not in cbody,
       "卡里不放对话记录，也就不需要自带滚动")
 check(snap_src.count('with st.container(key="composer"):') == 1, "全页只有一张输入卡",
@@ -325,7 +323,7 @@ idea_widget = next((t for t in at.text_area if t.key == "f_idea"), None)
 check(idea_widget is not None, "「大致想法」输入区在 composer 里", str([t.key for t in at.text_area]))
 check("📝 大致想法" in texts(at), "大致想法有独立标题")
 captions = "\n".join(str(c.value) for c in at.caption)
-check("(如带老人或者想要室内景点多一点请说明)" in captions, "提示文案照需求写", captions[:40])
+check("带老人、想多点室内景点之类，写在这里" in texts(at), "提示文案照需求写", captions[:40])
 field_labels = " ".join(str(c.label) for c in at.checkbox)
 check("独自出行" not in field_labels and "室内为主" not in field_labels,
       "同行人 / 偏好的多选项已从表单删除", field_labels[:60])

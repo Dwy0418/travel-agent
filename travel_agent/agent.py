@@ -1600,7 +1600,7 @@ def render_markdown(result: dict[str, Any]) -> str:
         "",
         "---",
         "",
-        "数据来源：DeepSeek（决策）· 高德地图（地理编码 / 地点检索 / 路径规划）· "
+        f"数据来源：{config.LLM_LABEL}（决策）· 高德地图（地理编码 / 地点检索 / 路径规划）· "
         "Open-Meteo（天气）· 预算与耗时由代码计算。",
     ]
     return "\n".join(lines)
