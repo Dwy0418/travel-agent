@@ -830,18 +830,26 @@ def _home_nav_html(active: str = "guide") -> str:
     )
 
 
-def _inject_chip_scroll(anchor: int) -> None:
-    """导航锚点落地后把胶囊行横向滚到对应分组：找不到元素、或 rerun 把滚动位置冲掉，都会重试。"""
-    idx = max(anchor, 1)
+def _inject_home_script(anchor: int | None = None) -> None:
+    """同源脚本注入：① 去掉导航链接被 Streamlit 强加的 target=_blank（否则点链接会开新标签而不是本页跳转）；② 有锚点时把胶囊行横向滚到对应分组，rerun 冲掉位置也会重试。"""
+    scroll = ""
+    if anchor:
+        idx = max(anchor, 1)
+        scroll = (
+            "var n=0,times=0;function go(){var row=null;try{row=p.document.querySelector("
+            "'.st-key-home_filters div[data-testid=\"stHorizontalBlock\"]');}catch(e){}"
+            f"if(!row||row.children.length<{idx}){{if(n++<40)setTimeout(go,150);return;}}"
+            f"var kid=row.children[{idx - 1}];if(!kid)return;"
+            "var left=Math.max(0,kid.offsetLeft-18);"
+            "if(Math.abs(row.scrollLeft-left)>4)row.scrollLeft=left;"
+            "if(times++<18)setTimeout(go,300);}go();"
+        )
     html = (
         "<html><body style='margin:0'><script>(function(){var p=window.parent;"
-        "var n=0,times=0;function go(){var row=null;try{row=p.document.querySelector("
-        "'.st-key-home_filters div[data-testid=\"stHorizontalBlock\"]');}catch(e){}"
-        f"if(!row||row.children.length<{idx}){{if(n++<40)setTimeout(go,150);return;}}"
-        f"var kid=row.children[{idx - 1}];if(!kid)return;"
-        "var left=Math.max(0,kid.offsetLeft-18);"
-        "if(Math.abs(row.scrollLeft-left)>4)row.scrollLeft=left;"
-        "if(times++<18)setTimeout(go,300);}go();})();</script></body></html>"
+        "var k=0;function fix(){var as=[];try{as=p.document.querySelectorAll('.hm-link[target],.hm-brand[target]');}catch(e){}"
+        "for(var i=0;i<as.length;i++)as[i].removeAttribute('target');"
+        "if(k++<12)setTimeout(fix,200);}fix();"
+        f"{scroll}}})();</script></body></html>"
     )
     frame = getattr(st, "iframe", None)
     if callable(frame):
@@ -5049,10 +5057,9 @@ def render_empty_state() -> None:
     st.markdown(_home_nav_html(active), unsafe_allow_html=True)
     with st.container(key="home_filters"):
         _home_chip_row(prov, comp, pref, sort)
-    # 导航锚点落地：把胶囊行横向滚到对应分组（只做一次，滚完就清标记）
+    # 导航链接改成同页跳转，锚点落地时再把胶囊行横向滚到对应分组（滚完清标记）
     anchor = HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or ""))
-    if anchor:
-        _inject_chip_scroll(anchor)
+    _inject_home_script(anchor)
 
     if not cards:
         st.markdown(
