@@ -747,6 +747,15 @@ HOME_SORT_CHIPS: list[tuple[str, str, Any]] = [
     ("📅 天数从长到短", "hf_sort", "days"),
 ]
 HOME_SORT_LABELS = {"budget": "人均从低到高", "days": "天数从长到短"}
+# 顶部导航（参考旅行内容站的分区导航）：链接走 ?g= 锚点，落地后清空筛选并横向滚到对应胶囊组
+APP_REPO_URL = "https://github.com/Dwy0418/travel-agent"
+HOME_NAV_LINKS = [
+    ("旅行指南", "guide", "?g=guide"),
+    ("热门城市", "prov", "?g=prov"),
+    ("主题玩法", "pref", "?g=pref"),
+    ("排行榜", "sort", "?g=sort"),
+]
+HOME_CHIP_ANCHOR = {"guide": 0, "prov": 1, "comp": 10, "pref": 16, "sort": 25}
 
 
 def _home_filter_state() -> tuple[str, tuple[str, ...], tuple[str, ...], str]:
@@ -787,8 +796,8 @@ def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tup
     return out
 
 
-def _home_marquee_html() -> str:
-    """顶部流动横幅：每个城市取首卡拼成「编辑精选」跑马灯，纯展示真实字段。"""
+def _home_ticker_html() -> str:
+    """编辑精选跑马灯内容：每个城市取首卡，只念真实字段（城市 / 标题 / 人均）。"""
     items: list[str] = []
     for city in CITY_PRIORITY:
         group = CITY_CARDS.get(city) or []
@@ -805,7 +814,42 @@ def _home_marquee_html() -> str:
         )
     strip = "<span class='hm-tag'>✍️ 编辑精选</span>" + "".join(items[:6])
     # 内容复制两遍，动画位移 -50% 时正好首尾相接，看不出循环点
-    return f"<div class='hm-bar'><div class='hm-track'>{strip}{strip}</div></div>"
+    return strip + strip
+
+
+def _home_nav_html(active: str = "guide") -> str:
+    """顶部导航条：品牌 + 四个分区锚点链接 + 精选跑马灯 + 仓库外链（参考内容站的导航栏）。"""
+    links = "".join(
+        f"<a class='hm-link{' on' if key == active else ''}' href='{href}'>{label}</a>"
+        for label, key, href in HOME_NAV_LINKS
+    )
+    return (
+        f"<div class='hm-nav'><a class='hm-brand' href='?g=guide'>✈️ 旅游规划助手</a>{links}"
+        f"<div class='hm-ticker'><div class='hm-track'>{_home_ticker_html()}</div></div>"
+        f"<a class='hm-gh' href='{APP_REPO_URL}' target='_blank' rel='noopener'>GitHub ↗</a></div>"
+    )
+
+
+def _inject_chip_scroll(anchor: int) -> None:
+    """导航锚点落地后把胶囊行横向滚到对应分组（同源 iframe 里操作父页面，找不到就重试）。"""
+    html = (
+        "<html><body style='margin:0'><script>(function(){var p=window.parent;var n=0;"
+        "function go(){var row=null;try{row=p.document.querySelector("
+        "'.st-key-home_filters div[data-testid=\"stHorizontalBlock\"]');}catch(e){}"
+        "var kid=row&&row.children.length>=ANCHOR?row.children[ANCHORIDX]:null;"
+        "if(!kid){if(n++<40)setTimeout(go,150);return;}"
+        f"row.scrollTo({{left:Math.max(0,kid.offsetLeft-18),behavior:'smooth'}});}}"
+        "go();})();</script></body></html>"
+    )
+    html = html.replace("ANCHORIDX", str(max(anchor, 1) - 1)).replace("ANCHOR", str(max(anchor, 1)))
+    frame = getattr(st, "iframe", None)
+    if callable(frame):
+        try:
+            frame(html, height=1)
+            return
+        except TypeError:
+            pass
+    st_components.html(html, height=0)
 
 
 def _home_chip_row(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
@@ -822,19 +866,32 @@ def _home_chip_row(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
 
 
 def _home_browse_css() -> str:
-    """横幅与胶囊条固定贴顶，页面则整体下移让位（--hm-bar-h），不影响吸底输入卡。"""
+    """导航条 + 胶囊条固定贴顶，页面整体下移让位（--hm-bar-h），不影响吸底输入卡。"""
     return """
 <style>
-:root{--hm-bar-h:68px}
-.hm-bar{position:fixed;top:0;left:0;right:0;height:28px;display:flex;align-items:center;
-  overflow:hidden;z-index:41;background:rgba(255,255,255,.92);color:#3D5A6C;font-size:12px;
-  letter-spacing:.2px;backdrop-filter:blur(10px);border-bottom:1px solid rgba(31,42,55,.07)}
-.hm-track{display:flex;gap:26px;white-space:nowrap;animation:hm-run 34s linear infinite;
-  padding-left:14px}
+:root{--hm-bar-h:76px}
+.hm-nav{position:fixed;top:0;left:0;right:0;height:34px;display:flex;align-items:center;
+  gap:16px;padding:0 16px;z-index:42;font-size:13px;background:rgba(255,255,255,.94);
+  backdrop-filter:blur(10px);border-bottom:1px solid rgba(31,42,55,.08)}
+.hm-brand{display:flex;align-items:center;gap:6px;font-weight:800;color:#0F8A72;
+  text-decoration:none;white-space:nowrap;font-size:13.5px}
+.hm-link{color:#3D5A6C;text-decoration:none;white-space:nowrap;padding:3px 1px;
+  border-bottom:2px solid transparent;line-height:1.2}
+.hm-link:hover{color:#0F8A72;border-bottom-color:rgba(15,138,114,.45)}
+.hm-link.on{color:#0F8A72;font-weight:700;border-bottom-color:#0F8A72}
+.hm-ticker{flex:1;min-width:0;overflow:hidden;padding-left:10px;
+  border-left:1px solid rgba(31,42,55,.09);margin-left:2px;
+  -webkit-mask-image:linear-gradient(to right,transparent 0,#000 20px,#000 calc(100% - 20px),transparent 100%);
+  mask-image:linear-gradient(to right,transparent 0,#000 20px,#000 calc(100% - 20px),transparent 100%)}
+.hm-track{display:flex;gap:26px;white-space:nowrap;animation:hm-run 38s linear infinite;
+  padding-left:8px;color:#6B7A88;font-size:12px}
 .hm-item b{color:#C2410C;font-weight:700}
 .hm-tag{color:#0F8A72;font-weight:800;margin-right:6px}
+.hm-gh{color:#6B7A88;text-decoration:none;white-space:nowrap;font-size:12px;
+  border:1px solid rgba(31,42,55,.16);border-radius:999px;padding:3px 10px}
+.hm-gh:hover{color:#0F8A72;border-color:#0F8A72}
 @keyframes hm-run{from{transform:translateX(0)}to{transform:translateX(-50%)}}
-.st-key-home_filters{position:fixed;top:28px;left:0;right:0;z-index:40;
+.st-key-home_filters{position:fixed;top:34px;left:0;right:0;z-index:40;
   padding:5px 14px 7px;background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.55));
   backdrop-filter:blur(10px)}
 .st-key-home_filters div[data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;
@@ -2387,11 +2444,11 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
 }
 /* 封面高按「实测输入卡高 + hero + 两行正文 + 贴顶横幅让位 + 呼吸」反推：卡越高封面越矮，永远不压在一起 */
 .st-key-home_pages {
-    --pc-face-h: clamp(64px, calc((100dvh - var(--hm-bar-h, 68px) - var(--ci-composer-h, 228px) - 280px) / 2), 240px);
+    --pc-face-h: clamp(64px, calc((100dvh - var(--hm-bar-h, 76px) - var(--ci-composer-h, 228px) - 280px) / 2), 240px);
 }
 /* 贴顶横幅 + 分类胶囊是固定层，页面内容整体下移让位，别被它们压住 */
 .st-key-home_pages [class*="st-key-home_page_"] {
-    padding-top: calc(var(--hm-bar-h, 68px) + 4px);
+    padding-top: calc(var(--hm-bar-h, 76px) + 4px);
 }
 /* 每一页都给吸底输入卡让位：底部留出「输入卡实测高度 + 一点呼吸」，卡片整体上移居中 */
 .st-key-home_pages > div[data-testid="stLayoutWrapper"] [class*="st-key-home_page_"],
@@ -2439,6 +2496,9 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
     }
     /* 手机是自然滚动，没有「第几页」，页码浮层还会压到标题上：整个藏掉 */
     .pc-page { display: none !important; }
+    /* 手机上导航只留品牌 + 跑马灯，链接挤不下 */
+    .hm-nav { gap: 10px; padding: 0 10px; }
+    .hm-link, .hm-gh { display: none; }
     /* 卡内按钮收窄内边距，长标签折两行也不顶出卡片圆角 */
     .st-key-home_pages button { font-size: 12px; min-height: 32px; padding: 4px 3px;
         line-height: 1.25; }
@@ -2452,7 +2512,7 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
 .pc-page {
     position: fixed;
     left: clamp(14px, 2.4vw, 34px);
-    top: calc(var(--hm-bar-h, 68px) + clamp(8px, 1.4vh, 16px));
+    top: calc(var(--hm-bar-h, 76px) + clamp(8px, 1.4vh, 16px));
     z-index: 24;
     display: flex;
     align-items: baseline;
@@ -4982,11 +5042,16 @@ def render_empty_state() -> None:
         f"<span class='pc-page-scope'>{escape(scope)}</span></div>",
         unsafe_allow_html=True,
     )
-    # 贴顶两条：流动横幅 + 分类胶囊（CSS 固定定位，卡片页靠 --hm-bar-h 整体下移让位）
+    # 贴顶两条：导航条（品牌 + 分区链接 + 精选跑马灯）+ 分类胶囊，卡片页靠 --hm-bar-h 下移让位
     st.markdown(_home_browse_css(), unsafe_allow_html=True)
-    st.markdown(_home_marquee_html(), unsafe_allow_html=True)
+    active = "sort" if sort else "pref" if pref else "prov" if (prov or comp) else "guide"
+    st.markdown(_home_nav_html(active), unsafe_allow_html=True)
     with st.container(key="home_filters"):
         _home_chip_row(prov, comp, pref, sort)
+    # 导航锚点落地：把胶囊行横向滚到对应分组（只做一次，滚完就清标记）
+    anchor = HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or ""))
+    if anchor:
+        _inject_chip_scroll(anchor)
 
     if not cards:
         st.markdown(
@@ -8529,9 +8594,23 @@ def _play_intro(result: dict[str, Any]) -> dict[str, Any] | None:
     return event
 
 
+def apply_home_anchor() -> None:
+    """导航条锚点链接落地（?g=prov 之类）：丢掉参数，把落点记进 session，首页渲染时滚到对应分组。"""
+    anchor = str(st.query_params.get("g") or "")
+    if not anchor:
+        return
+    if anchor in HOME_CHIP_ANCHOR:
+        st.session_state["_chip_scroll"] = anchor
+    try:
+        del st.query_params["g"]
+    except Exception:
+        pass
+
+
 def main() -> None:
     setup_detail_log()
     apply_share_params()
+    apply_home_anchor()
     apply_pending_constraints()
     apply_pending_preset()
 
