@@ -831,17 +831,18 @@ def _home_nav_html(active: str = "guide") -> str:
 
 
 def _inject_chip_scroll(anchor: int) -> None:
-    """导航锚点落地后把胶囊行横向滚到对应分组（同源 iframe 里操作父页面，找不到就重试）。"""
+    """导航锚点落地后把胶囊行横向滚到对应分组：找不到元素、或 rerun 把滚动位置冲掉，都会重试。"""
+    idx = max(anchor, 1)
     html = (
-        "<html><body style='margin:0'><script>(function(){var p=window.parent;var n=0;"
-        "function go(){var row=null;try{row=p.document.querySelector("
+        "<html><body style='margin:0'><script>(function(){var p=window.parent;"
+        "var n=0,times=0;function go(){var row=null;try{row=p.document.querySelector("
         "'.st-key-home_filters div[data-testid=\"stHorizontalBlock\"]');}catch(e){}"
-        "var kid=row&&row.children.length>=ANCHOR?row.children[ANCHORIDX]:null;"
-        "if(!kid){if(n++<40)setTimeout(go,150);return;}"
-        f"row.scrollTo({{left:Math.max(0,kid.offsetLeft-18),behavior:'smooth'}});}}"
-        "go();})();</script></body></html>"
+        f"if(!row||row.children.length<{idx}){{if(n++<40)setTimeout(go,150);return;}}"
+        f"var kid=row.children[{idx - 1}];if(!kid)return;"
+        "var left=Math.max(0,kid.offsetLeft-18);"
+        "if(Math.abs(row.scrollLeft-left)>4)row.scrollLeft=left;"
+        "if(times++<18)setTimeout(go,300);}go();})();</script></body></html>"
     )
-    html = html.replace("ANCHORIDX", str(max(anchor, 1) - 1)).replace("ANCHOR", str(max(anchor, 1)))
     frame = getattr(st, "iframe", None)
     if callable(frame):
         try:
