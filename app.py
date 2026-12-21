@@ -962,7 +962,7 @@ body:has(.st-key-home_site) main[data-testid="stMain"]{background:#FFFFFF}
 /* Streamlit 自己的块间距会把内容拆散，统一收掉，间距交给下面的 CSS */
 .st-key-home_site div[data-testid="stVerticalBlock"]{gap:0!important}
 /* ---------- 首屏大标题 ---------- */
-.wz-hero{max-width:1140px;margin:0 auto;padding:20px 20px 0}
+.wz-hero{max-width:1140px;margin:0 auto;padding:calc(var(--hm-bar-h,64px) + 24px) 20px 0}
 .wz-hero h1{margin:0;font-size:clamp(23px,2.2vw,31px);line-height:1.2;font-weight:800;
   color:#101B24;letter-spacing:-.8px}
 .wz-hero-sub{margin:12px 0 0;font-size:13.5px;color:#61707C;line-height:2}
@@ -1038,7 +1038,7 @@ body:has(.st-key-home_site) .st-key-composer [data-testid="stTextArea"] textarea
 @media (max-height:840px){
   :root{--hm-bar-h:56px}
   .wz-nav{height:56px}
-  .wz-hero{padding-top:calc(var(--hm-bar-h,56px) + 8px)}
+  .wz-hero{padding-top:calc(var(--hm-bar-h,56px) + 12px)}
   .wz-hero h1{font-size:24px}
   .wz-hero-sub{margin-top:6px}
   .wz-sec{margin-top:0}
