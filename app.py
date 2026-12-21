@@ -706,6 +706,140 @@ def pick_recommendations(limit: int = CARD_SLOTS) -> tuple[list[dict[str, Any]],
 
 
 # ---------------------------------------------------------------------------
+# 首页浏览区：流动横幅 + 三组分类胶囊（省份 / 同行人 / 特色）
+# 数据全部来自卡片自己（payload.city / companions / preferences），不新增数据源也不编造热度
+# ---------------------------------------------------------------------------
+# 城市 -> 省份反查表，由目的地树推导，避免再维护一份手工映射
+PROVINCE_OF_CITY: dict[str, str] = {
+    city: prov
+    for prov, cities in DESTINATION_TREE.get("🇨🇳 中国", {}).items()
+    for city in cities
+}
+
+# 胶囊三元组 = (显示名, 存状态的 key, 匹配值)；每组第一项都是「全部」，空值表示该维度不约束
+HOME_PROVINCE_CHIPS: list[tuple[str, str, Any]] = [("🌏 全部省份", "hf_prov", "")] + [
+    (p.replace("省", "").replace("市", ""), "hf_prov", p)
+    for p in ("北京市", "上海市", "广东省", "四川省", "浙江省", "云南省", "福建省", "陕西省")
+]
+HOME_COMPANION_CHIPS: list[tuple[str, str, Any]] = [
+    ("👥 全部同行", "hf_comp", ""),
+    ("带老人", "hf_comp", ("带老人",)),
+    ("带小孩", "hf_comp", ("带小孩", "亲子家庭")),
+    ("情侣夫妻", "hf_comp", ("情侣/夫妻",)),
+    ("朋友结伴", "hf_comp", ("朋友结伴",)),
+    ("独自出行", "hf_comp", ("独自出行",)),
+]
+HOME_PREF_CHIPS: list[tuple[str, str, Any]] = [
+    ("🏷 全部特色", "hf_pref", ""),
+    ("出片率高", "hf_pref", ("出片率高",)),
+    ("美食为主", "hf_pref", ("美食为主",)),
+    ("文化历史", "hf_pref", ("文化历史",)),
+    ("户外自然", "hf_pref", ("户外自然",)),
+    ("室内为主", "hf_pref", ("室内为主",)),
+    ("夜景为主", "hf_pref", ("夜景为主",)),
+    ("慢节奏", "hf_pref", ("少走路/休闲游",)),
+    ("亲子友好", "hf_pref", ("亲子友好",)),
+]
+
+
+def _home_filter_state() -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    """读首页三个分类条件：省份 / 同行人 / 特色，空值表示该维度不过滤。"""
+    return (
+        str(st.session_state.get("hf_prov", "") or ""),
+        tuple(st.session_state.get("hf_comp", ()) or ()),
+        tuple(st.session_state.get("hf_pref", ()) or ()),
+    )
+
+
+def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tuple) -> list[dict[str, Any]]:
+    """按三个分类条件过滤卡片池，空条件跳过对应维度。"""
+    out: list[dict[str, Any]] = []
+    for item in cards:
+        payload = item.get("payload") or {}
+        if prov and PROVINCE_OF_CITY.get(str(payload.get("city") or "")) != prov:
+            continue
+        if comp and not set(comp) & set(payload.get("companions") or []):
+            continue
+        if pref and not set(pref) & set(payload.get("preferences") or []):
+            continue
+        out.append(item)
+    return out
+
+
+def _home_marquee_html() -> str:
+    """顶部流动横幅：每个城市取首卡拼成「编辑精选」跑马灯，纯展示真实字段。"""
+    items: list[str] = []
+    for city in CITY_PRIORITY:
+        group = CITY_CARDS.get(city) or []
+        if not group:
+            continue
+        card = group[0]
+        payload = card.get("payload") or {}
+        people = int(payload.get("people") or 0)
+        budget = float(payload.get("budget") or 0)
+        price = f"人均 ¥{budget / people:,.0f}" if people and budget else ""
+        items.append(
+            f"<span class='hm-item'>{escape(city.replace('市', ''))} · {escape(card['title'])}"
+            f"<b>　{price}</b></span>"
+        )
+    strip = "<span class='hm-tag'>✍️ 编辑精选</span>" + "".join(items[:6])
+    # 内容复制两遍，动画位移 -50% 时正好首尾相接，看不出循环点
+    return f"<div class='hm-bar'><div class='hm-track'>{strip}{strip}</div></div>"
+
+
+def _home_chip_row(prov: str, comp: tuple, pref: tuple) -> None:
+    """一行横向滑动的分类胶囊：省份 + 同行人 + 特色，单选，点「全部」清空该维度。"""
+    chips = HOME_PROVINCE_CHIPS + HOME_COMPANION_CHIPS + HOME_PREF_CHIPS
+    current = {"hf_prov": prov, "hf_comp": comp, "hf_pref": pref}
+    cols = st.columns(len(chips), gap="small")
+    for col, (label, key, value) in zip(cols, chips):
+        active = (not value and not current[key]) or (bool(value) and value == current[key])
+        with col:
+            if st.button(label, key=f"{key}_{label}", type="primary" if active else "secondary"):
+                st.session_state[key] = value
+                st.rerun()
+
+
+def _home_browse_css() -> str:
+    """横幅与胶囊条固定贴顶，页面则整体下移让位（--hm-bar-h），不影响吸底输入卡。"""
+    return """
+<style>
+:root{--hm-bar-h:68px}
+.hm-bar{position:fixed;top:0;left:0;right:0;height:28px;display:flex;align-items:center;
+  overflow:hidden;z-index:41;background:rgba(255,255,255,.92);color:#3D5A6C;font-size:12px;
+  letter-spacing:.2px;backdrop-filter:blur(10px);border-bottom:1px solid rgba(31,42,55,.07)}
+.hm-track{display:flex;gap:26px;white-space:nowrap;animation:hm-run 34s linear infinite;
+  padding-left:14px}
+.hm-item b{color:#C2410C;font-weight:700}
+.hm-tag{color:#0F8A72;font-weight:800;margin-right:6px}
+@keyframes hm-run{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.st-key-home_filters{position:fixed;top:28px;left:0;right:0;z-index:40;
+  padding:5px 14px 7px;background:linear-gradient(180deg,rgba(255,255,255,.95),rgba(255,255,255,.55));
+  backdrop-filter:blur(10px)}
+.st-key-home_filters div[data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;
+  overflow-x:auto;gap:7px!important;scrollbar-width:none;padding-bottom:2px;
+  -webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent 100%);
+  mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 26px),transparent 100%)}
+.st-key-home_filters div[data-testid="stHorizontalBlock"]::-webkit-scrollbar{display:none}
+.st-key-home_filters div[data-testid="stHorizontalBlock"]>div{flex:0 0 auto!important;
+  width:auto!important;min-width:0!important}
+/* 同行人、特色两组前面加一条竖线，三组条件不连成一串 */
+.st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(10),
+.st-key-home_filters div[data-testid="stHorizontalBlock"]>div:nth-child(16){
+  padding-left:15px;margin-left:2px;border-left:1px solid rgba(31,42,55,.16)}
+.st-key-home_filters button{height:28px;min-height:28px;padding:0 12px;border-radius:999px!important;
+  font-size:12.5px;white-space:nowrap;line-height:1}
+.st-key-home_filters button[kind="secondary"]{background:rgba(255,255,255,.92)!important;
+  color:#33475B!important;border:1px solid #DCE6EC!important}
+.st-key-home_filters button[kind="primary"]{background:#0F8A72!important;color:#fff!important;
+  border:1px solid #0F8A72!important}
+.hf-empty{position:relative;z-index:3;margin:32vh auto 0;max-width:420px;text-align:center;
+  color:#365063;font-size:14px;background:rgba(255,255,255,.9);border-radius:14px;padding:18px}
+</style>
+"""
+
+
+# ---------------------------------------------------------------------------
 # 全屏动态背景：多张高清图交叉淡入淡出，随目的地三级联动换图组
 # ---------------------------------------------------------------------------
 # 注入分两段，这是「切换时渐变、rerun 时不打断」的关键：
@@ -2212,6 +2346,10 @@ div[data-testid="stHorizontalBlock"]:has(.pc-face) > div[data-testid="stColumn"]
 main[data-testid="stMain"]:has(.st-key-home_pages) {
     overflow: hidden !important;
 }
+/* 首页外层块里只有样式/横幅这类 0 高元素，16px 的 flex gap 会累成一整条死区，全部收掉 */
+div[data-testid="stVerticalBlock"]:has(> div[data-testid="stLayoutWrapper"] > .st-key-home_pages) {
+    gap: 0 !important;
+}
 div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
     padding-top: 0 !important;
     padding-bottom: 0 !important;
@@ -2223,9 +2361,13 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
     margin-inline: auto;
     width: 100%;
 }
-/* 封面高按「实测输入卡高 + hero + 两行正文 + 呼吸」反推：卡越高封面越矮，永远不压在一起 */
+/* 封面高按「实测输入卡高 + hero + 两行正文 + 贴顶横幅让位 + 呼吸」反推：卡越高封面越矮，永远不压在一起 */
 .st-key-home_pages {
-    --pc-face-h: clamp(64px, calc((100dvh - var(--ci-composer-h, 228px) - 354px) / 2), 240px);
+    --pc-face-h: clamp(64px, calc((100dvh - var(--hm-bar-h, 68px) - var(--ci-composer-h, 228px) - 280px) / 2), 240px);
+}
+/* 贴顶横幅 + 分类胶囊是固定层，页面内容整体下移让位，别被它们压住 */
+.st-key-home_pages [class*="st-key-home_page_"] {
+    padding-top: calc(var(--hm-bar-h, 68px) + 4px);
 }
 /* 每一页都给吸底输入卡让位：底部留出「输入卡实测高度 + 一点呼吸」，卡片整体上移居中 */
 .st-key-home_pages > div[data-testid="stLayoutWrapper"] [class*="st-key-home_page_"],
@@ -2238,6 +2380,11 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
     .st-key-home_pages .pc-desc { display: none; }
     .st-key-home_pages .pc-title { -webkit-line-clamp: 1; font-size: 14px; }
     .st-key-home_pages .pc-meta { margin-top: 4px; }
+}
+/* 1280 这类窄屏，天数/人均/价格会折成两行顶到角标上：压字号并禁止换行 */
+@media (min-width: 641px) and (max-width: 1460px) {
+    .st-key-home_pages .pc-meta { flex-wrap: nowrap; gap: 3px 8px; font-size: 11.5px; white-space: nowrap; }
+    .st-key-home_pages .pc-price { font-size: 11.5px; padding: 1px 6px; }
 }
 /* 再矮一档连角标也挤到标题上：撤掉角标，只留标题/天数/价格 */
 @media (max-height: 780px) {
@@ -2266,15 +2413,22 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-home_pages) {
     .st-key-home_pages div[data-testid="stHorizontalBlock"]:has(.pc-face) {
         grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     }
+    /* 手机是自然滚动，没有「第几页」，页码浮层还会压到标题上：整个藏掉 */
+    .pc-page { display: none !important; }
+    /* 卡内按钮收窄内边距，长标签折两行也不顶出卡片圆角 */
+    .st-key-home_pages button { font-size: 12px; min-height: 32px; padding: 4px 3px;
+        line-height: 1.25; }
+    .st-key-home_pages .pc-meta { flex-wrap: wrap; gap: 3px 8px; font-size: 11.5px; white-space: nowrap; }
+    .st-key-home_pages .pc-price { font-size: 11.5px; padding: 1px 6px; }
 }
 @media (max-height: 709px) and (min-width: 641px) {
     .st-key-home_pages { --pc-face-h: clamp(130px, 24vh, 200px); }
 }
-/* 左上角页码：固定定位，随滚动由前端脚本改文字 */
+/* 左上角页码：固定定位，随滚动由前端脚本改文字；贴在胶囊条下方 */
 .pc-page {
     position: fixed;
     left: clamp(14px, 2.4vw, 34px);
-    top: clamp(12px, 2vh, 24px);
+    top: calc(var(--hm-bar-h, 68px) + clamp(8px, 1.4vh, 16px));
     z-index: 24;
     display: flex;
     align-items: baseline;
@@ -4773,6 +4927,14 @@ def render_empty_state() -> None:
     封面图只预加载第一页，其余页由滚动脚本按「邻页 ±1」懒加载。
     """
     cards, scope = pick_recommendations()
+    # 分类条件在卡片池上做交集过滤；过滤后为空就只留筛选条，让用户自己改回来
+    prov, comp, pref = _home_filter_state()
+    if prov or comp or pref:
+        cards = _filter_cards(cards, prov, comp, pref)
+        picked = [prov.replace("省", "").replace("市", "")] if prov else []
+        picked += ["/".join(comp)] if comp else []
+        picked += ["/".join(pref)] if pref else []
+        scope = " · ".join(picked) + f" · {len(cards)} 张"
     total = max(1, math.ceil(len(cards) / PAGE_SLOTS))
     first_page = cards[:PAGE_SLOTS]
 
@@ -4788,12 +4950,25 @@ def render_empty_state() -> None:
     inject_css()
     # 第一页的图走 CSS 保证首屏即出；其余页由脚本按 data-bg 懒加载
     st.markdown(_card_photo_css(first_page), unsafe_allow_html=True)
-    # 页码浮在左上角，随滚动实时更新；不参与任何一页的排版
+    # 页码浮在左上角，随滚动实时更新；不参与任何一页的排版（筛空时只留条件说明）
+    page_no = f"<span class='pc-page-no'>第 1 / {total} 页</span>" if cards else ""
     st.markdown(
-        f"<div class='pc-page'><span class='pc-page-no'>第 1 / {total} 页</span>"
+        f"<div class='pc-page'>{page_no}"
         f"<span class='pc-page-scope'>{escape(scope)}</span></div>",
         unsafe_allow_html=True,
     )
+    # 贴顶两条：流动横幅 + 分类胶囊（CSS 固定定位，卡片页靠 --hm-bar-h 整体下移让位）
+    st.markdown(_home_browse_css(), unsafe_allow_html=True)
+    st.markdown(_home_marquee_html(), unsafe_allow_html=True)
+    with st.container(key="home_filters"):
+        _home_chip_row(prov, comp, pref)
+
+    if not cards:
+        st.markdown(
+            "<div class='hf-empty'>这个组合暂时没有卡片，换个省份或特色再试试。</div>",
+            unsafe_allow_html=True,
+        )
+        return
 
     with st.container(key="home_pages"):
         for page in range(total):
