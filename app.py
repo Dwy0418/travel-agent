@@ -1452,6 +1452,11 @@ body:has(.wz-home-flag) .st-key-composer{background:#FFFFFF;backdrop-filter:none
   padding:12px max(20px,calc((100vw - 1140px)/2)) 14px}
 body:has(.wz-home-flag) .st-key-composer::before,
 body:has(.wz-home-flag) .st-key-composer::after{display:none}
+@media (min-width:820px){
+  /* 桌面右下角是 Streamlit 官方角标的地盘（网页外面的元素，改不了它），
+     给白条底部多留 48px，让角标落在空白处而不是压住「开始规划」 */
+  body:has(.wz-home-flag) .st-key-composer{padding-bottom:calc(14px + 48px)!important}
+}
 body:has(.wz-home-flag) .st-key-composer .ci-composer-hint{display:none}
 /* 「大致想法」那行标签在首页不显示，提示语并进输入框占位文字里，省一行高度 */
 body:has(.wz-home-flag) .st-key-composer > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]){
