@@ -7957,7 +7957,7 @@ def render_composer() -> None:
             need_origin = bool(st.session_state.pop("_need_fields", None)) and not _clean_origin(
                 st.session_state.get("f_origin")
             )
-            label = "⚙️ 还差出发地 · 点这里选" if need_origin else "⚙️ 精确设置"
+            label = "⚙️ 选出发地" if need_origin else "⚙️ 精确设置"
             with popover_or_expander(label):
                 _constraint_fields("f_")
         clicked = False
