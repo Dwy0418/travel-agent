@@ -1843,6 +1843,12 @@ body:has(.wz-home-flag) .st-key-composer .ci-composer-hint{display:none}
 /* 「大致想法」那行标签在首页不显示，提示语并进输入框占位文字里，省一行高度 */
 body:has(.wz-home-flag) .st-key-composer > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]){
   display:none}
+/* 例外：真正缺必填项时那一行提示必须看得见，不然点了按钮像没反应。
+   容器里出现 .ci-composer-hint 就放行，并且压薄一点，别把输入卡撑高太多 */
+body:has(.wz-home-flag) .st-key-composer > div[data-testid="stElementContainer"]:has(.ci-composer-hint){
+  display:block}
+body:has(.wz-home-flag) .st-key-composer .ci-composer-hint{
+  display:block;margin:4px 0 0;padding:7px 11px;font-size:12.5px}
 body:has(.wz-home-flag) .st-key-composer [data-testid="stTextArea"] textarea{
   height:40px!important;min-height:40px!important;font-size:13.5px}
 body:has(.wz-home-flag) .st-key-composer:focus-within [data-testid="stTextArea"] textarea{
@@ -4692,7 +4698,14 @@ def apply_pending_preset() -> None:
     preset = st.session_state.pop("_pending_preset", None)
     if not preset:
         return
-    _payload_to_state(preset["payload"])
+    payload = preset.get("payload") or preset
+    _payload_to_state(payload)
+    # 卡片只带目的地、没带出发地时，进来就提示该补哪一项（提示画在输入卡按钮下面）
+    if not (
+        _clean_origin(payload.get("origin"))
+        or _clean_origin(st.session_state.get("f_origin"))
+    ):
+        st.session_state["_need_fields"] = ["出发地"]
 
 
 def _scroll_top_html() -> str:
@@ -7859,11 +7872,9 @@ def _missing_requirements(payload: dict[str, Any], idea: str = "") -> list[str]:
 
 
 def _missing_hint_html(missing: list[str]) -> str:
-    return (
-        "<div class='ci-composer-hint'>⚠️ 还差"
-        + "、".join(escape(name) for name in missing)
-        + "，填好再点「开始规划」~</div>"
-    )
+    todo = "、".join(escape(name) for name in missing)
+    where = "点左下那颗「⚙️」按钮，选好出发城市" if "出发地" in missing else "在左下「⚙️」里补上"
+    return f"<div class='ci-composer-hint'>⚠️ 还差{todo}：{where}，就能开跑~</div>"
 
 
 def _idea_input(key: str) -> str:
@@ -7936,24 +7947,29 @@ def render_composer() -> None:
     """
     with st.container(key="composer"):
         _idea_input("f_idea")
+        # 缺项提示的落点放在输入框与按钮行之间：按钮下面是视口外，用户根本看不到
+        hint_slot = st.empty()
 
         # 输入框下面一行：左边一枚「精确设置」胶囊，右边是唯一的主按钮
         bar = st.columns([1, 2], gap="small", vertical_alignment="center")
         with bar[0]:
-            with popover_or_expander("⚙️ 精确设置"):
+            # 缺出发地时这枚胶囊直接当 CTA 用：点开就是出发省份/出发城市
+            need_origin = bool(st.session_state.pop("_need_fields", None)) and not _clean_origin(
+                st.session_state.get("f_origin")
+            )
+            label = "⚙️ 还差出发地 · 点这里选" if need_origin else "⚙️ 精确设置"
+            with popover_or_expander(label):
                 _constraint_fields("f_")
         clicked = False
         with bar[1]:
             clicked = full_width_button("开始规划", kind="primary")
-        # 必填项校验放在最前：缺失时只在这一轮往按钮下面画一行提示，
-        # 不写 _run_now、不 rerun。页面结构不变，首页吸附容器的滚动位置
-        # 和输入卡状态都不会被重置，连点也只多出一行提示。
-        if clicked:
+        # 必填项校验放在最前：缺失时只在这一轮画一行提示，不写 _run_now、不 rerun。
+        if clicked or need_origin:
             payload_now = _payload_from_state()
             missing = _missing_requirements(payload_now, str(st.session_state.get("f_idea") or ""))
             if missing:
-                st.markdown(_missing_hint_html(missing), unsafe_allow_html=True)
-            else:
+                hint_slot.markdown(_missing_hint_html(missing), unsafe_allow_html=True)
+            elif clicked:
                 st.session_state["_run_now"] = True
                 st.rerun()
 
@@ -8259,14 +8275,15 @@ def _go_home() -> None:
 
 def _start_plan(request: str, payload: dict[str, Any]) -> bool:
     """开一个后台规划任务；出发地或城市没填好就留在首页提示，不建任务。"""
+    # 缺项提示一律写回输入卡（st.warning 会落在页面顶部，用户在底部根本看不到）
     if not str(payload.get("city") or "").strip():
-        st.warning("还缺一个具体城市就能开跑，点下方「精确设置」选一个，或直接告诉我去哪。")
+        st.session_state["_need_fields"] = ["目的地"]
         return False
     if not (
         _clean_origin(payload.get("origin"))
         or str(parse_plan_text(request).get("origin") or "").strip()
     ):
-        st.warning("还缺出发地：请在「精确设置」里选一个出发城市，或在「大致想法」里写明从哪出发。")
+        st.session_state["_need_fields"] = ["出发地"]
         return False
     st.session_state["_last_payload"] = dict(payload)
     st.session_state.pop("_outline_diff_note", None)

@@ -49,7 +49,10 @@ SYSTEM_PROMPT = """你是专业的国内旅行规划师，严格遵守以下规�
     跨城去程/回程条目由代码统一生成并标注「估算」，你不要自行添加跨城大交通，也不要编造机票/高铁票价。
 16. 出发城市与目的地城市相同（「北京市」与「北京」算同一座城）时，禁止生成任何「去程 / 返程 / 大交通 / 高铁 / 动车 / 机票」
     条目，只排市内地铁 / 公交 / 打车；跨城时 name 必须写成「去程：出发城市→目的地城市」，不得出现「北京市→北京市」这种同城箭头。
-17. 不要在 summary / tips 里写「大交通约 X 元」「高铁二等座约 X」这类汇总说明：合计与票价依据由程序渲染，你只负责逐条 items。"""
+17. 不要在 summary / tips 里写「大交通约 X 元」「高铁二等座约 X」这类汇总说明：合计与票价依据由程序渲染，你只负责逐条 items。
+18. 工具一轮发完：同一轮可以同时调用多个工具（程序会并行执行），同一天的几段 route、餐厅、酒店一次发出，
+    不要一个点一个点分多轮查；上文已给天气与景点候选的，除非确实缺数据，不要再重复搜索。
+    目标是「最多 3 轮工具调用 + 1 轮定稿」，用户不接受把时间耗在反复取数上。"""
 
 OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如下（字段名不得改动、禁止多余文字）：
 {
@@ -92,7 +95,7 @@ OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如
   不要靠把单个景点压到 1 小时以下来硬凑，那样校验仍会判超时。
 - transport 填到达该景点所用的 driving / walking / transit。
 - walk_km 是**该景点园区内部的步行距离**（通常 0.5-2 公里/景点），不是景点之间的路程；带老人/小孩时单日合计不要超过 5 公里。
-- note 不超过 40 字、weather_note 不超过 30 字（控制输出长度，避免 JSON 被截断）。
+- note 不超过 20 字（只在必须要说明时才写，能不写就留空）、weather_note 不超过 15 字、tips 最多 3 条（控制输出长度，出稿更快、也不会被截断）。
 - date 必须是 YYYY-MM-DD。"""
 
 
@@ -932,6 +935,8 @@ class TravelAgent:
                 )
             )
         keywords = list(self.PREFETCH_KEYWORDS)
+        # 餐饮与住宿也一起预取：模型少一轮「先查餐厅再查酒店」的往返，校验要的餐饮/住宿花费也有真值可填
+        keywords += [("美食", 6), ("酒店", 4)]
         if c.get("indoor"):
             seen_kw = {kw for kw, _ in keywords}
             keywords += [(kw, n) for kw, n in (("美术馆", 4), ("展览馆", 4)) if kw not in seen_kw]
@@ -1093,6 +1098,18 @@ class TravelAgent:
                     )
                 self._flush_cache_summary()
                 self._check_cancelled()
+                self.state["tool_rounds"] = self.state.get("tool_rounds", 0) + 1
+                # 软提醒：预取已给了天气/景点/餐饮/住宿候选，第 4 轮工具后再查就是纯耗时。
+                # 只说不硬拦——实测断掉 tools 反而会让模型编造工具调用、出不了稿。
+                if self.state["tool_rounds"] >= 4 and not self.state.get("tool_round_nudged"):
+                    self.state["tool_round_nudged"] = True
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": "候选点位、天气、餐饮与住宿都已经在上文了，"
+                            "接下来请直接输出完整的行程 JSON，不要再调用工具。",
+                        }
+                    )
                 continue
 
             text = message.get("content") or ""
@@ -1279,22 +1296,30 @@ class TravelAgent:
 
         大纲与完整规划共用同一次城市定位和天气/景点预取（self.state），
         所以第二阶段不会再等一遍天气；失败也不阻断，直接按原流程出完整结果。
+        两条线并行跑：大纲单独一次轻量请求（约 3 秒），让它和完整规划同时开始，
+        终稿不必再等大纲那 3 秒。
         """
         started = time.time()
         c = self._setup(request, constraints)
         outline: dict[str, Any] | None = None
+        worker = concurrent.futures.ThreadPoolExecutor(max_workers=2)
         try:
-            outline = self._build_outline(c, started)
-        except Exception as exc:  # noqa: BLE001 - 大纲失败不能让整次规划失败
-            self._trace("大纲生成失败，直接进入完整规划", "prepare", detail=str(exc))
-        self.state["outline_seconds"] = round(time.time() - started, 1)
-        if on_outline is not None:
+            outline_task = worker.submit(self._build_outline, c, started)
+            plan_task = worker.submit(self._plan_loop, c, started)
             try:
-                on_outline(outline)
-            except Exception:  # noqa: BLE001 - UI 回调异常不影响规划
-                _detail_logger.exception("outline_callback_failed")
-        self._check_cancelled()
-        result = self._plan_loop(c, started)
+                outline = outline_task.result()
+            except Exception as exc:  # noqa: BLE001 - 大纲失败不能让整次规划失败
+                self._trace("大纲生成失败，直接进入完整规划", "prepare", detail=str(exc))
+            self.state["outline_seconds"] = round(time.time() - started, 1)
+            if on_outline is not None:
+                try:
+                    on_outline(outline)
+                except Exception:  # noqa: BLE001 - UI 回调异常不影响规划
+                    _detail_logger.exception("outline_callback_failed")
+            self._check_cancelled()
+            result = plan_task.result()
+        finally:
+            worker.shutdown(wait=False)
         result["outline_seconds"] = self.state.get("outline_seconds")
         return result
 
