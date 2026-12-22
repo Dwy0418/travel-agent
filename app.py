@@ -630,6 +630,314 @@ UNLIMITED_PROVINCE = "🗺️ 不限省份（看全国推荐）"
 UNLIMITED_CITY = "🏙️ 不限城市（看本省推荐）"
 
 # ---------------------------------------------------------------------------
+# 目的地三级结构的第二层：城市 -> 景点 / 美食（第 11 部分 · 穷游式三级结构）
+# 口径：只写可核实的公开信息（开放时间、参考票价、到达方式、建议时长），
+# 不编评分、不编点评、不编「多少人去过」；热度一律用站内真实数据：
+# 出现在几条线路、真实点赞数、真实评论数。
+# ---------------------------------------------------------------------------
+CITY_EN = {
+    "北京市": "Beijing", "上海市": "Shanghai", "广州市": "Guangzhou",
+    "深圳市": "Shenzhen", "成都市": "Chengdu", "杭州市": "Hangzhou",
+    "西安市": "Xi'an", "厦门市": "Xiamen", "大理市": "Dali",
+    "梅州市": "Meizhou", "甘孜州": "Ganzi",
+}
+
+# 景点：(名称, 英文名, 建议时长/分钟, 一句话, 开放时间, 参考票价, 到达方式)
+POI_SCENIC: dict[str, list[tuple]] = {
+    "北京市": [
+        ("故宫博物院", "The Palace Museum", 180, "明清两朝皇宫，中轴线上的核心，三大殿加珍宝馆半天刚好",
+         "08:30–17:00，周一闭馆（法定节假日除外）", "旺季 60 / 淡季 40", "地铁 1 号线 天安门东站"),
+        ("八达岭长城", "Badaling Great Wall", 210, "最经典的一段，缆车能省一半体力，早班车上去人少",
+         "06:30–16:30（随季节浮动）", "旺季 40 / 淡季 35", "市郊铁路 S2 线 八达岭站"),
+        ("南锣鼓巷 · 什刹海", "Nanluoguxiang & Shichahai", 120, "胡同肌理最完整的一片，傍晚沿后海走一圈最舒服",
+         "全天开放", "免费", "地铁 6 号线 南锣鼓巷站"),
+        ("中国国家博物馆", "National Museum of China", 180, "免费但要提前预约，古代中国基本陈列必看",
+         "09:00–17:00，周一闭馆", "免费（需预约）", "地铁 1 号线 天安门东站"),
+        ("颐和园", "Summer Palace", 180, "昆明湖加长廊，从北宫门进最省脚力",
+         "06:30–18:00", "30（联票 60）", "地铁 4 号线 北宫门站"),
+        ("天坛公园", "Temple of Heaven", 120, "祈年殿出片极高，早晨能看到本地人遛弯练唱",
+         "06:00–22:00（景点 08:00 起）", "15（联票 34）", "地铁 5 号线 天坛东门站"),
+    ],
+    "上海市": [
+        ("外滩", "The Bund", 90, "万国建筑群加陆家嘴天际线，日落后半小时最好看",
+         "全天开放", "免费", "地铁 2/10 号线 南京东路站"),
+        ("武康路 · 安福路", "Wukang Road", 150, "梧桐区精华段，老洋房、咖啡馆和书店一条街",
+         "全天开放", "免费", "地铁 10/11 号线 交通大学站"),
+        ("上海博物馆", "Shanghai Museum", 150, "青铜、陶瓷、书画三大馆是底子，人民广场站出来就到",
+         "09:00–17:00，周一闭馆", "免费（需预约）", "地铁 1/2/8 号线 人民广场站"),
+        ("上海科技馆", "Shanghai Science & Technology Museum", 180, "带孩子最稳的一站，动物世界和机器人展厅都在室内",
+         "09:00–17:00，周一闭馆", "45", "地铁 2 号线 上海科技馆站"),
+        ("豫园 · 城隍庙", "Yu Garden", 120, "明代园林加老城厢小吃，节假日人多到走不动",
+         "09:00–16:30", "30（旺季 40）", "地铁 10/14 号线 豫园站"),
+        ("朱家角古镇", "Zhujiajiao Water Town", 210, "离市区最近的水乡，放生桥和北大街值得慢慢走",
+         "全天开放（小景点 08:30–16:30）", "古镇免费，联票 60", "地铁 17 号线 朱家角站转公交"),
+    ],
+    "广州市": [
+        ("广州塔", "Canton Tower", 120, "小蛮腰，日落前上塔能一次看完白天和夜景",
+         "09:30–22:30", "150 起（分层计价）", "地铁 3 号线 广州塔站"),
+        ("沙面", "Shamian Island", 90, "老洋房建筑群，树荫多、路平，拍照和遛娃都合适",
+         "全天开放", "免费", "地铁 1/6 号线 黄沙站"),
+        ("陈家祠", "Chen Clan Ancestral Hall", 90, "岭南建筑装饰的教科书，木雕砖雕看细节",
+         "09:00–17:00", "10", "地铁 1 号线 陈家祠站"),
+        ("永庆坊 · 上下九", "Yongqingfang", 120, "骑楼老街改造的街区，晚上灯亮起来最好逛",
+         "全天开放", "免费", "地铁 1 号线 长寿路站"),
+        ("白云山", "Baiyun Mountain", 180, "摩星岭看全城，索道上去走路下来最省力",
+         "06:00–21:00", "5（索道另计）", "地铁 2 号线 白云公园站转公交"),
+        ("长隆野生动物世界", "Chimelong Safari Park", 300, "亲子首选，小火车和缆车都要排，建议开园就进",
+         "09:30–18:00", "约 300", "地铁 3/7 号线 汉溪长隆站"),
+    ],
+    "深圳市": [
+        ("深圳湾公园", "Shenzhen Bay Park", 120, "15 公里滨海绿道，骑行看对岸香港，日落最好",
+         "全天开放", "免费", "地铁 9 号线 深圳湾公园站"),
+        ("华侨城创意文化园", "OCT Loft", 120, "旧厂房改的艺术区，画廊、独立书店和咖啡馆密度高",
+         "10:00–22:00（各店不一）", "免费", "地铁 1 号线 侨城东站"),
+        ("深圳博物馆", "Shenzhen Museum", 120, "想看深圳怎么从渔村变成现在的样子，来这最快",
+         "10:00–18:00，周一闭馆", "免费（需预约）", "地铁 2/4 号线 市民中心站"),
+        ("大鹏所城", "Dapeng Fortress", 150, "明清海防古城，配较场尾海滩可以住一晚",
+         "08:30–17:30", "免费", "地铁 3 号线 双龙站转公交"),
+        ("莲花山公园", "Lianhuashan Park", 90, "山顶广场看福田中轴线，傍晚风大凉快",
+         "06:00–23:00", "免费", "地铁 3/4 号线 少年宫站"),
+        ("小梅沙海洋世界", "Xiaomeisha Sea World", 210, "带孩子看海洋动物，夏天配海滩一日刚好",
+         "09:30–18:00", "约 200", "地铁 8 号线 小梅沙站"),
+    ],
+    "成都市": [
+        ("成都大熊猫繁育研究基地", "Chengdu Panda Base", 180, "早上 7 点半开园就进，熊猫最活跃的时段只有头两小时",
+         "07:30–18:00", "55", "地铁 3 号线 熊猫大道站转公交"),
+        ("宽窄巷子 · 人民公园", "Kuanzhai Alley & People's Park", 150, "老成都的慢生活样板，鹤鸣茶社坐一下午",
+         "全天开放", "免费", "地铁 4 号线 宽窄巷子站"),
+        ("武侯祠 · 锦里", "Wuhou Shrine & Jinli", 150, "三国主题，傍晚锦里红灯笼亮起来最上镜",
+         "08:00–20:00（锦里全天）", "50（锦里免费）", "地铁 3 号线 高升桥站"),
+        ("都江堰", "Dujiangyan Irrigation System", 210, "两千年还在用的水利工程，安澜索桥走一趟",
+         "08:00–18:00", "80", "城际列车 都江堰站转公交"),
+        ("青城山", "Mount Qingcheng", 240, "前山道观多、后山溪谷凉，夏天避暑首选",
+         "08:00–17:00", "前山 80 / 后山 20", "城际列车 青城山站转公交"),
+        ("杜甫草堂", "Du Fu Thatched Cottage", 120, "园林加诗史，人少安静，适合半天慢逛",
+         "08:00–18:30", "50", "地铁 4 号线 草堂北路站"),
+    ],
+    "杭州市": [
+        ("西湖", "West Lake", 240, "断桥到苏堤一条线，骑车比走路省一半时间",
+         "全天开放", "免费（部分小景点单独收费）", "地铁 1 号线 龙翔桥站"),
+        ("灵隐寺 · 飞来峰", "Lingyin Temple", 150, "飞来峰石刻加古刹，早上人少香火味最足",
+         "07:00–18:00", "飞来峰 45 + 寺 30", "公交 灵隐站"),
+        ("西溪湿地", "Xixi Wetland", 210, "摇橹船穿芦苇荡，东区进最顺",
+         "08:00–17:30", "80", "地铁 5 号线 蒋村站转公交"),
+        ("龙井村 · 九溪十八涧", "Longjing Village & Jiuxi", 180, "茶山加溪涧徒步，全程基本平路",
+         "全天开放", "免费（喝茶另计）", "公交 龙井茶室站"),
+        ("京杭大运河 · 小河直街", "Grand Canal & Xiaohe Street", 150, "老码头街区，傍晚坐水上巴士最有味道",
+         "全天开放", "免费（水上巴士 3 元起）", "地铁 5 号线 大运河站"),
+        ("良渚古城遗址公园", "Liangzhu Ancient City", 180, "五千年前的城址，园区靠观光车移动",
+         "09:00–17:00，周一闭园", "60", "地铁 2 号线 良渚站转公交"),
+    ],
+    "西安市": [
+        ("秦始皇帝陵博物院（兵马俑）", "Terracotta Warriors", 240, "一号坑最震撼，按 一号坑→三号→二号 的顺序走",
+         "08:30–18:00", "120", "地铁 9 号线 华清池站转公交"),
+        ("西安城墙", "Xi'an City Wall", 150, "南门上城，租自行车骑一整圈约 100 分钟",
+         "08:00–22:00", "54", "地铁 2 号线 永宁门站"),
+        ("陕西历史博物馆", "Shaanxi History Museum", 180, "何家村窖藏和唐墓壁画是硬货，必须提前预约",
+         "08:30–18:00，周一闭馆", "免费（需预约）", "地铁 2/3 号线 小寨站"),
+        ("大雁塔 · 大唐不夜城", "Giant Wild Goose Pagoda", 150, "白天看塔，天黑后不夜城灯一亮人最多",
+         "08:00–22:00（街区全天）", "大慈恩寺 50 / 街区免费", "地铁 3/4 号线 大雁塔站"),
+        ("回民街 · 洒金桥", "Muslim Quarter", 120, "泡馍、肉夹馍、甑糕一条街，洒金桥更本地",
+         "全天开放", "免费", "地铁 1 号线 洒金桥站"),
+        ("华山", "Mount Hua", 480, "西峰索道上、北峰索道下最省力，长空栈道要另排队",
+         "07:00–19:00", "160（索道另计）", "高铁 华山北站转景区车"),
+    ],
+    "厦门市": [
+        ("鼓浪屿", "Gulangyu Island", 300, "老别墅加海边小路，全程步行，船票要提前订",
+         "全天（轮渡 07:10–17:30）", "船票 35 往返 + 联票 90", "邮轮中心厦鼓码头 乘船"),
+        ("环岛路 · 白城沙滩", "Island Ring Road", 120, "海边骑行道，看日出和冲浪的人",
+         "全天开放", "免费", "公交 白城站"),
+        ("南普陀寺", "Nanputuo Temple", 90, "免费素斋和香火，后山五老峰可以顺路爬",
+         "05:00–18:00", "免费（需预约）", "公交 厦大站"),
+        ("厦门大学 · 芙蓉隧道", "Xiamen University", 120, "芙蓉湖和涂鸦隧道，进校要提前预约名额",
+         "12:00–14:00 / 17:00 后开放", "免费（需预约）", "公交 厦大站"),
+        ("集美学村", "Jimei School Village", 150, "嘉庚建筑群沿龙舟池一排，傍晚光线最好",
+         "全天开放", "免费（归来堂 10）", "地铁 1 号线 集美学村站"),
+        ("沙坡尾 · 艺术西区", "Shapowei", 120, "老渔港改的街区，避风坞和小店适合慢慢逛",
+         "全天开放", "免费", "公交 沙坡尾站"),
+    ],
+    "大理市": [
+        ("洱海生态廊道", "Erhai Lake", 240, "环湖最舒服的一段，骑车或包车都行，日出在才村看",
+         "全天开放", "免费", "古城打车至才村码头"),
+        ("大理古城", "Dali Old Town", 150, "五华楼到人民路，晚上最热闹，白天适合找咖啡馆",
+         "全天开放", "免费", "古城内步行"),
+        ("苍山", "Cangshan Mountain", 240, "感通索道或洗马潭索道上下，山上比古城低 8 度",
+         "08:00–17:00", "40 + 索道 100 起", "古城打车至索道站"),
+        ("喜洲古镇", "Xizhou Ancient Town", 150, "白族民居加稻田，喜洲粑粑要趁热吃",
+         "全天开放", "免费（严家大院 30）", "古城乘喜洲方向班车"),
+        ("双廊", "Shuanglang", 210, "推窗就是洱海，住一晚看日出最值",
+         "全天开放", "免费", "包车或环湖巴士"),
+        ("崇圣寺三塔", "Three Pagodas", 120, "大理的标志，倒影公园那侧拍照最好",
+         "08:00–18:00", "75", "古城步行或打车 10 分钟"),
+    ],
+    "梅州市": [
+        ("围龙屋（丙村 · 南口一带）", "Hakka Weilongwu", 150, "客家围龙屋最集中的一片，进屋看天井和堂屋",
+         "多为全天，进屋请先问主人", "免费（部分院落 10–20）", "梅城打车 30 分钟"),
+        ("中国客家博物馆", "China Hakka Museum", 120, "客家迁徙史一次看懂，免费但要预约",
+         "09:00–17:00，周一闭馆", "免费（需预约）", "市区 5 路公交 客家公园站"),
+        ("雁南飞茶田", "Yannanfei Tea Garden", 180, "茶山云雾加围龙屋式酒店，走路不累",
+         "08:00–18:00", "80", "梅城自驾约 40 分钟"),
+        ("桥溪古村", "Qiaoxi Ancient Village", 120, "山坳里的客家古村，石板路和溪水，很安静",
+         "08:30–17:30", "50", "雁洋镇方向自驾"),
+        ("松口古镇", "Songkou Ancient Town", 120, "客家下南洋的第一站，骑楼老街沿江",
+         "全天开放", "免费", "梅城自驾约 1 小时"),
+        ("丰顺温泉", "Fengshun Hot Spring", 180, "汤坑一带温泉酒店集中，泡汤加山间散步",
+         "多为 10:00–23:00", "100–200（按酒店）", "梅城自驾约 1 小时"),
+    ],
+    "甘孜州": [
+        ("折多山 · 318 国道", "Zheduo Mountain Pass", 120, "川藏线第一道垭口，海拔 4298 米，别久留别跑跳",
+         "全天（冬季可能管制）", "免费", "康定自驾 1 小时"),
+        ("新都桥", "Xinduqiao", 150, "光影最好的川西小镇，清晨和日落各拍一次",
+         "全天开放", "免费", "康定自驾 2 小时"),
+        ("稻城亚丁", "Yading Nature Reserve", 480, "牛奶海和五色海要走 3 小时以上，体力中等可完成",
+         "07:00–18:00（观光车末班 18:00）", "146 + 观光车 120", "稻城县城自驾 2 小时"),
+        ("子梅垭口", "Zimei Pass", 180, "看贡嘎主峰最直接的位置，日出前出发",
+         "全天（路况随季节）", "免费", "上木居村包车"),
+        ("塔公草原 · 塔公寺", "Tagong Grassland", 150, "草原加雅拉雪山，骑马和转经的人都不少",
+         "全天（寺 08:00–18:00）", "草原免费 / 寺 20", "新都桥自驾 1 小时"),
+        ("鱼子西星空营地", "Yuzixi Camp", 180, "看星星和日照金山，海拔 4000 米以上注意保暖",
+         "全天（营地按季营业）", "免费（营地另计）", "新都桥自驾 40 分钟"),
+    ],
+}
+
+# 美食：(名称, 在哪吃, 一句话, 参考人均)
+POI_EAT: dict[str, list[tuple]] = {
+    "北京市": [
+        ("北京烤鸭", "前门 / 王府井一带", "挂炉烤鸭，两人点半只刚好，鸭架做汤", "人均 150"),
+        ("铜锅涮肉", "牛街 / 南城", "清汤铜锅配手切鲜羊肉，冬天最合适", "人均 110"),
+        ("卤煮火烧", "南城老店", "重口早点，配一碗炒肝更地道", "人均 30"),
+        ("豆汁焦圈", "护国寺一带", "第一次喝建议小碗试，配焦圈和咸菜", "人均 15"),
+    ],
+    "上海市": [
+        ("南翔小笼", "豫园 / 城隍庙", "皮薄汁多，先咬一小口放汽", "人均 60"),
+        ("本帮菜", "进贤路 / 老西门", "红烧肉、油爆虾、腌笃鲜，偏甜", "人均 100"),
+        ("生煎馒头", "云南南路一带", "底脆汤多，趁热吃", "人均 30"),
+        ("葱油拌面", "弄堂小馆", "一碗面加一份小馄饨，早饭刚好", "人均 20"),
+    ],
+    "广州市": [
+        ("广式早茶", "西关老茶楼", "虾饺、干蒸、凤爪，一盅两件坐到中午", "人均 80"),
+        ("肠粉", "老城街边店", "布拉肠配酱油，牛肉或鲜虾都行", "人均 25"),
+        ("烧腊", "老城 / 天河", "烧鹅、叉烧、白切鸡，配一碟姜葱", "人均 50"),
+        ("糖水", "西关", "双皮奶、姜撞奶，饭后一碗", "人均 20"),
+    ],
+    "深圳市": [
+        ("潮汕牛肉火锅", "福田 / 南山", "现切牛肉按部位下锅，八秒就捞", "人均 120"),
+        ("光明烧鹅", "光明区", "皮脆肉嫩，配濑粉", "人均 60"),
+        ("东门老街小吃", "罗湖东门", "一条街吃过去，糖水和肠粉最稳", "人均 40"),
+        ("海鲜排档", "南澳 / 蛇口", "按斤称，先问价再点", "人均 150"),
+    ],
+    "成都市": [
+        ("火锅", "玉林 / 九眼桥", "牛油锅底，毛肚鸭肠七上八下", "人均 100"),
+        ("串串香", "致民路一带", "按签计价，冰粉解辣", "人均 70"),
+        ("龙抄手 · 钟水饺", "春熙路", "一次点齐小吃拼盘最省事", "人均 40"),
+        ("苍蝇馆子川菜", "老城区巷子", "回锅肉、麻婆豆腐，米饭管够", "人均 60"),
+    ],
+    "杭州市": [
+        ("西湖醋鱼 · 龙井虾仁", "孤山路 / 湖滨", "杭帮菜代表，选临湖老店", "人均 150"),
+        ("片儿川", "大学路 / 望江门", "雪菜笋片肉丝面，杭州人的日常", "人均 25"),
+        ("小笼与定胜糕", "河坊街", "边走边吃的一条街", "人均 40"),
+        ("龙井茶", "龙井村 / 梅家坞", "明前茶按斤卖，先喝三泡再决定", "人均 60"),
+    ],
+    "西安市": [
+        ("牛羊肉泡馍", "回民街 / 洒金桥", "自己掰馍更入味，配糖蒜", "人均 50"),
+        ("腊汁肉夹馍", "老城街边", "白吉馍夹腊汁肉，肥瘦各半", "人均 25"),
+        ("凉皮 · 冰峰", "全城小店", "三秦套餐：凉皮、肉夹馍、冰峰", "人均 30"),
+        ("甑糕", "洒金桥早市", "糯米红枣蒸出来，早饭一份就够", "人均 10"),
+    ],
+    "厦门市": [
+        ("沙茶面", "八市 / 老城", "汤头浓，配料自己挑", "人均 25"),
+        ("海鲜大排档", "八市 / 沙坡尾", "现买现做，先谈加工费", "人均 120"),
+        ("土笋冻", "八市摊位", "海产做的冻，蘸芥末酱油", "人均 20"),
+        ("花生汤 · 烧肉粽", "中山路", "甜汤配咸粽，早饭或宵夜都行", "人均 20"),
+    ],
+    "大理市": [
+        ("凉鸡米线", "古城人民路", "酸甜口，加一勺辣子", "人均 20"),
+        ("喜洲粑粑", "喜洲古镇", "现烤的甜咸两种，趁热", "人均 10"),
+        ("白族土八碗", "喜洲 / 周城", "白族宴席菜，人多才好点", "人均 80"),
+        ("洱海鱼", "双廊 / 才村", "酸辣鱼配米饭，问清是不是湖鱼", "人均 90"),
+    ],
+    "梅州市": [
+        ("客家盐焗鸡", "梅县 / 江北", "手撕着吃，配一碗腌面", "人均 60"),
+        ("腌面 + 三及第汤", "江北老街", "梅州人的早饭标配", "人均 20"),
+        ("酿豆腐 · 梅菜扣肉", "客家菜馆", "下饭，两人点三个菜就够", "人均 50"),
+        ("仙人粄", "街边摊", "夏天一碗，加蜂蜜", "人均 8"),
+    ],
+    "甘孜州": [
+        ("牦牛肉汤锅", "康定 / 新都桥", "高原上最顶饱的一顿，配青稞饼", "人均 100"),
+        ("藏式甜茶 · 酥油茶", "理塘 / 塔公", "甜茶好入口，酥油茶先小碗试", "人均 20"),
+        ("川菜馆", "新都桥 / 稻城", "高原上最稳的选择，别点太辣", "人均 60"),
+        ("松茸炖鸡", "康定", "雨季才有鲜松茸，问清季节", "人均 150"),
+    ],
+}
+
+# 城市页用的「一句话」：直接取该城第一条线路的 desc，不另编文案
+# （_qy_city_hook 已经是这个口径，这里只做别名，方便阅读）
+
+
+def _poi_id(city: str, idx: int) -> str:
+    """景点 / 美食的统一 id：城市全名 + P 序号，URL 里可直接带。"""
+    return f"{city}-P{idx + 1}"
+
+
+def _poi_of(pid: str) -> dict[str, Any] | None:
+    """按 id 取一个点；找不到返回 None，页面据此收掉而不是报错。"""
+    city, _, tail = str(pid or "").partition("-P")
+    if not tail.isdigit() or city not in CITY_CARDS:
+        return None
+    idx = int(tail) - 1
+    scenic = POI_SCENIC.get(city) or []
+    eat = POI_EAT.get(city) or []
+    if idx < len(scenic):
+        name, en, mins, hook, hours, ticket, metro = scenic[idx]
+        return {
+            "id": _poi_id(city, idx), "city": city, "kind": "景点", "name": name, "en": en,
+            "mins": mins, "hook": hook, "hours": hours, "ticket": ticket, "metro": metro,
+        }
+    idx -= len(scenic)
+    if idx < len(eat):
+        name, area, hook, price = eat[idx]
+        return {
+            "id": _poi_id(city, len(scenic) + idx), "city": city, "kind": "美食",
+            "name": name, "en": "", "mins": 90, "hook": hook,
+            "hours": "", "ticket": price, "metro": area,
+        }
+    return None
+
+
+def _poi_hit(name: str, stop: str) -> bool:
+    """点名与线路主点的宽松匹配：'故宫' 能命中 '故宫博物院'，'灵隐寺' 能命中 '灵隐寺 · 飞来峰'。"""
+    a, b = str(name or ""), str(stop or "")
+    if not a or not b:
+        return False
+    if a in b or b in a:
+        return True
+    a2 = re.sub(r"[\s·（）()【】]", "", a)
+    b2 = re.sub(r"[\s·（）()【】]", "", b)
+    return bool(a2 and b2 and (a2 in b2 or b2 in a2))
+
+
+def _poi_heat(name: str) -> int:
+    """站内热度：这个名字命中了该城几条线路的主点（真实统计，不是评分）。"""
+    n = 0
+    for group in CITY_CARDS.values():
+        for item in group:
+            if any(_poi_hit(name, stop) for stop in (item.get("stops") or [])):
+                n += 1
+    return n
+
+
+def _poi_lines(name: str, limit: int = 3) -> list[dict[str, Any]]:
+    """收录了这个点的线路，取前几条做「相关线路」。"""
+    out: list[dict[str, Any]] = []
+    for group in CITY_CARDS.values():
+        for item in group:
+            if len(out) >= limit:
+                return out
+            if any(_poi_hit(name, stop) for stop in (item.get("stops") or [])):
+                out.append(item)
+    return out
+
+# ---------------------------------------------------------------------------
 # 点赞与评论：配了 Supabase 就存云表（跨重启、跨用户共享），没配就落本地 data/social.json
 # 结构：{卡片key: {"likes": [会话id…], "comments": [{"who","text","at"}…]}}
 # likes 存匿名会话 id，天然去重，也支持「再点一次取消」
@@ -900,6 +1208,7 @@ HOME_SORT_LABELS = {"budget": "人均从低到高", "days": "天数从长到短"
 APP_REPO_URL = "https://github.com/Dwy0418/travel-agent"
 HOME_NAV_LINKS = [
     ("旅行指南", "guide", "?page=home"),
+    ("目的地", "dest", "?page=dest"),
     ("分类筛选", "filter", "?page=filter"),
 ]
 # 旅行指南页两个分区的条数：热门按热度取，小众按特色标签取，两拨不重复
@@ -958,14 +1267,19 @@ def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tup
 
 
 def _home_nav_html(active: str = "guide") -> str:
-    """顶部导航条：品牌在左，两个页面入口在中间，右上是仓库外链。
+    """顶部导航条：品牌在左，三个页面入口在中间，右上是仓库外链。
 
-    两个入口是真页面不是锚点：点了就换页（href 只是兜底，脚本会改走隐藏按钮，
+    三个入口是真页面不是锚点：点了就换页（href 只是兜底，脚本会改走隐藏按钮，
     不整页刷新）。「开始规划」只出现在分类筛选页的吸底输入卡上，导航里不重复。
     """
+    tips = {
+        "guide": "看热门与小众景点",
+        "dest": "按地区挑城市，再看城市里的景点",
+        "filter": "按省份/同行/特色筛选并开始规划",
+    }
     links = "".join(
         f"<a class='wz-link{' on' if key == active else ''}' data-nav='{key}' "
-        f"href='{href}' title='{'看热门与小众景点' if key == 'guide' else '按省份/同行/特色筛选并开始规划'}'>{label}</a>"
+        f"href='{href}' title='{tips.get(key, label)}'>{label}</a>"
         for label, key, href in HOME_NAV_LINKS
     )
     return (
@@ -1056,6 +1370,29 @@ def _inject_wz_lazy() -> None:
     st_components.html(html, height=0)
 
 
+def _inject_link_fix() -> None:
+    """站内链接兜底：Streamlit 会给 markdown 里的链接强塞 target=_blank（点了开新标签页，看着像没反应），
+    这里统一改回 _self，让 ?city= / ?poi= / ?like= 在本页直接跳转。"""
+    html = (
+        "<html><body style='margin:0'><script>(function(){var p=window.parent;var d;"
+        "try{d=p.document;}catch(e){return;}"
+        "if(!d||d.__dzLinkFix)return;d.__dzLinkFix=1;"
+        "function fix(){var l=d.querySelectorAll('a[href^=\"?\"]');"
+        "for(var i=0;i<l.length;i++){if(l[i].getAttribute('target')!=='_self')l[i].setAttribute('target','_self');}}"
+        "fix();"
+        "try{new MutationObserver(fix).observe(d.body,{childList:true,subtree:true});}catch(e){}"
+        "setInterval(fix,1200);})();</script></body></html>"
+    )
+    frame = getattr(st, "iframe", None)
+    if callable(frame):
+        try:
+            frame(html, height=1)
+            return
+        except TypeError:
+            pass
+    st_components.html(html, height=0)
+
+
 def _inject_home_script(anchor: int | None = None) -> None:
     """同源脚本注入：① 去掉导航链接被 Streamlit 强加的 target=_blank；② 三个入口各跳各的位置并高亮；③ 胶囊行滚轮横滑；④ 有锚点时把胶囊行滚到对应分组，rerun 冲掉位置也会重试。"""
     scroll = ""
@@ -1098,7 +1435,8 @@ def _inject_home_script(anchor: int | None = None) -> None:
       a.__wzNav = 1;
       a.addEventListener('click', function(e){
         var kind = a.getAttribute('data-nav');
-        var sel = (kind === 'filter') ? '.st-key-nav_go_filter' : '.st-key-nav_go_guide';
+        var map = {'guide':'.st-key-nav_go_guide','dest':'.st-key-nav_go_dest','filter':'.st-key-nav_go_filter'};
+        var sel = map[kind] || '.st-key-nav_go_guide';
         var btn = null;
         try {
           btn = doc.querySelector(sel + ' [data-testid="stButton"] button') ||
@@ -1282,14 +1620,20 @@ def _inject_banner_script() -> None:
 
 
 def _home_page_switch() -> None:
-    """两颗藏起来的按钮：导航链接由脚本点它们换页，不整页刷新、不丢滚动位置。
+    """几颗藏起来的按钮：导航链接由脚本点它们换页，不整页刷新、不丢滚动位置。
 
     必须在页面主体之前调用：点击后状态在本轮就生效，不用再 rerun 一次。
     """
     with st.container(key="nav_switch"):
         if st.button("去旅行指南", key="nav_go_guide"):
             st.session_state["page"] = "home"
+            st.session_state["_city_open"] = ""
+            st.session_state["_poi_open"] = ""
             st.session_state["_home_shown"] = 0
+        if st.button("去目的地", key="nav_go_dest"):
+            st.session_state["page"] = "dest"
+            st.session_state["_city_open"] = ""
+            st.session_state["_poi_open"] = ""
         if st.button("去分类筛选", key="nav_go_filter"):
             st.session_state["page"] = "filter"
             st.session_state["_home_shown"] = 0
@@ -1439,6 +1783,11 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-sec_filter){padding-top:calc
 .st-key-sec_filter button[kind="secondary"]:hover{border-color:#B9C6CF!important;color:#14212B!important}
 .st-key-sec_filter button[kind="primary"]{background:#14212B!important;color:#FFFFFF!important;
   border:1px solid #14212B!important}
+/* 选中胶囊里的文字是内层 <p>，得单独给白色，否则深底深字看不见 */
+.st-key-sec_filter button[kind="primary"] p,
+.st-key-sec_filter button[kind="primary"] div,
+.st-key-sec_filter button[kind="primary"] span{color:#FFFFFF!important}
+.st-key-sec_filter button[kind="secondary"] p{color:#4B5B68!important}
 /* 导航跳转后的高亮提示：让「旅行指南 / 分类筛选」点了有明确反馈 */
 .wz-pulse{animation:wzPulse 1.3s ease}
 @keyframes wzPulse{0%{outline:2px solid rgba(240,86,44,0);outline-offset:6px}
@@ -5720,7 +6069,10 @@ def _comment_panel(preset: dict[str, Any]) -> None:
     )
     body = st.text_area(
         "你想说点什么", key=f"cmt_text_{key}", max_chars=300, height=88,
-        placeholder="这条线路值不值、哪一步要注意……",
+        placeholder=(
+            "路上什么感觉、哪一段最值、给下一个人一句提醒……"
+            if key.startswith("city:") else "这站值不值、排队久不久、怎么走最省力……"
+        ),
     )
     col_send, col_close = st.columns(2)
     if col_send.button("发表评论", key=f"cmt_send_{key}", type="primary", use_container_width=True):
@@ -5766,6 +6118,595 @@ def _home_sec(title: str, note: str, sid: str) -> str:
         f"<div class='wz-sec' id='{sid}'><h2>{title}</h2>"
         f"<span class='wz-count'>{escape(note)}</span></div>"
     )
+
+
+# ---------------------------------------------------------------------------
+# 第 11 部分 · 目的地 / 城市 / 景点 三个页面（穷游式三级结构）
+#   目的地页：地区筛选 + 城市墙 + 本月推荐
+#   城市页：大图 + 速览 + 城市印象（真实评论）+ 景点 / 美食 + 站内线路 + 邻近城市
+#   景点页：大图 + 开放信息 + 收录该点的线路 + 直接排行程
+# 排版照 place.qyer.com，数据只用站内真实数据与可核实公开信息，不编评分。
+# ---------------------------------------------------------------------------
+DZ_CSS = """<style>
+/* ---- 三页共用的骨架：白底、1140 对齐、给固定导航让位 ---- */
+/* 三页统一 1140 内容宽：Streamlit 的控件（页签、按钮）也跟着对齐，不会比卡片更宽 */
+.stApp:has(.dz-page) div[data-testid="stMainBlockContainer"]{
+  max-width:1180px!important;margin:0 auto;
+  padding-left:20px!important;padding-right:20px!important}
+div[data-testid="stMainBlockContainer"]:has(.dz-page){padding-top:calc(var(--hm-bar-h,64px) + 16px)!important;
+  padding-bottom:54px}
+/* Streamlit 给 markdown 内层留了 -16px 的下边距（给段落间距做补偿），
+   我们的块级卡片自带内边距，这个负边距会让内容比容器高 16px、压住下面的按钮 */
+.stApp:has(.dz-page) .stMarkdown > div > div{margin-bottom:0!important}
+.dz-wrap{max-width:1140px;margin:0 auto;padding:0 20px}
+.dz-crumb{font-size:12.5px;color:#8A97A2;margin:0 0 10px 0}
+.dz-crumb a{color:#6C7A85;text-decoration:none}
+.dz-crumb a:hover{color:#F0562C}
+.dz-crumb span{margin:0 6px;color:#C3CDD5}
+.dz-h1{font-size:30px;font-weight:800;color:#101B24;letter-spacing:-.6px;line-height:1.2}
+.dz-sub{font-size:13.5px;color:#6C7A85;margin-top:8px;line-height:1.7}
+.dz-h2{max-width:1140px;margin:26px auto 10px;padding:0 20px;display:flex;align-items:baseline;gap:10px}
+.dz-h2 h3{margin:0;font-size:19px;font-weight:800;color:#101B24;letter-spacing:-.3px}
+.dz-h2 b{font-size:12.5px;color:#8A97A2;font-weight:600;margin-left:auto}
+/* ---- 目的地页：地区胶囊（st.radio 改造成胶囊行）---- */
+.stApp:has(.dz-page) div[data-testid="stRadio"] > div,
+.stApp:has(.dz-page) div[data-testid="stRadioGroup"]{gap:8px;flex-wrap:wrap}
+.stApp:has(.dz-page) [data-testid="stRadio"] label,
+.stApp:has(.dz-page) [data-testid="stRadioOption"]{
+  background:#FFFFFF;border:1px solid #E1E8ED!important;border-radius:999px!important;
+  padding:4px 14px!important;margin:0!important}
+.stApp:has(.dz-page) [data-testid="stRadio"] label:has(input:checked),
+.stApp:has(.dz-page) [data-testid="stRadioOption"]:has(input:checked){
+  background:#14212B;border-color:#14212B!important}
+.stApp:has(.dz-page) [data-testid="stRadio"] label:has(input:checked) p,
+.stApp:has(.dz-page) [data-testid="stRadioOption"]:has(input:checked) p{color:#FFFFFF!important}
+.stApp:has(.dz-page) [data-testid="stRadio"] label p,
+.stApp:has(.dz-page) [data-testid="stRadioOption"] p{font-size:13px!important;font-weight:600;color:#4B5B68}
+/* ---- 城市卡（目的地页 / 邻近城市共用）---- */
+.dz-cities{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:22px 20px}
+.dz-city{display:flex;flex-direction:column;background:#FFFFFF;border:1px solid #EBF0F4;
+  border-radius:14px;overflow:hidden;text-decoration:none;color:inherit;
+  transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}
+.dz-city:hover{transform:translateY(-3px);box-shadow:0 14px 30px rgba(16,27,36,.13);border-color:#DDE6EC}
+.dz-city,.dz-city *{text-decoration:none!important}
+.dz-city-img{aspect-ratio:4/3;background-size:cover;background-position:center;background-color:#EEF2F5;position:relative}
+.dz-city-prov{position:absolute;left:10px;top:10px;font-size:10.5px;font-weight:700;color:#FFFFFF;
+  background:rgba(12,24,34,.52);border:1px solid rgba(255,255,255,.35);border-radius:999px;
+  padding:2px 9px;backdrop-filter:blur(4px)}
+.dz-city-body{padding:11px 13px 13px}
+.dz-city-name{display:flex;align-items:baseline;gap:7px}
+.dz-city-name b{font-size:16px;font-weight:800;color:#14212B;letter-spacing:-.2px}
+.dz-city-name i{font-style:normal;font-size:10.5px;color:#9AA7B2;letter-spacing:.6px;text-transform:uppercase}
+.dz-city-hook{margin-top:5px;font-size:12px;color:#6C7A85;line-height:1.55;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;min-height:38px}
+.dz-city-meta{margin-top:8px;font-size:11.5px;color:#7A8794;display:flex;gap:9px;flex-wrap:wrap;
+  align-items:center}
+.dz-city-meta span{text-decoration:none}
+.dz-city-meta b{color:#0F8A72;font-weight:800}
+.dz-city-meta span + span::before{content:"·";margin-right:7px;color:#C6D0D8;font-weight:400}
+/* ---- 城市页 / 景点页的大图 ---- */
+.dz-hero{position:relative;max-width:1140px;margin:0 auto;border-radius:18px;overflow:hidden;
+  height:clamp(210px,26vw,300px);background:#12202A;box-shadow:0 12px 30px rgba(16,27,36,.12)}
+.dz-hero-img{position:absolute;inset:0;background-size:cover;background-position:center}
+.dz-hero-shade{position:absolute;inset:0;
+  background:linear-gradient(180deg,rgba(6,16,24,.18) 0%,rgba(6,16,24,.32) 46%,rgba(6,16,24,.86) 100%)}
+.dz-hero-body{position:absolute;left:26px;right:26px;bottom:18px;color:#FFFFFF;z-index:2}
+.dz-hero-kicker{font-size:11.5px;font-weight:800;letter-spacing:1.2px;color:#FFC8A8;
+  background:rgba(240,86,44,.24);border:1px solid rgba(255,200,168,.45);border-radius:999px;
+  padding:3px 10px;display:inline-block;line-height:1.35}
+.dz-hero-name{font-size:clamp(24px,3.4vw,34px);font-weight:800;letter-spacing:-.6px;margin-top:8px;
+  line-height:1.16;text-shadow:0 2px 12px rgba(0,0,0,.4)}
+.dz-hero-en{font-size:11.5px;letter-spacing:2.4px;color:rgba(255,255,255,.72);margin-top:5px;
+  text-transform:uppercase}
+.dz-hero-chips{margin-top:9px;display:flex;gap:7px;flex-wrap:wrap}
+.dz-hero-chip{font-size:11.5px;color:#0B3B33;background:rgba(255,255,255,.88);border-radius:999px;
+  padding:3px 10px;white-space:nowrap}
+.dz-hero-chip.warm{background:#FFE7DC;color:#8A2B0B}
+/* ---- 速览卡 ---- */
+.dz-overview{max-width:1140px;margin:14px auto 0;padding:16px 18px;background:#FFFFFF;
+  border:1px solid #EBF0F4;border-radius:14px;box-shadow:0 6px 20px rgba(20,33,43,.05)}
+.dz-ov-intro{font-size:13.5px;color:#33475B;line-height:1.75}
+.dz-ov-facts{display:flex;flex-wrap:wrap;gap:8px;margin-top:11px}
+.dz-ov-fact{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:#14212B;
+  background:#F4F7F9;border-radius:10px;padding:6px 11px}
+.dz-ov-fact b{color:#0F8A72;font-weight:800}
+.dz-note{max-width:1140px;margin:10px auto 0;padding:0 20px;font-size:11.5px;color:#9AA9B4;line-height:1.7}
+/* ---- 景点 / 美食 列表行（照穷游城市页的「热门目的地」）---- */
+.dz-list{max-width:1140px;margin:0 auto;padding:0 20px}
+.dz-row{display:flex;align-items:flex-start;gap:12px;padding:13px 2px;border-bottom:1px dashed #E7EDF2}
+.dz-row:last-child{border-bottom:none}
+.dz-row-no{flex:0 0 auto;width:22px;height:22px;border-radius:50%;background:#F1F5F4;color:#0F8A72;
+  font-size:11.5px;font-weight:800;display:grid;place-items:center;margin-top:2px}
+.dz-row-main{flex:1 1 auto;min-width:0}
+.dz-row-name{font-size:15px;font-weight:800;color:#14212B;text-decoration:none}
+.dz-row-name:hover{color:#F0562C}
+.dz-row-en{font-size:10.5px;color:#A4B0BA;letter-spacing:.4px;margin-left:7px;font-weight:600}
+.dz-row-hook{font-size:12.5px;color:#5A6874;line-height:1.6;margin-top:3px}
+.dz-row-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.dz-tag{font-size:11px;color:#4B5B68;background:#F4F7F9;border:1px solid #E7EDF2;border-radius:7px;
+  padding:2px 7px;white-space:nowrap}
+.dz-tag.green{color:#0F8A72;background:#EAF7F3;border-color:#CFEDE3}
+.dz-tag.warm{color:#B4441B;background:#FFF1EA;border-color:#FFD9C7}
+.dz-row-side{flex:0 0 auto;display:flex;align-items:center;gap:6px;margin-top:2px}
+.dz-go{font-size:12px;font-weight:800;color:#0F8A72;background:#EAF7F3;border-radius:8px;
+  padding:6px 11px;text-decoration:none;white-space:nowrap}
+.dz-go:hover{background:#0F8A72;color:#FFFFFF}
+.dz-like,.dz-cmt{font-size:12px;font-weight:800;color:#33424C;background:#F4F7F9;border:1px solid #E3EAEF;
+  border-radius:8px;padding:6px 9px;text-decoration:none;line-height:1;white-space:nowrap}
+.dz-like:hover,.dz-cmt:hover{background:#EAF7F3;border-color:#BFE6DA;color:#0F8A72}
+/* ---- 城市印象 ---- */
+.dz-imp{max-width:1140px;margin:0 auto;padding:0 20px;display:grid;gap:10px}
+.dz-imp-row{background:#FFFFFF;border:1px solid #EBF0F4;border-radius:12px;padding:12px 14px}
+.dz-imp-who{font-size:12px;font-weight:800;color:#0F8A72}
+.dz-imp-who i{font-style:normal;color:#9AA9B4;font-weight:600;margin-left:6px}
+.dz-imp-text{font-size:13.5px;color:#2A3740;line-height:1.72;margin-top:5px}
+.dz-empty{max-width:1140px;margin:0 auto;padding:18px 20px;color:#7A8794;font-size:13px;
+  background:#FBFCFD;border:1px dashed #DFE7ED;border-radius:12px}
+/* ---- 景点页信息表 ---- */
+.dz-facts{max-width:1140px;margin:14px auto 0;padding:4px 18px 10px;background:#FFFFFF;
+  border:1px solid #EBF0F4;border-radius:14px;box-shadow:0 6px 20px rgba(20,33,43,.05)}
+.dz-fact{display:flex;gap:16px;padding:11px 0;border-bottom:1px dashed #E7EDF2;font-size:13px}
+.dz-fact:last-child{border-bottom:none}
+.dz-fact b{flex:0 0 82px;color:#8A97A2;font-weight:700;font-size:12px;letter-spacing:.4px}
+.dz-fact span{color:#1A242C;line-height:1.65}
+.dz-cta{max-width:1140px;margin:22px auto 0;padding:18px 20px;background:#F7FBF9;border:1px solid #D8EEE5;
+  border-radius:14px;display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.dz-cta-txt{font-size:13.5px;color:#33475B;line-height:1.7}
+.dz-cta-txt b{color:#0B6B58}
+/* ---- 窄屏 ---- */
+@media (max-width:1040px){.dz-cities{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:820px){
+  .dz-cities{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .dz-hero{height:200px;border-radius:14px}
+  .dz-hero-body{left:18px;right:18px;bottom:14px}
+  .dz-h1{font-size:24px}
+  .dz-row{flex-wrap:wrap}
+  .dz-row-side{margin-top:4px}
+}
+@media (max-width:560px){
+  .dz-cities{grid-template-columns:1fr}
+  /* 手机：大图改成随内容长高（文案静态排在底部），标签折几行都不会被画框切掉 */
+  .dz-hero{height:auto;min-height:206px;border-radius:12px}
+  .dz-hero-body{position:relative;left:auto;right:auto;bottom:auto;padding:74px 16px 15px}
+  .dz-hero-en{display:none}
+  .dz-hero-name{font-size:23px;margin-top:6px}
+  .dz-hero-chip{font-size:10.5px;padding:2px 8px}
+  .dz-hero-chips{gap:5px;margin-top:7px}
+  .dz-fact b{flex-basis:64px}
+}
+</style>"""
+
+
+def _dz_mins(mins: int) -> str:
+    """建议时长写成「1.5 小时」「3 小时」，不出现「3 小时半」这种别扭写法。"""
+    hours = mins / 60
+    return f"{hours:g} 小时"
+
+
+def _dz_city_card(city: str) -> str:
+    """目的地页的城市卡：封面 + 中英名 + 一句话 + 几个真实计数。"""
+    cover = _qy_city_cover(city)
+    prov = _qy_city_province(city) or "全国"
+    scenic_n = len(POI_SCENIC.get(city) or [])
+    eat_n = len(POI_EAT.get(city) or [])
+    lines_n = len(CITY_CARDS.get(city) or [])
+    # 省份做封面左上角小徽标；直辖市不重复写「北京市」这种和城市名一模一样的信息
+    prov_chip = (
+        f"<span class='dz-city-prov'>{escape(prov)}</span>"
+        if prov not in ("全国", "北京市", "上海市") else ""
+    )
+    img = (
+        f"<div class='dz-city-img' style=\"background-image:url('{escape(cover, quote=True)}')\">"
+        f"{prov_chip}</div>"
+        if cover else f"<div class='dz-city-img'>{prov_chip}</div>"
+    )
+    return (
+        f"<a class='dz-city' href='?city={escape(city, quote=True)}'>{img}"
+        "<div class='dz-city-body'><div class='dz-city-name'>"
+        f"<b>{escape(_city_short(city))}</b><i>{escape(CITY_EN.get(city, ''))}</i></div>"
+        f"<div class='dz-city-hook'>{escape(_qy_city_hook(city))}</div>"
+        "<div class='dz-city-meta'>"
+        f"<span><b>{scenic_n}</b> 个景点</span>"
+        f"<span><b>{eat_n}</b> 样吃的</span><span>{lines_n} 条线路</span></div>"
+        "</div></a>"
+    )
+
+
+def _dz_city_grid(cities: list[str]) -> str:
+    return "<div class='dz-cities'>" + "".join(_dz_city_card(c) for c in cities) + "</div>"
+
+
+def _dz_scenic_rows(city: str) -> str:
+    """景点列表：序号 + 名称 + 一句话 + 时长/票价/到达；右边「详情」进景点页。"""
+    rows = []
+    for idx, row in enumerate(POI_SCENIC.get(city) or []):
+        name, en, mins, hook, hours, ticket, metro = row
+        pid = _poi_id(city, idx)
+        soc = _social_of(pid)
+        rows.append(
+            "<div class='dz-row'>"
+            f"<span class='dz-row-no'>{idx + 1}</span>"
+            "<div class='dz-row-main'>"
+            f"<a class='dz-row-name' href='?poi={escape(pid, quote=True)}'>{escape(name)}</a>"
+            f"<span class='dz-row-en'>{escape(en)}</span>"
+            f"<div class='dz-row-hook'>{escape(hook)}</div>"
+            f"<div class='dz-row-tags'>"
+            f"<span class='dz-tag'>建议 {_dz_mins(mins)}</span>"
+            f"<span class='dz-tag warm'>{escape(ticket)}</span>"
+            f"<span class='dz-tag green'>{escape(metro)}</span>"
+            "</div></div><div class='dz-row-side'>"
+            f"<a class='dz-like' href='?like={escape(pid, quote=True)}&city={escape(city, quote=True)}' "
+            f"title='点赞'>👍 {len(soc['likes'])}</a>"
+            f"<a class='dz-go' href='?poi={escape(pid, quote=True)}'>详情 →</a>"
+            "</div></div>"
+        )
+    return "<div class='dz-list'>" + "".join(rows) + "</div>"
+
+
+def _dz_eat_rows(city: str) -> str:
+    """美食列表：只写品类与在哪吃，不编店名与评分。"""
+    rows = []
+    scenic_n = len(POI_SCENIC.get(city) or [])
+    for idx, row in enumerate(POI_EAT.get(city) or []):
+        name, area, hook, price = row
+        pid = _poi_id(city, scenic_n + idx)
+        soc = _social_of(pid)
+        rows.append(
+            "<div class='dz-row'>"
+            f"<span class='dz-row-no'>{idx + 1}</span>"
+            "<div class='dz-row-main'>"
+            f"<a class='dz-row-name' href='?poi={escape(pid, quote=True)}'>{escape(name)}</a>"
+            f"<div class='dz-row-hook'>{escape(hook)}</div>"
+            f"<div class='dz-row-tags'><span class='dz-tag green'>{escape(area)}</span>"
+            f"<span class='dz-tag warm'>{escape(price)}</span></div>"
+            "</div><div class='dz-row-side'>"
+            f"<a class='dz-like' href='?like={escape(pid, quote=True)}&city={escape(city, quote=True)}' "
+            f"title='点赞'>👍 {len(soc['likes'])}</a>"
+            f"<a class='dz-go' href='?poi={escape(pid, quote=True)}'>详情 →</a>"
+            "</div></div>"
+        )
+    return "<div class='dz-list'>" + "".join(rows) + "</div>"
+
+
+def _render_dest_page() -> None:
+    """目的地页：地区胶囊 + 城市墙 + 本月推荐。城市墙上每张卡都进城市页。"""
+    st.markdown(DZ_CSS, unsafe_allow_html=True)
+    st.markdown(
+        "<div class='dz-wrap dz-page'><div class='dz-h1'>去哪儿</div>"
+        "<div class='dz-sub'>11 座城市、"
+        f"{sum(len(v) for v in POI_SCENIC.values())} 个景点、"
+        f"{sum(len(v) for v in POI_EAT.values())} 样吃的，挑一座城市往下看，或者直接去底部说一句想法。</div></div>",
+        unsafe_allow_html=True,
+    )
+    region = st.radio("分区", _QY_REGIONS, horizontal=True, label_visibility="collapsed",
+                      key="dz_region")
+    cities = [c for c in CITY_PRIORITY if c in CITY_CARDS]
+    if region != "全部":
+        cities = [c for c in cities if _qy_region_of(c) == region]
+    st.markdown(
+        f"<div class='dz-note'>当前 {escape(region)} · 共 {len(cities)} 座城市</div>",
+        unsafe_allow_html=True,
+    )
+    if cities:
+        st.markdown(_dz_city_grid(cities), unsafe_allow_html=True)
+    else:
+        st.markdown("<div class='dz-empty'>这个分区还没有收录城市，切回「全部」看看。</div>",
+                    unsafe_allow_html=True)
+
+    month = date.today().month
+    picks = [c for c in _QY_MONTH_PICKS.get(month, []) if c in CITY_CARDS]
+    if picks:
+        st.markdown(
+            f"<div class='dz-h2'><h3>{month} 月去哪儿</h3>"
+            f"<b>{escape(_QY_MONTH_NOTE.get(month, ''))}</b></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(_dz_city_grid(picks), unsafe_allow_html=True)
+
+    st.markdown(
+        "<div class='dz-note'>城市、景点、线路都来自本站内置数据；"
+        "点赞与评论是真实互动，不引用外部评分，也不编「多少人去过」。</div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _render_city_page(city: str) -> None:
+    """城市页：大图打头，速览、城市印象、景点/美食、站内线路、邻近城市。"""
+    st.markdown(DZ_CSS, unsafe_allow_html=True)
+    prov = _qy_city_province(city)
+    cover = _qy_city_cover(city)
+    themes = _qy_city_themes(city, limit=3)
+    scenic_n = len(POI_SCENIC.get(city) or [])
+    eat_n = len(POI_EAT.get(city) or [])
+    lines_n = len(CITY_CARDS.get(city) or [])
+    city_key = f"city:{city}"
+    soc = _social_of(city_key)
+
+    st.markdown(
+        "<div class='dz-wrap dz-page'><div class='dz-crumb'>"
+        f"<a href='?page=dest'>目的地</a><span>›</span>{escape(prov or '全国')}"
+        f"<span>›</span>{escape(_city_short(city))}</div></div>",
+        unsafe_allow_html=True,
+    )
+    chips = "".join(f"<span class='dz-hero-chip'>{escape(t)}</span>" for t in themes)
+    chips += f"<span class='dz-hero-chip warm'>{scenic_n} 个景点</span>"
+    chips += f"<span class='dz-hero-chip warm'>{lines_n} 条线路</span>"
+    st.markdown(
+        "<div class='dz-hero'>"
+        f"<div class='dz-hero-img' style=\"background-image:url('{escape(cover, quote=True)}')\"></div>"
+        "<div class='dz-hero-shade'></div><div class='dz-hero-body'>"
+        f"<span class='dz-hero-kicker'>{escape(prov or '全国')}</span>"
+        f"<div class='dz-hero-name'>{escape(_city_short(city))}</div>"
+        f"<div class='dz-hero-en'>{escape(CITY_EN.get(city, ''))}</div>"
+        f"<div class='dz-hero-chips'>{chips}</div></div></div>",
+        unsafe_allow_html=True,
+    )
+
+    # 速览：位置 / 建议停留 / 最佳季节 / 收录内容，全部有据可查
+    days = 0
+    if CITY_CARDS.get(city):
+        days = int((CITY_CARDS[city][0].get("payload") or {}).get("days") or 0)
+    season = _qy_city_season(city)
+    facts = [
+        ("位置", prov or "全国"),
+        ("建议停留", f"{days} 天" if days else "2–3 天"),
+        ("最佳季节", f"{season}季" if season else "四季皆可"),
+        ("已收录", f"{scenic_n} 个景点 · {eat_n} 样吃的"),
+        ("站内线路", f"{lines_n} 条"),
+    ]
+    st.markdown(
+        "<div class='dz-overview'>"
+        f"<div class='dz-ov-intro'>{escape(_qy_city_hook(city))}</div>"
+        "<div class='dz-ov-facts'>"
+        + "".join(f"<span class='dz-ov-fact'><b>{escape(k)}</b>{escape(v)}</span>" for k, v in facts)
+        + "</div></div>",
+        unsafe_allow_html=True,
+    )
+
+    # 城市印象：真实评论，没有就明说没有
+    st.markdown(
+        f"<div class='dz-h2'><h3>城市印象</h3><b>{len(soc['comments'])} 条 · "
+        f"{len(soc['likes'])} 人点赞</b></div>",
+        unsafe_allow_html=True,
+    )
+    if soc["comments"]:
+        rows = ""
+        for one in list(reversed(soc["comments"]))[:4]:
+            rows += (
+                "<div class='dz-imp-row'>"
+                f"<div class='dz-imp-who'>{escape(str(one.get('who') or '匿名旅行者'))}"
+                f"<i>{escape(str(one.get('at') or ''))}</i></div>"
+                f"<div class='dz-imp-text'>{escape(str(one.get('text') or ''))}</div></div>"
+            )
+        st.markdown("<div class='dz-imp'>" + rows + "</div>", unsafe_allow_html=True)
+    else:
+        st.markdown(
+            "<div class='dz-empty'>还没有人写这座城市的印象。点下面的「写一句」，"
+            "你写的第一条就是它的第一印象。</div>",
+            unsafe_allow_html=True,
+        )
+    bar = st.columns([1, 1, 1], gap="small")
+    liked = _me_id() in soc["likes"]
+    with bar[0]:
+        if st.button(("💚 已赞" if liked else "👍 点赞") + f" {len(soc['likes'])}",
+                     key=f"dz_like_{city}", use_container_width=True):
+            _toggle_like(city_key)
+            st.rerun()
+    with bar[1]:
+        if st.button("✍️ 写一句", key=f"dz_imp_btn_{city}", use_container_width=True):
+            st.session_state["_dz_imp"] = city_key
+            st.rerun()
+    with bar[2]:
+        if st.button("🧭 让管家排行程", key=f"dz_plan_{city}", use_container_width=True, type="primary"):
+            _dz_plan_city(city)
+
+    # 热门目的地：景点 / 美食 两页签（照穷游城市页的 景点/住宿/美食）
+    tab = st.radio("看什么", ["景点", "美食"], horizontal=True, label_visibility="collapsed",
+                   key=f"dz_tab_{city}")
+    if tab == "景点":
+        st.markdown(_dz_scenic_rows(city), unsafe_allow_html=True)
+        st.markdown(
+            "<div class='dz-note'>按编辑顺序排，不按评分；票价为公开参考价，以景区公告为准。</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(_dz_eat_rows(city), unsafe_allow_html=True)
+        st.markdown(
+            "<div class='dz-note'>写的是品类和在哪儿吃，不挂店名，避免过时；"
+            "人均为公开参考价。</div>",
+            unsafe_allow_html=True,
+        )
+
+    # 站内线路：直接复用首页那张指南卡网格
+    if CITY_CARDS.get(city):
+        st.markdown(
+            f"<div class='dz-h2'><h3>去{escape(_city_short(city))}的线路</h3>"
+            f"<b>{lines_n} 条 · 点卡片看详情或用一键生成</b></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(_home_grid_html(list(CITY_CARDS[city]), eager=0), unsafe_allow_html=True)
+
+    nearby = [c for c in _qy_nearby_cities(city, limit=4) if c in CITY_CARDS]
+    if nearby:
+        st.markdown(
+            "<div class='dz-h2'><h3>顺路还能去哪</h3><b>同省 / 邻近城市</b></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(_dz_city_grid(nearby), unsafe_allow_html=True)
+    _inject_wz_lazy()
+
+
+def _dz_plan_city(city: str) -> None:
+    """「让管家排行程」：用城市现有第一条线路的框架当底，只换城市与一句想法。"""
+    group = CITY_CARDS.get(city) or []
+    payload = dict((group[0].get("payload") if group else {}) or {})
+    payload["city"] = city
+    payload.setdefault("days", 3)
+    payload.setdefault("people", 2)
+    payload.setdefault("budget", 4200)
+    payload["idea"] = f"去{_city_short(city)}，节奏别太赶，多安排当地有代表性的点"
+    payload["request"] = payload["idea"]
+    st.session_state["_pending_preset"] = {"payload": payload}
+    st.session_state["page"] = "filter"
+    st.rerun()
+
+
+def _render_poi_page(pid: str) -> None:
+    """景点页：大图 + 开放信息 + 收录线路 + 直接以这一站排行程。"""
+    poi = _poi_of(pid)
+    if not poi:
+        st.markdown(DZ_CSS, unsafe_allow_html=True)
+        st.markdown("<div class='dz-page'><div class='dz-empty'>没有这个地点，回城市页看看。</div></div>",
+                    unsafe_allow_html=True)
+        return
+    city = str(poi["city"])
+    cover = _qy_city_cover(city)
+    prov = _qy_city_province(city)
+    soc = _social_of(str(poi["id"]))
+    st.markdown(DZ_CSS, unsafe_allow_html=True)
+
+    st.markdown(
+        "<div class='dz-wrap dz-page'><div class='dz-crumb'>"
+        f"<a href='?page=dest'>目的地</a><span>›</span>"
+        f"<a href='?city={escape(city, quote=True)}'>{escape(_city_short(city))}</a>"
+        f"<span>›</span>{escape(poi['name'])}</div></div>",
+        unsafe_allow_html=True,
+    )
+    heat = _poi_heat(str(poi["name"]))
+    chips = f"<span class='dz-hero-chip'>{escape(poi['kind'])}</span>"
+    chips += f"<span class='dz-hero-chip warm'>{escape(poi['ticket'])}</span>"
+    if heat:
+        chips += f"<span class='dz-hero-chip'>{heat} 条线路包含</span>"
+    st.markdown(
+        "<div class='dz-hero'>"
+        f"<div class='dz-hero-img' style=\"background-image:url('{escape(cover, quote=True)}')\"></div>"
+        "<div class='dz-hero-shade'></div><div class='dz-hero-body'>"
+        f"<span class='dz-hero-kicker'>{escape(_city_short(city))} · {escape(poi['kind'])}</span>"
+        f"<div class='dz-hero-name'>{escape(poi['name'])}</div>"
+        + (f"<div class='dz-hero-en'>{escape(poi['en'])}</div>" if poi["en"] else "")
+        + f"<div class='dz-hero-chips'>{chips}</div></div></div>",
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        "<div class='dz-overview'>"
+        f"<div class='dz-ov-intro'>{escape(poi['hook'])}</div></div>",
+        unsafe_allow_html=True,
+    )
+    facts = [("位置", prov or "全国")]
+    if poi["hours"]:
+        facts.append(("开放时间", str(poi["hours"])))
+    facts.append(("参考票价" if poi["kind"] == "景点" else "参考人均", str(poi["ticket"])))
+    facts.append(("到达方式" if poi["kind"] == "景点" else "在哪吃", str(poi["metro"])))
+    facts.append(("建议时长", _dz_mins(int(poi["mins"]))))
+    st.markdown(
+        "<div class='dz-facts'>"
+        + "".join(f"<div class='dz-fact'><b>{escape(k)}</b><span>{escape(v)}</span></div>"
+                  for k, v in facts)
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+    bar = st.columns([1, 1, 1], gap="small")
+    liked = _me_id() in soc["likes"]
+    with bar[0]:
+        if st.button(("💚 已赞" if liked else "👍 点赞") + f" {len(soc['likes'])}",
+                     key=f"dzp_like_{pid}", use_container_width=True):
+            _toggle_like(str(poi["id"]))
+            st.rerun()
+    with bar[1]:
+        if st.button(f"💬 评论 {len(soc['comments'])}", key=f"dzp_cmt_{pid}",
+                     use_container_width=True):
+            st.session_state["_dz_cmt_poi"] = str(poi["id"])
+            st.rerun()
+    with bar[2]:
+        if st.button("🧭 以这一站排行程", key=f"dzp_plan_{pid}", type="primary",
+                     use_container_width=True):
+            _dz_plan_poi(poi)
+
+    lines = _poi_lines(str(poi["name"]), limit=3)
+    if lines:
+        st.markdown(
+            f"<div class='dz-h2'><h3>包含这一站的线路</h3><b>{len(lines)} 条站内线路</b></div>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(_home_grid_html(lines, eager=0), unsafe_allow_html=True)
+    else:
+        st.markdown(
+            "<div class='dz-note'>站内线路还没把这一站写进主点，点上面的「以这一站排行程」"
+            "让管家按它来排。</div>",
+            unsafe_allow_html=True,
+        )
+
+    others = [p for p in (POI_SCENIC.get(city) or []) if p[0] != poi["name"]][:4]
+    if others:
+        rows = []
+        for row in others:
+            idx2 = (POI_SCENIC.get(city) or []).index(row)
+            pid2 = _poi_id(city, idx2)
+            soc2 = _social_of(pid2)
+            rows.append(
+                "<div class='dz-row'>"
+                f"<span class='dz-row-no'>{idx2 + 1}</span>"
+                "<div class='dz-row-main'>"
+                f"<a class='dz-row-name' href='?poi={escape(pid2, quote=True)}'>{escape(row[0])}</a>"
+                f"<span class='dz-row-en'>{escape(row[1])}</span>"
+                f"<div class='dz-row-hook'>{escape(row[3])}</div>"
+                f"<div class='dz-row-tags'><span class='dz-tag'>建议 {_dz_mins(row[2])}</span>"
+                f"<span class='dz-tag warm'>{escape(row[5])}</span></div></div>"
+                "<div class='dz-row-side'>"
+                f"<a class='dz-like' href='?like={escape(pid2, quote=True)}&city="
+                f"{escape(city, quote=True)}' title='点赞'>👍 {len(soc2['likes'])}</a>"
+                f"<a class='dz-go' href='?poi={escape(pid2, quote=True)}'>详情 →</a>"
+                "</div></div>"
+            )
+        st.markdown(
+            f"<div class='dz-h2'><h3>{escape(_city_short(city))}还有这些</h3></div>"
+            "<div class='dz-list'>" + "".join(rows) + "</div>",
+            unsafe_allow_html=True,
+        )
+    _inject_wz_lazy()
+
+
+def _dz_plan_poi(poi: dict[str, Any]) -> None:
+    """「以这一站排行程」：把城市与这个点写进想法，回到分类筛选页让用户确认后开跑。"""
+    city = str(poi["city"])
+    group = CITY_CARDS.get(city) or []
+    payload = dict((group[0].get("payload") if group else {}) or {})
+    payload["city"] = city
+    payload.setdefault("days", 3)
+    payload.setdefault("people", 2)
+    payload.setdefault("budget", 4200)
+    idea = f"去{_city_short(city)}，以「{poi['name']}」为核心安排，节奏别太赶"
+    payload["idea"] = idea
+    payload["request"] = idea
+    st.session_state["_pending_preset"] = {"payload": payload}
+    st.session_state["page"] = "filter"
+    st.rerun()
+
+
+def _dz_social_dialog() -> None:
+    """城市印象与景点评论共用一个弹窗：key 由 _dz_imp / _dz_cmt_poi 给出。"""
+    aim = str(st.session_state.get("_dz_imp") or st.session_state.get("_dz_cmt_poi") or "")
+    if not aim:
+        return
+    key = aim
+    title = _city_short(aim.split(":", 1)[1]) + " · 城市印象" if aim.startswith("city:") else "写评论"
+    poi = None
+    if not aim.startswith("city:"):
+        poi = _poi_of(aim)
+        title = (poi["name"] + " · 评论") if poi else "写评论"
+
+    @st.dialog(title, width="default")
+    def _dlg() -> None:
+        _comment_panel({"key": key})
+        if st.button("收起", key=f"dz_dlg_close_{abs(hash(key)) % 99999}",
+                     use_container_width=True):
+            st.session_state["_dz_imp"] = ""
+            st.session_state["_dz_cmt_poi"] = ""
+            st.rerun()
+
+    _dlg()
+
 
 
 def _render_guide_page(cards: list[dict[str, Any]]) -> None:
@@ -5842,25 +6783,44 @@ def _render_filter_page(cards: list[dict[str, Any]]) -> None:
 
 
 def render_empty_state() -> None:
-    """两个页面共用一套壳：导航 + 样式 + 换页按钮。
+    """五个页面共用一套壳：导航 + 样式 + 换页按钮。
 
     page=home   -> 旅行指南：通栏广告位、热门景点、小众景点，没有输入卡；
+    page=dest   -> 目的地：地区筛选 + 城市墙 + 本月推荐；
+    page=city   -> 城市页：大图、速览、城市印象、景点/美食、站内线路、邻近城市；
+    page=poi    -> 景点页：开放信息、收录线路、以这一站排行程；
     page=filter -> 分类筛选：四组条件、结果列表，底部吸底输入卡（开始规划只在这里）。
     """
     cards, _ = pick_recommendations()
     inject_css()
     st.markdown(_home_browse_css(), unsafe_allow_html=True)
+    _inject_link_fix()
     # 换页按钮先渲染：点下去的那一刻状态就改好，本轮读到的是新页面，不会新旧混一轮
     _home_page_switch()
-    page = "filter" if str(st.session_state.get("page") or "") == "filter" else "home"
-    st.markdown(_home_nav_html("filter" if page == "filter" else "guide"), unsafe_allow_html=True)
+    page = str(st.session_state.get("page") or "home")
+    city = str(st.session_state.get("_city_open") or "")
+    poi = str(st.session_state.get("_poi_open") or "")
+    # 城市 / 景点页留在「目的地」这个导航项下高亮，用户一眼知道自己在哪一层
+    active = {"filter": "filter", "dest": "dest", "city": "dest", "poi": "dest"}.get(page, "guide")
+    if page == "poi" and not _poi_of(poi):
+        page, poi = "dest", ""
+    if page == "city" and city not in CITY_CARDS:
+        page, city = "dest", ""
+    st.markdown(_home_nav_html(active), unsafe_allow_html=True)
     _inject_home_script(HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or "")))
     if page == "filter":
         _render_filter_page(cards)
+    elif page == "dest":
+        _render_dest_page()
+    elif page == "city":
+        _render_city_page(city)
+    elif page == "poi":
+        _render_poi_page(poi)
     else:
         _render_guide_page(cards)
         _inject_banner_script()
     _render_comment_dialog(cards)
+    _dz_social_dialog()
 
 
 def _card_face(preset: dict[str, Any], slot: int, delay: int | None = None) -> str:
@@ -9352,20 +10312,42 @@ def _play_intro(result: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def apply_home_anchor() -> None:
-    """链接落地：?page= 换页，?g= 滚到胶囊分组，?p= 选省份，?c= 开详情，?r= 直接生成，?like= 点赞，?cmt= 开评论。"""
+    """链接落地：?page= 换页，?city= 进城市页，?poi= 进景点页，?g= 滚到胶囊分组，
+    ?p= 选省份，?c= 开详情，?r= 直接生成，?like= 点赞，?cmt= 开评论。"""
     qp = st.query_params
     page = str(qp.get("page") or "")
+    city = str(qp.get("city") or "")
+    poi = str(qp.get("poi") or "")
     g = str(qp.get("g") or "")
     prov = str(qp.get("p") or "")
     detail = str(qp.get("c") or "")
     run = str(qp.get("r") or "")
     like = str(qp.get("like") or "")
     cmt = str(qp.get("cmt") or "")
-    if not any((page, g, prov, detail, run, like, cmt)):
+    if not any((page, city, poi, g, prov, detail, run, like, cmt)):
         return
-    if page in ("home", "filter"):
+    if page in ("home", "filter", "dest"):
         st.session_state["page"] = page
         st.session_state["_home_shown"] = 0
+        if page != "filter":
+            st.session_state["_city_open"] = ""
+            st.session_state["_poi_open"] = ""
+    if city:
+        # 城市页：城市名要能在 CITY_CARDS 里找到，找不到就退回目的地页
+        if city in CITY_CARDS:
+            st.session_state["_city_open"] = city
+            st.session_state["page"] = "city"
+            st.session_state["_poi_open"] = ""
+        else:
+            st.session_state["page"] = "dest"
+    if poi:
+        target = _poi_of(poi)
+        if target:
+            st.session_state["_poi_open"] = poi
+            st.session_state["_city_open"] = str(target["city"])
+            st.session_state["page"] = "poi"
+        else:
+            st.session_state["page"] = "dest"
     if g in HOME_CHIP_ANCHOR:
         st.session_state["page"] = "filter"
         st.session_state["_chip_scroll"] = g
@@ -9391,7 +10373,7 @@ def apply_home_anchor() -> None:
         st.toast("已取消点赞" if was_liked else "已点赞，排序会按热度更新", icon="👍")
     if cmt:
         st.session_state["_cmt_open"] = cmt
-    for name in ("page", "g", "p", "c", "r", "like", "cmt"):
+    for name in ("page", "city", "poi", "g", "p", "c", "r", "like", "cmt"):
         try:
             del st.query_params[name]
         except Exception:
@@ -9509,6 +10491,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
 
 
