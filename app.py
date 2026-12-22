@@ -896,12 +896,17 @@ HOME_SORT_CHIPS: list[tuple[str, str, Any]] = [
     ("天数从长到短", "hf_sort", "days"),
 ]
 HOME_SORT_LABELS = {"budget": "人均从低到高", "days": "天数从长到短"}
-# 顶部导航（照 wanderlog 的内容站导航）：链接是页内分区锚点，不触发 rerun
+# 顶部导航（照 wanderlog 的内容站导航）：两个入口是两个页面，不是页内锚点
 APP_REPO_URL = "https://github.com/Dwy0418/travel-agent"
 HOME_NAV_LINKS = [
-    ("旅行指南", "guide", "#sec-guides"),
-    ("分类筛选", "filter", "#sec-filter"),
+    ("旅行指南", "guide", "?page=home"),
+    ("分类筛选", "filter", "?page=filter"),
 ]
+# 旅行指南页两个分区的条数：热门按热度取，小众按特色标签取，两拨不重复
+HOME_HOT_N = 12
+HOME_NICHE_N = 8
+# 「小众」的判定只用卡片真实带了的特色标签，不另编一套数据
+HOME_NICHE_TAGS = {"户外自然", "少走路/休闲游", "文化历史"}
 HOME_CHIP_ANCHOR = {"guide": 0, "prov": 1, "comp": 10, "pref": 16, "sort": 25}
 # 首批渲染多少张指南：66 张一次铺完会让首屏多等好几秒，点「加载更多」每次再加一屏
 HOME_BATCH = 16
@@ -953,13 +958,14 @@ def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tup
 
 
 def _home_nav_html(active: str = "guide") -> str:
-    """顶部导航条：品牌在左，两个分区锚点在中间，右上是仓库外链。
+    """顶部导航条：品牌在左，两个页面入口在中间，右上是仓库外链。
 
-    「开始规划」不做第二次：底部吸底输入卡那颗绿按钮就是唯一入口，导航里再放一颗只是重复。
+    两个入口是真页面不是锚点：点了就换页（href 只是兜底，脚本会改走隐藏按钮，
+    不整页刷新）。「开始规划」只出现在分类筛选页的吸底输入卡上，导航里不重复。
     """
     links = "".join(
         f"<a class='wz-link{' on' if key == active else ''}' data-nav='{key}' "
-        f"href='{href}' title='{'跳到指南列表顶部' if key == 'guide' else '跳到分类筛选面板'}'>{label}</a>"
+        f"href='{href}' title='{'看热门与小众景点' if key == 'guide' else '按省份/同行/特色筛选并开始规划'}'>{label}</a>"
         for label, key, href in HOME_NAV_LINKS
     )
     return (
@@ -1084,24 +1090,31 @@ def _inject_home_script(anchor: int | None = None) -> None:
   }
   fix();
 
-  // 2) 三个入口各干各的事：旅行指南滚到列表首行，分类筛选滚到筛选面板，品牌回顶
+  // 2) 两个入口是两个页面：点导航就去点对应的隐藏按钮，不整页刷新
   function bindNav(){
     var tries = 0;
     function bindOne(a){
       if (a.__wzNav){ return; }
       a.__wzNav = 1;
       a.addEventListener('click', function(e){
-        e.preventDefault();
         var kind = a.getAttribute('data-nav');
-        if (kind === 'filter'){
-          var panel = doc.querySelector('.st-key-sec_filter') || doc.querySelector('#sec-filter');
-          if (panel){ panel.scrollIntoView({block: 'center', behavior: 'smooth'}); }
-          pulse(panel);
-        } else {
-          var sec = doc.querySelector('#sec-guides');
-          if (sec){ sec.scrollIntoView({block: 'start', behavior: 'smooth'}); }
-          pulse(sec);
+        var sel = (kind === 'filter') ? '.st-key-nav_go_filter' : '.st-key-nav_go_guide';
+        var btn = null;
+        try {
+          btn = doc.querySelector(sel + ' [data-testid="stButton"] button') ||
+                doc.querySelector(sel + ' button');
+        } catch (err) {}
+        if (btn){
+          e.preventDefault();
+          btn.click();
+          // 换页后回到顶部：从列表底部点过去，新页面不该停在半截
+          setTimeout(function(){
+            var m = doc.querySelector('[data-testid="stMain"]');
+            if (m){ m.scrollTop = 0; }
+            doc.documentElement.scrollTop = 0;
+          }, 420);
         }
+        // 拿不到按钮（脚本没跑到 / 老页面）就按 href 正常跳，不至于点不动
       });
     }
     function tb(){
@@ -1268,6 +1281,20 @@ def _inject_banner_script() -> None:
     st_components.html(html, height=0)
 
 
+def _home_page_switch() -> None:
+    """两颗藏起来的按钮：导航链接由脚本点它们换页，不整页刷新、不丢滚动位置。
+
+    必须在页面主体之前调用：点击后状态在本轮就生效，不用再 rerun 一次。
+    """
+    with st.container(key="nav_switch"):
+        if st.button("去旅行指南", key="nav_go_guide"):
+            st.session_state["page"] = "home"
+            st.session_state["_home_shown"] = 0
+        if st.button("去分类筛选", key="nav_go_filter"):
+            st.session_state["page"] = "filter"
+            st.session_state["_home_shown"] = 0
+
+
 def _home_filter_panel(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
     """分类筛选面板：省份 / 同行 / 特色 / 排序四组各占一行，放不下自动折行，右侧不再被裁掉一截。"""
     groups = [
@@ -1341,10 +1368,15 @@ body:has(.wz-home-flag) .stApp{background:#FFFFFF!important}
 body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
 /* Streamlit 自己的块间距会把内容拆散，统一收掉，间距交给下面的 CSS */
 .st-key-home_site div[data-testid="stVerticalBlock"]{gap:0!important}
+/* 换页用的两颗按钮不出现在版面上，只给导航链接点 */
+.st-key-nav_switch{display:none!important}
 /* ---------- 顶部通栏推荐位：长方形翻页广告 ---------- */
+/* 高度 = max(按比例算的高度, 文案实际需要的高度)：窗口一变窄，按比例只会算出 80px，
+   标题/信息/按钮就会被画框切掉半截。min-height 兜住最矮情况，aspect-ratio 负责宽屏留白 */
 .wz-banner{position:relative;width:min(1140px,calc(100% - 40px));
   margin:calc(var(--hm-bar-h,64px) + 14px) auto 0;
-  aspect-ratio:1140/212;border-radius:16px;overflow:hidden;background:#12202A;
+  aspect-ratio:1140/212;min-height:clamp(196px,17vw,240px);
+  border-radius:16px;overflow:hidden;background:#12202A;
   box-shadow:0 10px 26px rgba(16,27,36,.10)}
 .wz-slides{position:absolute;inset:0}
 /* 翻页交给 CSS 动画（时长与切片在 banner 自己的 <style> 里按张数算），脚本只负责预加载图片 */
@@ -1355,8 +1387,8 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
 #sec-top .wz-dot:first-child{width:20px;background:#FFFFFF}
 .wz-slide-shade{position:absolute;inset:0;
   background:linear-gradient(90deg,rgba(8,20,28,.88) 0%,rgba(8,20,28,.64) 44%,rgba(8,20,28,.06) 80%)}
-.wz-slide-body{position:absolute;left:38px;bottom:32px;right:52%;color:#FFFFFF;
-  display:flex;flex-direction:column;gap:7px;align-items:flex-start}
+.wz-slide-body{position:absolute;left:38px;bottom:24px;right:44%;color:#FFFFFF;
+  display:flex;flex-direction:column;gap:6px;align-items:flex-start}
 .wz-kicker{font-size:11.5px;font-weight:800;letter-spacing:1.2px;color:#FFC8A8;
   background:rgba(240,86,44,.22);border:1px solid rgba(255,200,168,.45);
   border-radius:999px;padding:3px 10px;line-height:1.3}
@@ -1384,7 +1416,9 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
 .wz-sec h2{margin:0;font-size:20px;font-weight:800;color:#101B24;letter-spacing:-.3px}
 .wz-sec .wz-count{margin-left:auto;font-size:12.5px;color:#7A8794}
 /* ---------- 分类筛选面板：四组胶囊各一行，放不下就折到下一行，右侧永远点得到 ---------- */
-.st-key-sec_filter{max-width:1140px;margin:20px auto 0;padding:4px 22px 16px;background:#F7F9FB;
+/* 分类筛选是筛选页的第一块，靠容器上内边距让开固定导航（margin 会被 markdown 容器吃掉） */
+div[data-testid="stMainBlockContainer"]:has(.st-key-sec_filter){padding-top:calc(var(--hm-bar-h,64px) + 18px)!important}
+.st-key-sec_filter{max-width:1140px;margin:0 auto;padding:4px 22px 16px;background:#F7F9FB;
   border:1px solid #EDF1F4;border-radius:16px;box-shadow:0 8px 22px rgba(16,27,36,.05);
   gap:0!important}
 .st-key-sec_filter div[data-testid="stVerticalBlock"]{gap:0!important}
@@ -1410,8 +1444,10 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
 @keyframes wzPulse{0%{outline:2px solid rgba(240,86,44,0);outline-offset:6px}
   30%{outline:2px solid rgba(240,86,44,.55);outline-offset:6px}
   100%{outline:2px solid rgba(240,86,44,0);outline-offset:6px}}
-#sec-guides,#sec-filter,.st-key-sec_filter{scroll-margin-top:76px}
-#sec-guides{margin-top:18px}
+#sec-guides,#sec-hot,#sec-niche,#sec-filter,.st-key-sec_filter{scroll-margin-top:76px}
+#sec-guides,#sec-hot{margin-top:18px}
+#sec-niche{margin-top:34px}
+.wz-grid{margin-bottom:6px}
 /* ---------- 指南卡网格：4 / 3 / 2 / 1 列 ---------- */
 .wz-grid{max-width:1140px;margin:4px auto 0;padding:0 20px;display:grid;
   grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 24px}
@@ -1494,8 +1530,8 @@ body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"] button{max-wid
   font-size:14px;font-weight:800;color:#14212B!important;background:#FFFFFF!important;
   border:1px solid #D8E1E8!important;box-shadow:0 4px 14px rgba(16,27,36,.06)}
 .st-key-home_more button:hover{border-color:#14212B!important;background:#F7FAFB!important}
-.wz-foot-note{max-width:1140px;margin:26px auto 0;padding:0 20px;font-size:12.5px;color:#8A97A2;
-  text-align:center;line-height:1.9}
+.wz-foot-note{max-width:1140px;margin:26px auto 0;padding:0 20px 34px;font-size:12.5px;
+  color:#8A97A2;text-align:center;line-height:1.9}
 .hf-empty{max-width:1140px;margin:40px auto max(168px,calc(var(--ci-composer-h,240px) + 30px));
   padding:34px 20px;text-align:center;color:#5A6874;
   font-size:14px;background:#FFFFFF;border:1px dashed #DDE5EA;border-radius:14px}
@@ -1510,8 +1546,8 @@ body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"] button{max-wid
   .wz-nav{height:56px}
   /* 768 高的笔记本屏：横幅再压一档，保证第一行卡连点赞评论都落在输入卡上方 */
   /* 窄屏时横幅按比例只有 85px，文案会顶出画框：给个下限，保证标题/信息/按钮全放得下 */
-  .wz-banner{margin-top:calc(var(--hm-bar-h,56px) + 6px);aspect-ratio:1140/124;
-    min-height:118px;border-radius:14px}
+  .wz-banner{margin-top:calc(var(--hm-bar-h,56px) + 6px);aspect-ratio:1140/132;
+    min-height:180px;border-radius:14px}
   .wz-slide-body{left:26px;bottom:14px;gap:3px}
   .wz-sh{font-size:19px}
   .wz-sp{display:none}
@@ -1523,12 +1559,22 @@ body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"] button{max-wid
   .wz-gen{padding:4px 0}
   .wz-actions{margin-bottom:8px}
 }
+@media (max-width:900px){
+  /* 900 上下时按比例算出的高度不够放标题，文案区放宽、底部再瘦一点 */
+  .wz-slide-body{left:26px;right:30%;bottom:18px;gap:5px}
+  .wz-smeta{font-size:11.5px}
+  .wz-banner{aspect-ratio:1140/170;min-height:196px}
+}
 @media (max-width:1040px){.wz-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:820px){
-  .wz-nav{gap:16px;padding:0 16px}
-  .wz-links{display:none}
+  .wz-nav{gap:14px;padding:0 14px}
+  .wz-name{font-size:15.5px}
+  .wz-name em{display:none}
+  .wz-links{gap:16px}
+  .wz-link{font-size:13.5px}
   .wz-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
-  .wz-banner{width:calc(100% - 32px)}
+  .wz-banner{width:calc(100% - 32px);aspect-ratio:auto;min-height:210px}
+  .wz-slide-body{right:34%}
 }
 @media (max-width:560px){
   .wz-grid{grid-template-columns:1fr}
@@ -1536,7 +1582,9 @@ body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"] button{max-wid
   .wz-sec{flex-wrap:wrap;gap:2px 10px;margin-bottom:6px}
   .wz-sec h2{font-size:18px}
   .wz-sec .wz-count{margin-left:0;width:100%;font-size:11.5px}
-  .wz-banner{width:calc(100% - 28px);aspect-ratio:16/11;margin-top:calc(var(--hm-bar-h,56px) + 10px)}
+  .wz-name{display:none}
+  .wz-banner{width:calc(100% - 28px);aspect-ratio:auto;min-height:200px;
+    margin-top:calc(var(--hm-bar-h,56px) + 10px)}
   .wz-slide-body{left:18px;right:36%;bottom:18px;gap:5px}
   .wz-sp{display:none}
   .wz-sh{font-size:17px}
@@ -5712,74 +5760,107 @@ def _render_comment_dialog(cards: list[dict[str, Any]]) -> None:
     _dlg()
 
 
-def render_empty_state() -> None:
-    """首屏：顶部导航 + 通栏翻页推荐 + 分区标题 + 分类胶囊 + 指南卡网格（可点赞、可评论）。
+def _home_sec(title: str, note: str, sid: str) -> str:
+    """分区标题：左边名字，右边一句范围说明。"""
+    return (
+        f"<div class='wz-sec' id='{sid}'><h2>{title}</h2>"
+        f"<span class='wz-count'>{escape(note)}</span></div>"
+    )
 
-    卡片「16:9 封面 + 白底文字块 + 底部一行生成/点赞/评论」，页面自然滚动，
-    首屏只铺 HOME_BATCH 张，点「加载更多」再加一批，图片按视口懒加载。
+
+def _render_guide_page(cards: list[dict[str, Any]]) -> None:
+    """旅行指南页：顶部通栏广告位 + 热门景点 + 小众景点。
+
+    只做「看」，不放输入卡、不放筛选条；点卡片进详情，点「一键生成」直接开跑。
+    热门按点赞+评论热度排，小众按真实特色标签（户外自然 / 少走路休闲 / 文化历史）
+    从热门之外再挑一批，两拨不重复。
     """
-    cards, scope = pick_recommendations()
-    # 分类条件在卡片池上做交集过滤；过滤后为空就只留筛选条，让用户自己改回来
-    prov, comp, pref, sort = _home_filter_state()
-    if prov or comp or pref or sort:
-        cards = _filter_cards(cards, prov, comp, pref)
-        picked = [prov.replace("省", "").replace("市", "")] if prov else []
-        picked += ["/".join(comp)] if comp else []
-        picked += ["/".join(pref)] if pref else []
-        picked += [HOME_SORT_LABELS[sort]] if sort in HOME_SORT_LABELS else []
-        scope = " · ".join(picked) + f" · {len(cards)} 张"
-    # 不选排序时默认按「点赞 + 评论」热度优先；数据全为 0 就保持编辑顺序
-    cards = _sort_cards(cards, sort or "hot")
-
-    inject_css()
-    st.markdown(_home_browse_css(), unsafe_allow_html=True)
-    active = "sort" if sort else "pref" if pref else "prov" if (prov or comp) else "guide"
-    st.markdown(_home_nav_html(active), unsafe_allow_html=True)
-
-    # 顶部通栏翻页推荐（广告位）：过滤后没卡片就退回全国池，不至于空一块
-    banner = _home_banner_html(cards or pick_recommendations()[0])
+    ordered = _sort_cards(cards, "hot")
+    hot = ordered[:HOME_HOT_N]
+    rest = ordered[HOME_HOT_N:]
+    niche = [
+        item
+        for item in rest
+        if set((item.get("payload") or {}).get("preferences") or ()) & HOME_NICHE_TAGS
+    ][:HOME_NICHE_N]
+    if len(niche) < 4:
+        # 标签命中太少就把剩下的按原顺序补满，页面不留半截空区
+        have = {id(x) for x in niche}
+        niche += [x for x in rest if id(x) not in have][: HOME_NICHE_N - len(niche)]
+    banner = _home_banner_html(cards)
     if banner:
         st.markdown(banner, unsafe_allow_html=True)
-    # 分类筛选独立成一块：胶囊不再挤在指南标题下面，四组各自折行
+    with st.container(key="home_site"):
+        st.markdown(_home_sec("热门景点", f"按点赞 + 评论热度排 · {len(hot)} 篇", "sec-hot"), unsafe_allow_html=True)
+        st.markdown(_home_grid_html(hot, eager=4), unsafe_allow_html=True)
+        if niche:
+            st.markdown(
+                _home_sec("小众景点", f"户外自然 · 慢节奏 · 文化历史 · {len(niche)} 篇", "sec-niche"),
+                unsafe_allow_html=True,
+            )
+            st.markdown(_home_grid_html(niche, eager=0), unsafe_allow_html=True)
+        st.markdown(
+            "<div class='wz-foot-note'>想让管家从零排一条线？点上方「分类筛选」，"
+            "在底部输入一句话就行。</div>",
+            unsafe_allow_html=True,
+        )
+    _inject_wz_lazy()
+
+
+def _render_filter_page(cards: list[dict[str, Any]]) -> None:
+    """分类筛选页：四组条件 + 结果网格（分批加载）+ 吸底输入卡（输入卡由 main 渲染）。"""
+    prov, comp, pref, sort = _home_filter_state()
+    picked = [prov.replace("省", "").replace("市", "")] if prov else []
+    picked += ["/".join(comp)] if comp else []
+    picked += ["/".join(pref)] if pref else []
+    picked += [HOME_SORT_LABELS[sort]] if sort in HOME_SORT_LABELS else []
+    result = _filter_cards(cards, prov, comp, pref) if (prov or comp or pref) else cards
+    result = _sort_cards(result, sort or "hot")
+    scope = " · ".join(picked) if picked else "全国推荐"
+
     _home_filter_panel(prov, comp, pref, sort)
-    # 分区标题：范围说明放右侧
-    count = f"{len(cards)} 篇指南" if cards else "0 篇指南"
     st.markdown(
-        f"<div class='wz-sec' id='sec-guides'><h2>最近的旅行指南</h2>"
-        f"<span class='wz-count'>{escape(scope)} · {count}</span></div>",
+        _home_sec("筛选结果", f"{scope} · {len(result)} 篇", "sec-guides"),
         unsafe_allow_html=True,
     )
-    # 链接改成同页跳转（Streamlit 默认给所有 a 加 target=_blank），并驱动顶部轮播
-    _inject_home_script(HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or "")))
-    if banner:
-        _inject_banner_script()
-
-    if not cards:
+    if not result:
         st.markdown(
             "<div class='hf-empty'>这个组合暂时没有卡片，换个省份或特色再试试。</div>",
             unsafe_allow_html=True,
         )
         return
-
-    # 分批铺卡：首屏一批，点「加载更多」再追加一批，避免 66 张一次性渲染
     shown = max(HOME_BATCH, int(st.session_state.get("_home_shown") or 0))
-    shown = min(shown, len(cards))
+    shown = min(shown, len(result))
     with st.container(key="home_site"):
-        st.markdown(_home_grid_html(cards[:shown], eager=4), unsafe_allow_html=True)
-        if shown < len(cards):
+        st.markdown(_home_grid_html(result[:shown], eager=4), unsafe_allow_html=True)
+        if shown < len(result):
             with st.container(key="home_more"):
-                if st.button(f"加载更多指南（还有 {len(cards) - shown} 篇）", key="home_more_btn"):
-                    st.session_state["_home_shown"] = min(shown + HOME_BATCH, len(cards))
+                if st.button(f"加载更多指南（还有 {len(result) - shown} 篇）", key="home_more_btn"):
+                    st.session_state["_home_shown"] = min(shown + HOME_BATCH, len(result))
                     st.rerun()
-        else:
-            st.markdown(
-                f"<div class='wz-foot-note'>已经是全部 {len(cards)} 篇指南了 · "
-                "在下方输入一句话，也可以让管家直接从零规划。</div>",
-                unsafe_allow_html=True,
-            )
     _inject_wz_lazy()
-    _render_comment_dialog(cards)
 
+
+def render_empty_state() -> None:
+    """两个页面共用一套壳：导航 + 样式 + 换页按钮。
+
+    page=home   -> 旅行指南：通栏广告位、热门景点、小众景点，没有输入卡；
+    page=filter -> 分类筛选：四组条件、结果列表，底部吸底输入卡（开始规划只在这里）。
+    """
+    cards, _ = pick_recommendations()
+    inject_css()
+    st.markdown(_home_browse_css(), unsafe_allow_html=True)
+    # 换页按钮先渲染：点下去的那一刻状态就改好，本轮读到的是新页面，不会新旧混一轮
+    _home_page_switch()
+    page = "filter" if str(st.session_state.get("page") or "") == "filter" else "home"
+    st.markdown(_home_nav_html("filter" if page == "filter" else "guide"), unsafe_allow_html=True)
+    _inject_home_script(HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or "")))
+    if page == "filter":
+        _render_filter_page(cards)
+    else:
+        _render_guide_page(cards)
+        _inject_banner_script()
+    _render_comment_dialog(cards)
 
 
 def _card_face(preset: dict[str, Any], slot: int, delay: int | None = None) -> str:
@@ -9271,19 +9352,26 @@ def _play_intro(result: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def apply_home_anchor() -> None:
-    """首页链接落地：?g= 滚到胶囊分组，?p= 选省份，?c= 开详情，?r= 直接生成，?like= 点赞，?cmt= 开评论。"""
+    """链接落地：?page= 换页，?g= 滚到胶囊分组，?p= 选省份，?c= 开详情，?r= 直接生成，?like= 点赞，?cmt= 开评论。"""
     qp = st.query_params
+    page = str(qp.get("page") or "")
     g = str(qp.get("g") or "")
     prov = str(qp.get("p") or "")
     detail = str(qp.get("c") or "")
     run = str(qp.get("r") or "")
     like = str(qp.get("like") or "")
     cmt = str(qp.get("cmt") or "")
-    if not any((g, prov, detail, run, like, cmt)):
+    if not any((page, g, prov, detail, run, like, cmt)):
         return
+    if page in ("home", "filter"):
+        st.session_state["page"] = page
+        st.session_state["_home_shown"] = 0
     if g in HOME_CHIP_ANCHOR:
+        st.session_state["page"] = "filter"
         st.session_state["_chip_scroll"] = g
     if prov:
+        # 省份链接是筛选条件，落点必须在分类筛选页
+        st.session_state["page"] = "filter"
         # 省份链接（北京 / 广东 …）落到胶囊同款状态值
         st.session_state["hf_prov"] = prov if prov.endswith(("省", "市")) else prov + "省"
         st.session_state["_home_shown"] = 0
@@ -9303,7 +9391,7 @@ def apply_home_anchor() -> None:
         st.toast("已取消点赞" if was_liked else "已点赞，排序会按热度更新", icon="👍")
     if cmt:
         st.session_state["_cmt_open"] = cmt
-    for name in ("g", "p", "c", "r", "like", "cmt"):
+    for name in ("page", "g", "p", "c", "r", "like", "cmt"):
         try:
             del st.query_params[name]
         except Exception:
@@ -9402,9 +9490,10 @@ def main() -> None:
             st.stop()
         show_result(result)
 
-    # 输入卡只属于首页：结果详情页 / 卡片详情弹窗都不渲染它（不是 display:none）。
+    # 输入卡只属于分类筛选页：旅行指南页 / 结果详情页 / 卡片详情弹窗都不渲染它（不是 display:none）。
     detail_open = bool(str(st.session_state.get("_open_detail") or ""))
-    if not result and not detail_open:
+    on_filter_page = str(st.session_state.get("page") or "") == "filter"
+    if not result and not detail_open and on_filter_page:
         render_composer()
         # 输入卡高度会随聊天记录变化，主区底部留白跟着它走
         _embed_layout_sync()
