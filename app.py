@@ -866,12 +866,12 @@ PROVINCE_OF_CITY: dict[str, str] = {
 }
 
 # 胶囊三元组 = (显示名, 存状态的 key, 匹配值)；每组第一项都是「全部」，空值表示该维度不约束
-HOME_PROVINCE_CHIPS: list[tuple[str, str, Any]] = [("🌏 全部省份", "hf_prov", "")] + [
+HOME_PROVINCE_CHIPS: list[tuple[str, str, Any]] = [("全部省份", "hf_prov", "")] + [
     (p.replace("省", "").replace("市", ""), "hf_prov", p)
     for p in ("北京市", "上海市", "广东省", "四川省", "浙江省", "云南省", "福建省", "陕西省")
 ]
 HOME_COMPANION_CHIPS: list[tuple[str, str, Any]] = [
-    ("👥 全部同行", "hf_comp", ""),
+    ("全部同行", "hf_comp", ""),
     ("带老人", "hf_comp", ("带老人",)),
     ("带小孩", "hf_comp", ("带小孩", "亲子家庭")),
     ("情侣夫妻", "hf_comp", ("情侣/夫妻",)),
@@ -879,7 +879,7 @@ HOME_COMPANION_CHIPS: list[tuple[str, str, Any]] = [
     ("独自出行", "hf_comp", ("独自出行",)),
 ]
 HOME_PREF_CHIPS: list[tuple[str, str, Any]] = [
-    ("🏷 全部特色", "hf_pref", ""),
+    ("全部特色", "hf_pref", ""),
     ("出片率高", "hf_pref", ("出片率高",)),
     ("美食为主", "hf_pref", ("美食为主",)),
     ("文化历史", "hf_pref", ("文化历史",)),
@@ -891,9 +891,9 @@ HOME_PREF_CHIPS: list[tuple[str, str, Any]] = [
 ]
 # 排序组：默认按点赞+评论热度，另有「人均 / 天数」两种真实字段排序
 HOME_SORT_CHIPS: list[tuple[str, str, Any]] = [
-    ("🔥 最受欢迎", "hf_sort", ""),
-    ("💰 人均从低到高", "hf_sort", "budget"),
-    ("📅 天数从长到短", "hf_sort", "days"),
+    ("最受欢迎", "hf_sort", ""),
+    ("人均从低到高", "hf_sort", "budget"),
+    ("天数从长到短", "hf_sort", "days"),
 ]
 HOME_SORT_LABELS = {"budget": "人均从低到高", "days": "天数从长到短"}
 # 顶部导航（照 wanderlog 的内容站导航）：链接是页内分区锚点，不触发 rerun
@@ -959,12 +959,16 @@ def _home_nav_html(active: str = "guide") -> str:
     """
     links = "".join(
         f"<a class='wz-link{' on' if key == active else ''}' data-nav='{key}' "
-        f"href='{href}' title='{'跳到指南列表顶部' if key == 'guide' else '跳到分类筛选，并滑到后面的特色 / 排序'}'>{label}</a>"
+        f"href='{href}' title='{'跳到指南列表顶部' if key == 'guide' else '跳到分类筛选面板'}'>{label}</a>"
         for label, key, href in HOME_NAV_LINKS
     )
     return (
         "<div class='wz-nav'>"
-        "<a class='wz-brand' href='#sec-top'><span class='wz-logo'>✈️</span>旅游规划助手</a>"
+        # 牌面：渐变圆角方块里放一架纸飞机，右侧主名 + 一行小字副标
+        "<a class='wz-brand' href='#sec-top' title='回到页面顶部'>"
+        "<span class='wz-logo'><svg viewBox='0 0 24 24' aria-hidden='true'>"
+        "<path d='M2.6 20.4 21.8 12.2 2.6 4l.1 6.2 12.4 2-12.4 2z' fill='#FFFFFF'/></svg></span>"
+        "<span class='wz-name'>旅游规划助手<em>TRAVEL PLANNER</em></span></a>"
         f"<nav class='wz-links'>{links}</nav>"
         "<div class='wz-right'>"
         f"<a class='wz-gh' href='{APP_REPO_URL}' target='_blank' rel='noopener'>GitHub ↗</a>"
@@ -1050,14 +1054,11 @@ def _inject_home_script(anchor: int | None = None) -> None:
     """同源脚本注入：① 去掉导航链接被 Streamlit 强加的 target=_blank；② 三个入口各跳各的位置并高亮；③ 胶囊行滚轮横滑；④ 有锚点时把胶囊行滚到对应分组，rerun 冲掉位置也会重试。"""
     scroll = ""
     if anchor:
-        idx = max(anchor, 1)
         scroll = (
-            "var n=0,times=0;function go(){var row=null;try{row=p.document.querySelector("
-            "'.st-key-home_filters div[data-testid=\"stHorizontalBlock\"]');}catch(e){}"
-            f"if(!row||row.children.length<{idx}){{if(n++<40)setTimeout(go,150);return;}}"
-            f"var kid=row.children[{idx - 1}];if(!kid)return;"
-            "var left=Math.max(0,kid.offsetLeft-18);"
-            "if(Math.abs(row.scrollLeft-left)>4)row.scrollLeft=left;"
+            "var n=0,times=0;function go(){var box=null;try{box=p.document.querySelector("
+            "'.st-key-sec_filter');}catch(e){}"
+            "if(!box){if(n++<40)setTimeout(go,150);return;}"
+            "box.scrollIntoView({block:'center'});"
             "if(times++<18)setTimeout(go,300);}go();"
         )
     script = """
@@ -1065,7 +1066,6 @@ def _inject_home_script(anchor: int | None = None) -> None:
   var p = window.parent;
   var doc = p.document;
 
-  function row(){ return doc.querySelector('.st-key-home_filters div[data-testid="stHorizontalBlock"]'); }
   function pulse(el){
     if(!el){ return; }
     el.classList.remove('wz-pulse'); void el.offsetWidth; el.classList.add('wz-pulse');
@@ -1084,7 +1084,7 @@ def _inject_home_script(anchor: int | None = None) -> None:
   }
   fix();
 
-  // 2) 三个入口各干各的事：旅行指南滚到列表首行，分类筛选滚到胶囊行并横滑到特色组，品牌回顶
+  // 2) 三个入口各干各的事：旅行指南滚到列表首行，分类筛选滚到筛选面板，品牌回顶
   function bindNav(){
     var tries = 0;
     function bindOne(a){
@@ -1094,13 +1094,9 @@ def _inject_home_script(anchor: int | None = None) -> None:
         e.preventDefault();
         var kind = a.getAttribute('data-nav');
         if (kind === 'filter'){
-          var box = doc.querySelector('.st-key-home_filters');
-          var r = row();
-          if (box){ box.scrollIntoView({block: 'center', behavior: 'smooth'}); }
-          if (r && r.children.length > 16){
-            r.scrollTo({left: Math.max(0, r.children[16].offsetLeft - 18), behavior: 'smooth'});
-          }
-          pulse(box);
+          var panel = doc.querySelector('.st-key-sec_filter') || doc.querySelector('#sec-filter');
+          if (panel){ panel.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+          pulse(panel);
         } else {
           var sec = doc.querySelector('#sec-guides');
           if (sec){ sec.scrollIntoView({block: 'start', behavior: 'smooth'}); }
@@ -1130,25 +1126,6 @@ def _inject_home_script(anchor: int | None = None) -> None:
     }
   }
   bindNav();
-
-  // 3) 鼠标停在这一排上滚轮就横滑，右边被藏起来的选项也能翻出来
-  function bindWheel(){
-    var box = doc.querySelector('.st-key-home_filters');
-    var r = row();
-    if (!box || !r || box.__wzW){ return; }
-    box.__wzW = 1;
-    box.addEventListener('wheel', function(e){
-      if (e.ctrlKey || (Math.abs(e.deltaX) >= Math.abs(e.deltaY))){ return; }
-      var target = r;
-      if (target.scrollWidth <= target.clientWidth){ return; }
-      target.scrollLeft += e.deltaY;
-      e.preventDefault();
-      e.stopPropagation();
-    }, {passive: false});
-  }
-  bindWheel();
-  var wt = 0;
-  var wi = setInterval(function(){ bindWheel(); if (wt++ > 20){ clearInterval(wi); } }, 700);
 
   __SCROLL__
 })();
@@ -1291,17 +1268,32 @@ def _inject_banner_script() -> None:
     st_components.html(html, height=0)
 
 
-def _home_chip_row(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
-    """一行横向滑动的分类胶囊：省份 + 同行人 + 特色 + 排序，单选，点「全部」清空该维度。"""
-    chips = HOME_PROVINCE_CHIPS + HOME_COMPANION_CHIPS + HOME_PREF_CHIPS + HOME_SORT_CHIPS
+def _home_filter_panel(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
+    """分类筛选面板：省份 / 同行 / 特色 / 排序四组各占一行，放不下自动折行，右侧不再被裁掉一截。"""
+    groups = [
+        ("省份", HOME_PROVINCE_CHIPS),
+        ("同行", HOME_COMPANION_CHIPS),
+        ("特色", HOME_PREF_CHIPS),
+        ("排序", HOME_SORT_CHIPS),
+    ]
     current = {"hf_prov": prov, "hf_comp": comp, "hf_pref": pref, "hf_sort": sort}
-    cols = st.columns(len(chips), gap="small")
-    for col, (label, key, value) in zip(cols, chips):
-        active = (not value and not current[key]) or (bool(value) and value == current[key])
-        with col:
-            if st.button(label, key=f"{key}_{label}", type="primary" if active else "secondary"):
-                st.session_state[key] = value
-                st.rerun()
+    with st.container(key="sec_filter"):
+        st.markdown(
+            "<div class='wz-sec' id='sec-filter'><h2>分类筛选</h2>"
+            "<span class='wz-count'>挑省份、同行人和特色，下面的列表会跟着变</span></div>",
+            unsafe_allow_html=True,
+        )
+        for name, chips in groups:
+            st.markdown(f"<div class='wz-flabel'>{name}</div>", unsafe_allow_html=True)
+            with st.container(key=f"hfrow_{name}"):
+                cols = st.columns(len(chips), gap="small")
+                for col, (label, key, value) in zip(cols, chips):
+                    active = (not value and not current[key]) or (bool(value) and value == current[key])
+                    with col:
+                        if st.button(label, key=f"{key}_{label}", type="primary" if active else "secondary"):
+                            st.session_state[key] = value
+                            st.session_state["_home_shown"] = 0
+                            st.rerun()
 
 
 def _home_browse_css() -> str:
@@ -1313,9 +1305,17 @@ def _home_browse_css() -> str:
 .wz-nav{position:fixed;top:0;left:0;right:0;height:64px;display:flex;align-items:center;gap:30px;
   padding:0 max(20px,calc((100vw - 1140px)/2));z-index:60;background:#FFFFFF;
   border-bottom:1px solid #ECF0F3;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
-.wz-brand{display:flex;align-items:center;gap:8px;font-size:18px;font-weight:800;color:#14212B;
-  text-decoration:none;white-space:nowrap;letter-spacing:-.2px}
-.wz-logo{font-size:19px}
+/* 牌面：橙色渐变方块里一架白色纸飞机，右侧主名 + 一行很小的英文副标 */
+.wz-brand{display:flex;align-items:center;gap:10px;text-decoration:none;white-space:nowrap}
+.wz-logo{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;
+  background:linear-gradient(135deg,#FF8A50 0%,#F0562C 58%,#D8380F 100%);
+  box-shadow:0 6px 16px rgba(240,86,44,.32);transition:transform .2s ease,box-shadow .2s ease}
+.wz-logo svg{width:19px;height:19px;display:block;transform:translateX(1px) rotate(-4deg)}
+.wz-brand:hover .wz-logo{transform:translateY(-1px) rotate(-3deg);box-shadow:0 9px 20px rgba(240,86,44,.4)}
+.wz-name{display:flex;flex-direction:column;line-height:1.1;font-size:17.5px;font-weight:800;
+  color:#14212B;letter-spacing:-.3px}
+.wz-name em{font-style:normal;font-size:8.5px;font-weight:700;letter-spacing:1.6px;color:#9AA7B2;
+  margin-top:3px}
 .wz-links{display:flex;align-items:center;gap:26px}
 .wz-link{font-size:14.5px;font-weight:600;color:#4B5B68;text-decoration:none;white-space:nowrap;
   padding:6px 0;border-bottom:2px solid transparent}
@@ -1330,8 +1330,7 @@ def _home_browse_css() -> str:
 .wz-pill:hover{background:#DC4A21}
 /* ---------- 页面骨架：白底、按内容自然滚动，底部给吸底输入卡留位置 ---------- */
 /* 底部留白至少给一张卡的高度：输入卡量不到高度时也不会压住最后一行 */
-.st-key-home_site{background:#FFFFFF;
-  padding-bottom:max(168px,calc(var(--ci-composer-h,240px) + 28px))}
+.st-key-home_site{background:#FFFFFF;padding-bottom:10px}
 /* Streamlit 自带的大块上留白会把标题顶下去，首页自己按导航高度让位 */
 div[data-testid="stMainBlockContainer"]:has(.wz-home-flag){padding-top:0!important}
 /* 首页的块间距用自己的 margin，Streamlit 默认 1rem 的 gap 会积成一截死区 */
@@ -1384,30 +1383,34 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
 .wz-sec{max-width:1140px;margin:6px auto 0;padding:0 20px;display:flex;align-items:baseline;gap:12px}
 .wz-sec h2{margin:0;font-size:20px;font-weight:800;color:#101B24;letter-spacing:-.3px}
 .wz-sec .wz-count{margin-left:auto;font-size:12.5px;color:#7A8794}
-/* 分类胶囊排成一行、横向滑动：标签按自身宽度排开，不会被列宽挤到出屏 */
-.st-key-home_filters [data-testid="stHorizontalBlock"]{display:flex!important;flex-wrap:nowrap!important;
-  gap:8px!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;
-  padding:2px 2px 6px;justify-content:flex-start!important}
-.st-key-home_filters [data-testid="stHorizontalBlock"]::-webkit-scrollbar{display:none}
-.st-key-home_filters [data-testid="stColumn"]{flex:0 0 auto!important;width:auto!important;
-  min-width:0!important;max-width:none!important}
-.st-key-home_filters button{white-space:nowrap}
-/* 右侧淡出，暗示这排胶囊还能往右滑 */
-.st-key-home_filters{-webkit-mask-image:linear-gradient(90deg,#000 92%,transparent 100%);
-  mask-image:linear-gradient(90deg,#000 92%,transparent 100%)}
-/* 悬停时给一条细滚动条 + 抓手光标，明确这里能横向滑 */
-.st-key-home_filters [data-testid="stHorizontalBlock"]{cursor:grab}
-.st-key-home_filters:hover [data-testid="stHorizontalBlock"]::-webkit-scrollbar{
-  display:block;height:5px}
-.st-key-home_filters [data-testid="stHorizontalBlock"]::-webkit-scrollbar-thumb{
-  background:#D3DCE3;border-radius:99px}
-.st-key-home_filters [data-testid="stHorizontalBlock"]::-webkit-scrollbar-track{background:transparent}
+/* ---------- 分类筛选面板：四组胶囊各一行，放不下就折到下一行，右侧永远点得到 ---------- */
+.st-key-sec_filter{max-width:1140px;margin:14px auto 0;padding:4px 22px 16px;background:#F7F9FB;
+  border:1px solid #EDF1F4;border-radius:16px;box-shadow:0 8px 22px rgba(16,27,36,.05);
+  gap:0!important}
+.st-key-sec_filter div[data-testid="stVerticalBlock"]{gap:0!important}
+.st-key-sec_filter .wz-sec{padding:0;margin:2px 0 2px}
+/* 分组名自己占一行的实际高度：Streamlit 的 markdown 容器不认内层 margin/padding，直接给容器留高 */
+.st-key-sec_filter div[data-testid="stElementContainer"]:has(.wz-flabel){min-height:34px!important}
+.wz-flabel{font-size:11px;font-weight:800;letter-spacing:.8px;color:#8C99A4;margin:0;line-height:1.3;
+  padding:13px 0 6px}
+.st-key-sec_filter div[data-testid="stHorizontalBlock"]{display:flex!important;flex-wrap:wrap!important;
+  gap:8px!important;overflow:visible!important;justify-content:flex-start!important}
+.st-key-sec_filter div[data-testid="stColumn"]{flex:0 0 auto!important;width:auto!important;
+  min-width:0!important;max-width:none!important;padding:0!important;border:none!important}
+.st-key-sec_filter button{height:30px;min-height:30px;padding:0 13px;border-radius:999px!important;
+  font-size:12.5px;font-weight:600;white-space:nowrap;line-height:1;box-shadow:none!important;
+  animation:none!important;transform:none!important}
+.st-key-sec_filter button[kind="secondary"]{background:#FFFFFF!important;color:#4B5B68!important;
+  border:1px solid #E1E8ED!important}
+.st-key-sec_filter button[kind="secondary"]:hover{border-color:#B9C6CF!important;color:#14212B!important}
+.st-key-sec_filter button[kind="primary"]{background:#14212B!important;color:#FFFFFF!important;
+  border:1px solid #14212B!important}
 /* 导航跳转后的高亮提示：让「旅行指南 / 分类筛选」点了有明确反馈 */
 .wz-pulse{animation:wzPulse 1.3s ease}
 @keyframes wzPulse{0%{outline:2px solid rgba(240,86,44,0);outline-offset:6px}
   30%{outline:2px solid rgba(240,86,44,.55);outline-offset:6px}
   100%{outline:2px solid rgba(240,86,44,0);outline-offset:6px}}
-#sec-guides,.st-key-home_filters{scroll-margin-top:76px}
+#sec-guides,#sec-filter,.st-key-sec_filter{scroll-margin-top:76px}
 /* ---------- 指南卡网格：4 / 3 / 2 / 1 列 ---------- */
 .wz-grid{max-width:1140px;margin:4px auto 0;padding:0 20px;display:grid;
   grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 24px}
@@ -1455,27 +1458,14 @@ body:has(.wz-home-flag) .st-key-composer:focus-within [data-testid="stTextArea"]
   height:62px!important;min-height:62px!important}
 /* 设置弹层的面板挂在 body 上：只要弹层开着，就别把触发它的那一行收回去 */
 body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]){display:block!important}
-/* ---------- 筛选胶囊：一行横向滑动，跟着内容走，不带任何发光/动画 ---------- */
-.st-key-home_filters{position:static!important;margin:2px auto 0;max-width:1140px;
-  padding:0 20px!important;background:none!important;backdrop-filter:none!important}
-.st-key-home_filters div[data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;
-  overflow-x:auto!important;overflow-y:hidden!important;gap:7px!important;scrollbar-width:none;
-  padding-bottom:2px;
-  -webkit-mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 30px),transparent 100%);
-  mask-image:linear-gradient(to right,#000 0,#000 calc(100% - 30px),transparent 100%)}
-.st-key-home_filters div[data-testid="stHorizontalBlock"]::-webkit-scrollbar{display:none}
-.st-key-home_filters div[data-testid="stHorizontalBlock"]>div{flex:0 0 auto!important;
-  width:auto!important;min-width:0!important;padding:0!important;margin:0!important;
-  border-left:none!important}
-.st-key-home_filters button{height:30px;min-height:30px;padding:0 13px;border-radius:999px!important;
-  font-size:12.5px;font-weight:600;white-space:nowrap;line-height:1;box-shadow:none!important;
-  animation:none!important;transform:none!important}
-.st-key-home_filters button[kind="secondary"]{background:#FFFFFF!important;color:#4B5B68!important;
-  border:1px solid #E1E8ED!important}
-.st-key-home_filters button[kind="secondary"]:hover{border-color:#B9C6CF!important;color:#14212B!important;box-shadow:none!important}
-.st-key-home_filters button[kind="primary"]{background:#14212B!important;color:#FFFFFF!important;
-  border:1px solid #14212B!important;box-shadow:none!important}
-.st-key-home_filters button[kind="primary"]:hover{background:#0B131A!important;box-shadow:none!important;transform:none!important}
+/* 输入卡底下垫一整条白板：卡片不会被「半透明」压住，卡下那十几像素的缝里也不会露出半截内容 */
+/* backdrop-filter 会让卡内的 fixed 元素改以卡片为定位父级，白板就跑到底下去了：首页直接关掉毛玻璃 */
+body:has(.wz-home-flag) .st-key-composer{background:#FFFFFF;backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;border-color:#E7EDF1;
+  box-shadow:0 -10px 28px rgba(16,27,36,.07)}
+body:has(.wz-home-flag) .st-key-composer::before{display:none}
+body:has(.wz-home-flag) .st-key-composer::after{content:"";position:fixed;left:0;right:0;bottom:0;
+  height:calc(var(--ci-composer-h,140px) + 24px);background:#FFFFFF;z-index:-1;pointer-events:none}
 /* 「加载更多」：描边胶囊，居中 */
 .st-key-home_more{max-width:1140px;margin:32px auto 8px;padding:0 20px;display:flex;justify-content:center}
 .st-key-home_more button{height:44px;min-height:44px;padding:0 34px;border-radius:999px!important;
@@ -1497,15 +1487,16 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
   :root{--hm-bar-h:56px}
   .wz-nav{height:56px}
   /* 768 高的笔记本屏：横幅再压一档，保证第一行卡连点赞评论都落在输入卡上方 */
+  /* 窄屏时横幅按比例只有 85px，文案会顶出画框：给个下限，保证标题/信息/按钮全放得下 */
   .wz-banner{margin-top:calc(var(--hm-bar-h,56px) + 6px);aspect-ratio:1140/124;
-    border-radius:14px}
+    min-height:118px;border-radius:14px}
   .wz-slide-body{left:26px;bottom:14px;gap:3px}
   .wz-sh{font-size:19px}
   .wz-sp{display:none}
   .wz-kicker{display:none}
   .wz-scta{margin-top:2px;padding:5px 14px;font-size:12.5px}
   .wz-sec{margin-top:2px}
-  .st-key-home_filters{margin-top:0}
+  .st-key-sec_filter{margin-top:8px;padding-top:2px}
   .wz-grid{margin-top:2px;gap:18px 24px}
   .wz-gen{padding:4px 0}
   .wz-actions{margin-bottom:8px}
@@ -1528,7 +1519,6 @@ body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayo
   .wz-sp{display:none}
   .wz-sh{font-size:17px}
   .wz-arrow{width:28px;height:28px;font-size:17px}
-  .st-key-home_site{padding-bottom:max(300px,calc(var(--ci-composer-h,320px) + 20px))}
 }
 </style>
 """
@@ -5727,6 +5717,8 @@ def render_empty_state() -> None:
     banner = _home_banner_html(cards or pick_recommendations()[0])
     if banner:
         st.markdown(banner, unsafe_allow_html=True)
+    # 分类筛选独立成一块：胶囊不再挤在指南标题下面，四组各自折行
+    _home_filter_panel(prov, comp, pref, sort)
     # 分区标题：范围说明放右侧
     count = f"{len(cards)} 篇指南" if cards else "0 篇指南"
     st.markdown(
@@ -5734,8 +5726,6 @@ def render_empty_state() -> None:
         f"<span class='wz-count'>{escape(scope)} · {count}</span></div>",
         unsafe_allow_html=True,
     )
-    with st.container(key="home_filters"):
-        _home_chip_row(prov, comp, pref, sort)
     # 链接改成同页跳转（Streamlit 默认给所有 a 加 target=_blank），并驱动顶部轮播
     _inject_home_script(HOME_CHIP_ANCHOR.get(str(st.session_state.pop("_chip_scroll", "") or "")))
     if banner:
@@ -7124,19 +7114,12 @@ def render_composer() -> None:
 
         _idea_input("f_idea")
 
-        bar = st.columns([3, 1, 1], gap="small")
+        bar = st.columns([5, 1], gap="small")
         with bar[0]:
             st.caption("出发地、目的地、日期和这句话会一起交给规划器。")
-        with bar[1]:
-            go_discover = full_width_button("🧭 逛目的地", key="open_discovery")
         clicked = False
-        with bar[2]:
+        with bar[1]:
             clicked = full_width_button("开始规划", kind="primary")
-        if go_discover:
-            # 切到目的地发现页：清掉详情弹窗，导航状态保持干净
-            st.session_state["_view"] = "discover"
-            st.session_state["_open_detail"] = ""
-            st.rerun()
         # 必填项校验放在最前：缺失时只在这一轮往按钮下面画一行提示，
         # 不写 _run_now、不 rerun。页面结构不变，首页吸附容器的滚动位置
         # 和输入卡状态都不会被重置，连点也只多出一行提示。
