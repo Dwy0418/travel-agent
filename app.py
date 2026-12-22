@@ -31,7 +31,6 @@ import streamlit.components.v1 as st_components
 
 from travel_agent import agent, config, long_haul, natural, pdf_export, regions, tools, zh_labels
 
-from components.map_intro import map_intro
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
 
@@ -3790,7 +3789,7 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-composer) {
 }
 
 /* ---------- 规划进度卡：等待期按真实阶段反馈 ---------- */
-/* 「开始规划」到片头之间最长要等 50 秒上下，没有反馈就像卡死。这张卡与输入卡
+/* 「开始规划」到出结果最长要等 50 秒上下，没有反馈就像卡死。这张卡与输入卡
    同一套玻璃材质；进度条宽度只跟 trace 里真实完成的阶段数走，不按秒数推进，
    所以慢请求也不会跑满卡住；秒表是前端时钟，另有一句提示说明「这是估算」。 */
 .ci-plan-card {
@@ -4264,147 +4263,6 @@ div[data-testid="stDialog"] > div {
 }
 [data-testid="stDialog"] .dt-fit-quote::before {
     background: rgba(31, 42, 55, .28);
-}
-/* 启程片头：整屏覆盖，时间轴全在 CSS 里（st.markdown 会把 <script> 过滤掉，
-   所以「描线 -> 推镜 -> 封面淡入 -> 收场」只能靠 animation-delay 串起来）。
-   0.0s 地图淡入 / 0.55s 红线描出 / 2.05s 流光跑两趟 / 2.45s 推镜放大目的地
-   / 3.85s 封面淡入 / 5.05s 整块退场。 */
-[data-testid="stDialog"] .dt-intro {
-    position: fixed;
-    inset: 0;
-    z-index: 1200;
-    overflow: hidden;
-    background: radial-gradient(120% 90% at 50% 32%, #0C1E36 0%, #050B16 72%);
-    animation: dtIntroOut .65s ease 5.05s forwards;
-}
-[data-testid="stDialog"] .dt-intro-map {
-    position: absolute;
-    inset: 0;
-    display: grid;
-    place-items: center;
-    transform-origin: var(--dt-zoom-origin, 50% 50%);
-    animation: dtIntroZoom 1.5s cubic-bezier(.66, .02, .34, 1) 2.45s forwards;
-}
-[data-testid="stDialog"] .dt-intro-svg {
-    width: min(92vw, 1160px);
-    height: auto;
-    opacity: 0;
-    animation: dtIntroIn .7s ease .05s forwards;
-}
-[data-testid="stDialog"] .dt-intro-svg .dt-grat line {
-    stroke: rgba(120, 160, 210, .15);
-    stroke-width: 1;
-}
-[data-testid="stDialog"] .dt-intro-svg .dt-dot {
-    fill: rgba(120, 160, 210, .40);
-}
-[data-testid="stDialog"] .dt-intro-svg .dt-route {
-    fill: none;
-    stroke: #FF4D4D;
-    stroke-width: 4;
-    stroke-linecap: round;
-    stroke-dasharray: 1;
-    stroke-dashoffset: 1;
-    filter: drop-shadow(0 0 7px rgba(255, 77, 77, .55));
-    animation: dtRouteDraw 1.75s ease-out .55s forwards;
-}
-/* 描完再跑一趟流光：dasharray 用 pathLength=1 的相对单位，任何长度都是同一套数 */
-[data-testid="stDialog"] .dt-intro-svg .dt-route-flow {
-    fill: none;
-    stroke: #FFE08A;
-    stroke-width: 3;
-    stroke-linecap: round;
-    stroke-dasharray: .035 .965;
-    opacity: 0;
-    animation: dtRouteFlow 1.05s linear 2.05s 2 forwards;
-}
-[data-testid="stDialog"] .dt-intro-svg .dt-src,
-[data-testid="stDialog"] .dt-intro-svg .dt-dst {
-    transform-box: fill-box;
-    transform-origin: center;
-}
-[data-testid="stDialog"] .dt-intro-svg .dt-src {
-    fill: rgba(96, 165, 250, .9);
-    animation: dtPing 1.15s ease-out .2s 2 both;
-}
-[data-testid="stDialog"] .dt-intro-svg .dt-dst {
-    fill: #FF6B6B;
-    animation: dtPing 1.15s ease-out 2.15s 2 both;
-}
-[data-testid="stDialog"] .dt-intro-svg text {
-    font-size: 26px;
-    fill: #C6D6EC;
-    text-anchor: middle;
-}
-[data-testid="stDialog"] .dt-intro-svg .dt-dst-label {
-    fill: #FFD9D9;
-    font-weight: 700;
-}
-/* 经纬度标注：有它才读得出这是张有坐标的图，而不是一堆散点 */
-[data-testid="stDialog"] .dt-intro-svg .dt-deg {
-    font-size: 15px;
-    fill: rgba(150, 180, 215, .38);
-    text-anchor: start;
-}
-[data-testid="stDialog"] .dt-intro-hero {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    opacity: 0;
-    animation: dtHeroIn 1.15s ease 3.85s forwards;
-}
-[data-testid="stDialog"] .dt-intro-cap {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 12%;
-    text-align: center;
-    font-size: clamp(20px, 3.1vw, 34px);
-    letter-spacing: .04em;
-    color: #EAF2FF;
-    text-shadow: 0 2px 18px rgba(0, 0, 0, .7);
-    opacity: 0;
-    animation: dtHeroIn .9s ease 4.15s forwards;
-}
-/* 跳过按钮要浮在片头之上：z-index 比 .dt-intro 高就点得到，点一下重跑一轮，片头不再渲染。
-   满宽按钮样式得按掉，否则这颗胶囊会横贯整个视口。 */
-/* 右下角让到 64px：Streamlit Cloud 外壳的「Manage app」按钮占掉底部 44px，
-   owner 登录时正好压住跳过按钮（实测重叠 101×22），普通访客看不到那个按钮。 */
-.st-key-intro_skip {
-    position: fixed;
-    right: 22px;
-    bottom: 64px;
-    left: auto;
-    width: max-content;
-    z-index: 1500;
-}
-.st-key-intro_skip button {
-    width: max-content;
-    padding: 8px 18px;
-    border-radius: 999px;
-    background: rgba(9, 20, 36, .72);
-    border: 1px solid rgba(148, 190, 240, .45);
-    color: #DCE9FA;
-    backdrop-filter: blur(6px);
-}
-@keyframes dtIntroIn { to { opacity: 1 } }
-@keyframes dtIntroOut { to { opacity: 0; visibility: hidden; pointer-events: none } }
-@keyframes dtRouteDraw { to { stroke-dashoffset: 0 } }
-@keyframes dtRouteFlow {
-    0% { opacity: .95; stroke-dashoffset: 1 }
-    100% { opacity: .95; stroke-dashoffset: 0 }
-}
-@keyframes dtIntroZoom { to { transform: scale(2.35) } }
-@keyframes dtHeroIn {
-    from { opacity: 0; transform: translateY(10px) scale(1.04) }
-    to { opacity: 1; transform: none }
-}
-@keyframes dtPing {
-    0% { transform: scale(1); opacity: .95 }
-    60% { transform: scale(1.9); opacity: .3 }
-    100% { transform: scale(1); opacity: .95 }
 }
 /* 逐日骨架：一条竖线串起 D1/D2/D3，比一堆段落更像行程 */
 [data-testid="stDialog"] .dt-tl {
@@ -6877,14 +6735,7 @@ def _related_face(preset: dict[str, Any], slot: int) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 启程片头：出发地 -> 目的地的航线示意（纯 SVG + CSS，不引第三方地图）
-# ---------------------------------------------------------------------------
-# 这里有意不画国界线：公开版图要审图号，少一段岛礁就是硬伤，而且接高德静态地图要吃配额、
-# 还得算投影对齐。经纬网 + 城市点位当「航线示意图」用，视觉上就是航线动画，
-# 并且不依赖任何外部请求——离线套件能逐字断言画了什么。
-_MAP_BOX = (73.0, 135.5, 16.0, 54.0)  # 经度 min/max、纬度 min/max
-_MAP_W, _MAP_H = 1000, 742
-
+# 城市与出发地候选的经纬度（天气、路程、地名兜底都用它）
 CITY_XY: dict[str, tuple[float, float]] = {
     # 卡片覆盖的目的地
     "北京市": (116.41, 39.90),
@@ -6927,93 +6778,6 @@ CITY_XY: dict[str, tuple[float, float]] = {
 # 避免替用户假设「从北京出发」，凭空生成跨城大交通撑爆预算。
 ORIGIN_DEFAULT = ""
 ORIGIN_PLACEHOLDER = "请选择出发城市"
-
-
-def _map_xy(lng: float, lat: float) -> tuple[float, float]:
-    """经纬度 -> 示意图像素。经度按中纬度压缩，画出来才不会是竖长的一条。"""
-    lng_min, lng_max, lat_min, lat_max = _MAP_BOX
-    per_lat = _MAP_H / (lat_max - lat_min)
-    per_lng = per_lat * math.cos(math.radians((lat_min + lat_max) / 2))
-    return (lng - lng_min) * per_lng, (lat_max - lat) * per_lat
-
-
-def _route_arc(x1: float, y1: float, x2: float, y2: float) -> str:
-    """两点之间的航线弧：取法线方向的二次贝塞尔，控制点一律朝画面上方鼓。"""
-    mx, my = (x1 + x2) / 2, (y1 + y2) / 2
-    dx, dy = x2 - x1, y2 - y1
-    span = math.hypot(dx, dy) or 1.0
-    bend = min(110.0, span * 0.24)
-    cx, cy = mx - dy / span * bend, my + dx / span * bend
-    if cy > my:
-        cx, cy = mx + dy / span * bend, my - dx / span * bend
-    return f"M {x1:.1f} {y1:.1f} Q {cx:.1f} {cy:.1f} {x2:.1f} {y2:.1f}"
-
-
-def _graticule_svg() -> str:
-    bits = []
-    for lng in range(80, 136, 10):
-        x = _map_xy(float(lng), 0.0)[0]
-        bits.append(f"<line x1='{x:.1f}' y1='0' x2='{x:.1f}' y2='{_MAP_H}'/>")
-        bits.append(f"<text class='dt-deg' x='{x + 6:.1f}' y='{_MAP_H - 10:.0f}'>{lng}°E</text>")
-    for lat in range(20, 51, 10):
-        y = _map_xy(0.0, float(lat))[1]
-        bits.append(f"<line x1='0' y1='{y:.1f}' x2='{_MAP_W}' y2='{y:.1f}'/>")
-        bits.append(f"<text class='dt-deg' x='8' y='{y - 8:.1f}'>{lat}°N</text>")
-    return "".join(bits)
-
-
-def _intro_html(preset: dict[str, Any], origin: str) -> str:
-    """片头一整块覆盖弹窗：经纬网淡入 -> 红线描出航线 -> 推镜放大目的地 -> 封面淡入。
-
-    没有目的地坐标就不播，宁可不演也不能把点画歪。
-    """
-    city = str((preset.get("payload") or {}).get("city") or "")
-    dst = CITY_XY.get(city)
-    if not dst:
-        return ""
-    dx_, dy_ = _map_xy(*dst)
-    # 出发地和目的地同城时不画航线：两点重合，弧退化成看不见的一小截，字幕也会自问自答
-    src = CITY_XY.get(origin) if origin != city else None
-
-    others = "".join(
-        f"<circle class='dt-dot' cx='{_map_xy(*xy)[0]:.1f}' cy='{_map_xy(*xy)[1]:.1f}' r='2.6'/>"
-        for name, xy in CITY_XY.items()
-        if name not in (city, origin)
-    )
-    route = ""
-    if src:
-        sx, sy = _map_xy(*src)
-        d = _route_arc(sx, sy, dx_, dy_)
-        route = (
-            f"<path class='dt-route' pathLength='1' d='{d}'/>"
-            f"<path class='dt-route-flow' pathLength='1' d='{d}'/>"
-            f"<circle class='dt-src' cx='{sx:.1f}' cy='{sy:.1f}' r='6.5'/>"
-            f"<text class='dt-src-label' x='{sx:.1f}' y='{sy - 16:.1f}'>{escape(_stem(origin))}</text>"
-        )
-    svg = (
-        f"<svg class='dt-intro-svg' viewBox='0 0 {_MAP_W} {_MAP_H}' preserveAspectRatio='xMidYMid meet'>"
-        f"<g class='dt-grat'>{_graticule_svg()}{others}</g>"
-        f"{route}"
-        f"<circle class='dt-dst' cx='{dx_:.1f}' cy='{dy_:.1f}' r='8.5'/>"
-        f"<text class='dt-dst-label' x='{dx_:.1f}' y='{dy_ - 20:.1f}'>{escape(_stem(city))}</text>"
-        f"</svg>"
-    )
-    img = str(preset.get("img") or "")
-    hero = f"<img class='dt-intro-hero' src='{img}' alt=''>" if img else ""
-    if src:
-        cap = f"从{_stem(origin)}出发 → {_stem(city)}"
-    elif origin == city:
-        cap = f"{_stem(city)}就是出发地，落地直接开逛"
-    else:
-        cap = f"目的地：{_stem(city)}"
-    zoom = f"{dx_ / _MAP_W * 100:.1f}% {dy_ / _MAP_H * 100:.1f}%"
-    return (
-        f"<div class='dt-intro' style='--dt-zoom-origin:{zoom}'>"
-        f"<div class='dt-intro-map'>{svg}</div>"
-        f"{hero}"
-        f"<div class='dt-intro-cap'>{escape(cap)}</div>"
-        f"</div>"
-    )
 
 
 def _cover_preload_html(cards: list[dict[str, Any]]) -> str:
@@ -7169,13 +6933,11 @@ def _render_detail(preset: dict[str, Any]) -> None:
     if full_width_button("← 返回首页", key="detail_back"):
         _go_home()
 
-    # 出发地要先实例化再读值：同一轮里读到的是刚选中的那个，片头的航线才画得对。
+    # 出发地要先实例化再读值：同一轮里读到的是刚选中的那个。
     ocol, _bcol = st.columns([2, 1], gap="small")
     with ocol:
         origin = _origin_fields()
-    # 原来这里是一段手绘 2D 矢量片头（_intro_html），现已由电影级 3D 开场取代。
-    # 3D 片头只在「开始规划」跑完后播一次（见 _play_intro / _intro_pending），
-    # 浏览详情页、换出发地都不会再触发，符合“只在开始规划时播放”的要求。
+    # 地图片头已下线：规划时间全部给大纲与终稿，不再在中间插一段动画。
     _ = origin
 
     st.markdown(
@@ -7385,7 +7147,7 @@ def _origin_fields() -> str:
     """出发地：省份 -> 城市二级联动（34 个省级行政区 / 约 340 个地级行政区）。
 
     两级都用全局 f_ 键：详情页、精确设置、结果页调整面板共用同一个出发地，
-    换一处三处同步，不会出现「界面北京、片头上海」。
+    换一处三处同步，不会出现「界面北京、行程上海」。
 
     首项是占位「请选择出发城市」，不预选任何城市：用户没选时返回空串，
     由「开始规划」前的必填校验拦下来提示补填，不会替用户假设出发地。
@@ -8235,7 +7997,7 @@ PLAN_STAGES: tuple[tuple[str, str], ...] = (
     ("编排每日行程", "按时间和路程把景点串成顺路的线"),
     ("复核路线与预算", "检查时间冲突、点间路程和总花费"),
     # 最后一格在 run() 返回前不会打勾：校验通过后还要汇总预算、拼行程单、
-    # 准备片头。留这一格，进度条就不会在真正完成前先跑到 100% 顶住。
+    # 收尾汇总。留这一格，进度条就不会在真正完成前先跑到 100% 顶住。
     ("整理成行程单", "把每天的安排、预算和地图点位汇总起来"),
 )
 
@@ -8443,7 +8205,7 @@ class _PlanJob:
 def _snapshot_form() -> None:
     """取消 / 返回首页时把表单条件留给下一轮控件初始化。
 
-    规划、片头、详情页都不渲染 composer，Streamlit 会把 f_* 的控件状态当成
+    规划、大纲、详情页都不渲染 composer，Streamlit 会把 f_* 的控件状态当成
     过期控件回收，回首页时表单会变回默认值。这里用 _pending_constraints 把
     开跑时那份 payload 写回去，用户不用重新填一遍城市和日期。
     """
@@ -8486,9 +8248,6 @@ def _go_home() -> None:
     st.session_state["_card_page"] = 1
     for key in (
         "result",
-        "_intro_pending",
-        "_intro_result",
-        "_intro_played",
         "_open_detail",
         "_plan_error",
         "_pdf_cache",
@@ -8498,7 +8257,7 @@ def _go_home() -> None:
     st.rerun()
 
 
-def _start_plan(request: str, payload: dict[str, Any], *, replay_intro: bool = True) -> bool:
+def _start_plan(request: str, payload: dict[str, Any]) -> bool:
     """开一个后台规划任务；出发地或城市没填好就留在首页提示，不建任务。"""
     if not str(payload.get("city") or "").strip():
         st.warning("还缺一个具体城市就能开跑，点下方「精确设置」选一个，或直接告诉我去哪。")
@@ -8510,11 +8269,7 @@ def _start_plan(request: str, payload: dict[str, Any], *, replay_intro: bool = T
         st.warning("还缺出发地：请在「精确设置」里选一个出发城市，或在「大致想法」里写明从哪出发。")
         return False
     st.session_state["_last_payload"] = dict(payload)
-    for key in ("_intro_played", "_intro_pending", "_intro_result", "_outline_diff_note"):
-        st.session_state.pop(key, None)
-    if not replay_intro:
-        # 定点修改：片头已经播过，不再播一次，直接展示结果页的新版本
-        st.session_state["_intro_played"] = True
+    st.session_state.pop("_outline_diff_note", None)
     job = _PlanJob(request, payload)
     job.start()
     st.session_state["_agent_job"] = job
@@ -8570,10 +8325,6 @@ def _finish_plan_job(job: _PlanJob) -> None:
         note = _outline_diff_note(job.outline, result)
         if note:
             st.session_state["_outline_diff_note"] = note
-    # 只有「真的跑完一次规划」才放行片头；失败时不播，避免先开场再落进空详情页。
-    # 两段式里片头已经在大纲阶段播过，就不要再播一次。
-    if (result.get("itinerary") or {}).get("days") and not st.session_state.get("_intro_played"):
-        st.session_state["_intro_pending"] = True
 
 
 def _render_plan_job(job: _PlanJob) -> None:
@@ -8609,14 +8360,14 @@ def _render_plan_job(job: _PlanJob) -> None:
             if st.button("取消规划", key=cancel_key):
                 job.cancelled.set()
                 _snapshot_form()
-                for key in ("result", "_intro_pending", "_intro_result", "_intro_played", "_open_detail", "_plan_error", "_pdf_cache", "_outline_diff_note"):
+                for key in ("result", "_open_detail", "_plan_error", "_pdf_cache", "_outline_diff_note"):
                     st.session_state.pop(key, None)
                 st.session_state.pop("_agent_job", None)
                 box.empty()
                 st.rerun(scope="app")
         if job.finished.is_set():
             # 先收尾（成功落 result / 失败落 _plan_error），再整页切走：
-            # 成功进片头，失败落到首页的错误条，都不在 fragment 里干等
+            # 成功进大纲页，失败落到首页的错误条，都不在 fragment 里干等
             _finish_plan_job(job)
             box.empty()
             st.rerun(scope="app")
@@ -8784,7 +8535,7 @@ def _render_plan_job_legacy(job: _PlanJob) -> None:
         if st.button("取消规划", key="ci_plan_cancel"):
             job.cancelled.set()
             _snapshot_form()
-            for key in ("result", "_intro_pending", "_intro_result", "_intro_played", "_open_detail", "_plan_error", "_pdf_cache", "_outline_diff_note"):
+            for key in ("result", "_open_detail", "_plan_error", "_pdf_cache", "_outline_diff_note"):
                 st.session_state.pop(key, None)
             st.session_state.pop("_agent_job", None)
             st.rerun()
@@ -9283,7 +9034,7 @@ def _swap_stop(result, day_no, item_index):
 
 
 def _request_day_regen(day_no):
-    """只重排某一天：把当前行程当上下文交给后台任务，不重播片头。"""
+    """只重排某一天：把当前行程当上下文交给后台任务，直接更新结果。"""
     payload = dict(st.session_state.get("_last_payload") or {})
     payload["edit_day"] = int(day_no)
     try:
@@ -9296,7 +9047,7 @@ def _request_day_regen(day_no):
     c = result.get("constraints") or {}
     request = str(payload.get("request") or c.get("request") or "")
     st.session_state.pop("result", None)
-    if _start_plan(request, payload, replay_intro=False):
+    if _start_plan(request, payload):
         st.rerun()
 
 
@@ -10160,156 +9911,6 @@ def _city_center(name):
     return center
 
 
-def _intro_meta(result, pois):
-    """片头要的出发地 / 距离 / 时长 / 日期 / 字幕 / 坐标，全部按本次真实 constraints 现算。
-
-    宁可留空也不用内置的成都示例值——之前片头写死「北京 → 成都 1,510 公里」，
-    北京本地的行程也照念成都，面试演示一眼就露。
-    """
-    c = result.get("constraints") or {}
-    origin = _clean_origin(st.session_state.get("f_origin"))
-    city = str(c.get("city") or "")
-    days = int(c.get("days") or 0)
-    people = int(c.get("people") or 0)
-
-    dest = None
-    if pois:
-        lngs = [float(p["lng"]) for p in pois]
-        lats = [float(p["lat"]) for p in pois]
-        dest = (sum(lngs) / len(lngs), sum(lats) / len(lats))
-    if dest is None and city:
-        dest = _city_center(city)
-
-    same_city = bool(origin) and bool(city) and origin == city
-    distance_text = ""
-    duration_text = ""
-    if same_city:
-        distance_text = "同城 · 市内交通"
-        duration_text = "不赶路"
-    else:
-        origin_pt = _city_center(origin)
-        if origin_pt and dest:
-            km = tools.haversine_m(origin_pt[0], origin_pt[1], dest[0], dest[1]) / 1000
-            distance_text = "{:,.0f} km".format(km)
-            # 高铁口径：250km/h + 40 分钟进出站，只做片头观感，不作为票价依据
-            minutes = km / 250 * 60 + 40
-            duration_text = "{} 小时 {:02d} 分".format(int(minutes // 60), int(minutes % 60))
-
-    d1 = st.session_state.get("f_start")
-    d2 = st.session_state.get("f_end")
-    date_range = ""
-    if isinstance(d1, date) and isinstance(d2, date):
-        date_range = "{} 月 {} 日 — {} 月 {} 日".format(d1.month, d1.day, d2.month, d2.day)
-
-    coord_text = "N {:.2f}° · E {:.2f}°".format(dest[1], dest[0]) if dest else ""
-    if same_city:
-        captions = [
-            ["第一幕 · 出发", "就在{}，不赶路".format(city)],
-            ["第二幕 · 抵达", "落到 {}".format(city)],
-            ["第三幕 · 铺开", "红色地界内为本次行程范围"],
-        ]
-    else:
-        captions = [
-            ["第一幕 · 航线", "{} → {} · {}".format(origin, city, distance_text)],
-            ["第二幕 · 下降", "穿越云层，目视 {}".format(city)],
-            ["第三幕 · 抵达", "红色地界内为本次行程范围"],
-        ]
-    return {
-        "origin": origin,
-        "city": city,
-        "days": days,
-        "people": people,
-        "distance": distance_text,
-        "duration": duration_text,
-        "dateRange": date_range,
-        "coordText": coord_text,
-        "captions": captions,
-    }
-
-def _intro_pois(result: dict[str, Any]) -> list[dict[str, Any]]:
-    """把 itinerary.days 里的「游玩」条目拍平成片头要的 POI 列表。
-
-    只取 attraction（吃饭/住宿不进开场地图）；坐标沿用高德 GCJ-02，
-    组件侧按 config.coordShift 统一纠偏；停留时长在这里折算成分钟。
-    返回空列表时组件会退回内置的成都示例点位，片头照常播完。
-    """
-    pois: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for day in (result.get("itinerary") or {}).get("days") or []:
-        for item in day.get("items") or []:
-            if item.get("type") != "attraction":
-                continue
-            name = str(item.get("name") or "").strip()
-            lng, lat = item.get("lng"), item.get("lat")
-            if not name or name in seen:
-                continue
-            if not isinstance(lng, (int, float)) or not isinstance(lat, (int, float)):
-                continue
-            if not (73 <= float(lng) <= 136 and 3 <= float(lat) <= 54):
-                continue
-            start = _hhmm_to_min(item.get("start"))
-            end = _hhmm_to_min(item.get("end"))
-            seen.add(name)
-            pois.append(
-                {
-                    "name": name,
-                    "lng": round(float(lng), 6),
-                    "lat": round(float(lat), 6),
-                    "day": int(day.get("day") or 0),
-                    "start": str(item.get("start") or ""),
-                    "end": str(item.get("end") or ""),
-                    "stay": max(0, end - start) if start is not None and end is not None else 0,
-                    "note": str(item.get("note") or ""),
-                    "cost": item.get("cost") or 0,
-                    "img": str(item.get("pic") or item.get("photo") or ""),
-                    # 高德图库里该地点自己的实拍图，最多 4 张；没有就留空让组件占位
-                    "photos": [str(u) for u in (item.get("photos") or []) if u][:4],
-                }
-            )
-    return pois[:8]
-
-def _play_intro(result: dict[str, Any]) -> dict[str, Any] | None:
-    """全屏电影级开场。
-
-    组件在「播完」或用户点「跳过片头」时回传 componentValue，Streamlit 因此 rerun 一次；
-    这一轮 _intro_pending 已经是 False，脚本继续往下走 show_result()，即进入行程详情。
-    首帧返回 None，所以本轮直接 st.stop()，让片头独占一屏。
-    """
-    c = result.get("constraints") or {}
-    # 片头这一轮只渲染 iframe，顺手把主区留白收掉，避免上下各留一条黑边
-    st.markdown(
-        """
-        <style>
-          .block-container { padding-top: 0.6rem !important; padding-bottom: 0 !important; max-width: 100% !important; }
-          iframe[title*="map_intro"] { width: 100% !important; border: 0; }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-    previous = st.session_state.get("_intro_result")
-    # 真实行程 -> 片头点位：没有可用的景点（规划失败 / 缺高德 Key）时传空列表，
-    # 组件会立刻退回内置示例，不会白屏。
-    pois = _intro_pois(result)
-    meta = _intro_meta(result, pois)
-    payload = {
-        "origin": meta["origin"],
-        "originName": meta["origin"],
-        "originSub": "出发地",
-        "city": meta["city"],
-        "days": meta["days"],
-        "people": meta["people"],
-        "distance": meta["distance"],
-        "duration": meta["duration"],
-        "dateRange": meta["dateRange"],
-        "coordText": meta["coordText"],
-        "captions": meta["captions"],
-        "pois": pois,
-    }
-    event = map_intro(key="plan_intro", payload=payload)
-    if event and event != previous:
-        st.session_state["_intro_result"] = event
-    return event
-
 
 def apply_home_anchor() -> None:
     """链接落地：?page= 换页，?city= 进城市页，?poi= 进景点页，?g= 滚到胶囊分组，
@@ -10391,12 +9992,7 @@ def main() -> None:
     # 「取消规划」点一下就是一次正常 rerun，用户不用等后台请求跑完。
     job = st.session_state.get("_agent_job")
     if job is not None:
-        # 两段式：大纲一出来就先播片头，再用大纲页盖住细节补全的等待
-        if job.outline is not None and not st.session_state.get("_intro_played"):
-            st.session_state["_intro_played"] = True
-            inject_css()
-            _play_intro(job.outline)
-            st.stop()
+        # 大纲一出来就直接给大纲页，细节在后台补全；中间不再插地图片头。
         if job.outline is not None:
             _render_outline_job(job)
             st.stop()
@@ -10463,13 +10059,6 @@ def main() -> None:
         # 首页的样式由 render_empty_state() 在预载哨兵之后注入，这里不再重复
         css_done = True
     else:
-        if st.session_state.pop("_intro_pending", False):
-            # 片头独占一屏：先播，回传后再 rerun 走到下面的 show_result
-            # 片头这一屏也要先注入全局样式：否则上一轮（规划页）的 <style>
-            # 会被当成过期节点清掉，进度卡到片头之间会闪出一段无样式白字
-            inject_css()
-            _play_intro(result)
-            st.stop()
         show_result(result)
 
     # 输入卡只属于分类筛选页：旅行指南页 / 结果详情页 / 卡片详情弹窗都不渲染它（不是 display:none）。
