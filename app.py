@@ -1442,31 +1442,49 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
   white-space:nowrap;transition:all .18s ease}
 .wz-like:hover,.wz-cmt:hover{background:#EAF7F3;border-color:#BFE6DA;color:#0F8A72}
 .wz-like.on{background:#E7F7F1;border-color:#9FDCC8;color:#0F8A72}
-/* 首页的吸底输入卡：调成几乎不透明白卡，卡片从它下面滑过时不会透出半截文字 */
-body:has(.wz-home-flag) .st-key-composer{background:rgba(255,255,255,.975);
-  padding:10px clamp(12px,1.5vw,20px)}
-body:has(.wz-home-flag) .st-key-composer .ci-composer-hint{display:none}
-/* 首页输入卡默认压成一条窄栏：藏掉「精确设置」和「大致想法」标签，输入框只留一行；
-   点进输入框（:focus-within）或设置弹层打开时，这些再原样展开，回到完整输入卡 */
-body:has(.wz-home-flag) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]),
-body:has(.wz-home-flag) .st-key-composer > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]){display:none}
-body:has(.wz-home-flag) .st-key-composer [data-testid="stTextArea"] textarea{
-  height:38px!important;min-height:38px!important}
-body:has(.wz-home-flag) .st-key-composer:focus-within > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]),
-body:has(.wz-home-flag) .st-key-composer:focus-within > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]),
-body:has(.wz-home-flag) .st-key-composer .st-key-f_idea:focus-within ~ div[data-testid="stElementContainer"]{display:block}
-body:has(.wz-home-flag) .st-key-composer:focus-within [data-testid="stTextArea"] textarea{
-  height:62px!important;min-height:62px!important}
-/* 设置弹层的面板挂在 body 上：只要弹层开着，就别把触发它的那一行收回去 */
-body:has(div[data-baseweb="popover"]) .st-key-composer > div[data-testid="stLayoutWrapper"]:has([data-testid="stPopover"]){display:block!important}
-/* 输入卡底下垫一整条白板：卡片不会被「半透明」压住，卡下那十几像素的缝里也不会露出半截内容 */
-/* backdrop-filter 会让卡内的 fixed 元素改以卡片为定位父级，白板就跑到底下去了：首页直接关掉毛玻璃 */
+/* 首页吸底输入条：整条贴死屏幕底边、左右也到边（内容仍按 1140 对齐）。
+   这样卡下没有缝、两侧没有缝，卡片滑过去就是一条干净的截断线，谁也别想透出来 */
 body:has(.wz-home-flag) .st-key-composer{background:#FFFFFF;backdrop-filter:none!important;
-  -webkit-backdrop-filter:none!important;border-color:#E7EDF1;
-  box-shadow:0 -10px 28px rgba(16,27,36,.07)}
-body:has(.wz-home-flag) .st-key-composer::before{display:none}
-body:has(.wz-home-flag) .st-key-composer::after{content:"";position:fixed;left:0;right:0;bottom:0;
-  height:calc(var(--ci-composer-h,140px) + 24px);background:#FFFFFF;z-index:-1;pointer-events:none}
+  -webkit-backdrop-filter:none!important;inset-inline:0!important;bottom:0!important;
+  max-width:none!important;margin:0!important;border:0!important;
+  border-top:1px solid #E9EFF3!important;border-radius:18px 18px 0 0!important;
+  box-shadow:0 -12px 30px rgba(16,27,36,.08);
+  padding:12px max(20px,calc((100vw - 1140px)/2)) 14px}
+body:has(.wz-home-flag) .st-key-composer::before,
+body:has(.wz-home-flag) .st-key-composer::after{display:none}
+body:has(.wz-home-flag) .st-key-composer .ci-composer-hint{display:none}
+/* 「大致想法」那行标签在首页不显示，提示语并进输入框占位文字里，省一行高度 */
+body:has(.wz-home-flag) .st-key-composer > div[data-testid="stElementContainer"]:has([data-testid="stMarkdown"]){
+  display:none}
+body:has(.wz-home-flag) .st-key-composer [data-testid="stTextArea"] textarea{
+  height:40px!important;min-height:40px!important;font-size:13.5px}
+body:has(.wz-home-flag) .st-key-composer:focus-within [data-testid="stTextArea"] textarea{
+  height:64px!important;min-height:64px!important}
+/* 精确设置挪到输入框下面那行，做成左侧一枚描边胶囊，和右侧的绿色主按钮并排 */
+body:has(.wz-home-flag) .st-key-composer [data-testid="stPopover"] button{
+  height:38px;min-height:38px;border-radius:999px!important;border:1px solid #DDE5EA!important;
+  background:#FFFFFF!important;color:#33424C!important;font-size:13px;font-weight:700;
+  box-shadow:none!important}
+body:has(.wz-home-flag) .st-key-composer [data-testid="stPopover"] button:hover{
+  border-color:#B9C6CF!important;color:#14212B!important}
+/* 精确设置弹层：从半透明改成实白，避免背后卡片/横幅透上来 */
+body:has(.wz-home-flag) [data-testid="stPopoverBody"]{
+  background:#FFFFFF!important;backdrop-filter:none!important;
+  border:1px solid #E9EFF3!important;border-radius:16px!important;
+  box-shadow:0 26px 60px rgba(15,23,42,.20)!important}
+/* 两颗按钮都不拉满一整列：左边一枚小胶囊，右边一颗定宽主按钮贴右 */
+body:has(.wz-home-flag) .st-key-composer [data-testid="stPopover"]{max-width:150px}
+body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"]{
+  display:flex!important;justify-content:flex-end!important}
+body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"] button{max-width:220px}
+@media (max-width:819px){
+  /* 窄屏：占位提示会折成两行，输入框给到两行高度，别把字切掉 */
+  body:has(.wz-home-flag) .st-key-composer [data-testid="stTextArea"] textarea{
+    height:56px!important;min-height:56px!important}
+  /* 窄屏：精确设置与开始规划各铺满一行，点起来更顺手 */
+  body:has(.wz-home-flag) .st-key-composer [data-testid="stPopover"]{max-width:none}
+  body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"] button{max-width:none;width:100%}
+}
 /* 「加载更多」：描边胶囊，居中 */
 .st-key-home_more{max-width:1140px;margin:32px auto 8px;padding:0 20px;display:flex;justify-content:center}
 .st-key-home_more button{height:44px;min-height:44px;padding:0 34px;border-radius:999px!important;
@@ -4916,7 +4934,8 @@ def _layout_sync_html() -> str:
       comp.style.setProperty('display', 'flex', 'important');
     }
     var v = doc.documentElement.style.getPropertyValue('--ci-composer-h');
-    if (!v) apply();
+    // 高度漂了（输入框展开 / 换了屏宽没触发时序）就重测，别让底部留白和真实高度对不上
+    if (!v || Math.abs(parseFloat(v) - Math.round(comp.getBoundingClientRect().height)) > 4) apply();
   }
   p.setInterval(guard, 800);
 })();
@@ -7060,7 +7079,7 @@ def _idea_input(key: str) -> str:
             key=key,
             height=62,
             label_visibility="collapsed",
-            placeholder="例如：带老人，想多看博物馆，节奏别太赶",
+            placeholder="例如：带老人、想多看博物馆，节奏别太赶 · 出发地、目的地、日期会一起交给规划器",
         )
         or ""
     )
@@ -7104,20 +7123,19 @@ def _idea_input(key: str) -> str:
 
 
 def render_composer() -> None:
-    """页面底部吸底的输入卡：精确设置 + 大致想法 + 开始规划。
+    """页面底部吸底的输入条：一句话想法 + 精确设置 + 开始规划。
 
     控件在脚本末尾执行，所以点按钮走「写标记 + rerun」，下一轮在顶部用
     _payload_from_state() 取条件，保证只跑一次。
     """
     with st.container(key="composer"):
-        with popover_or_expander("⚙️ 精确设置（行程、日期、预算）"):
-            _constraint_fields("f_")
-
         _idea_input("f_idea")
 
-        bar = st.columns([5, 1], gap="small")
+        # 输入框下面一行：左边一枚「精确设置」胶囊，右边是唯一的主按钮
+        bar = st.columns([1, 2], gap="small", vertical_alignment="center")
         with bar[0]:
-            st.caption("出发地、目的地、日期和这句话会一起交给规划器。")
+            with popover_or_expander("⚙️ 精确设置"):
+                _constraint_fields("f_")
         clicked = False
         with bar[1]:
             clicked = full_width_button("开始规划", kind="primary")
