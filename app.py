@@ -1384,7 +1384,7 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
 .wz-sec h2{margin:0;font-size:20px;font-weight:800;color:#101B24;letter-spacing:-.3px}
 .wz-sec .wz-count{margin-left:auto;font-size:12.5px;color:#7A8794}
 /* ---------- 分类筛选面板：四组胶囊各一行，放不下就折到下一行，右侧永远点得到 ---------- */
-.st-key-sec_filter{max-width:1140px;margin:14px auto 0;padding:4px 22px 16px;background:#F7F9FB;
+.st-key-sec_filter{max-width:1140px;margin:20px auto 0;padding:4px 22px 16px;background:#F7F9FB;
   border:1px solid #EDF1F4;border-radius:16px;box-shadow:0 8px 22px rgba(16,27,36,.05);
   gap:0!important}
 .st-key-sec_filter div[data-testid="stVerticalBlock"]{gap:0!important}
@@ -1411,6 +1411,7 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
   30%{outline:2px solid rgba(240,86,44,.55);outline-offset:6px}
   100%{outline:2px solid rgba(240,86,44,0);outline-offset:6px}}
 #sec-guides,#sec-filter,.st-key-sec_filter{scroll-margin-top:76px}
+#sec-guides{margin-top:18px}
 /* ---------- 指南卡网格：4 / 3 / 2 / 1 列 ---------- */
 .wz-grid{max-width:1140px;margin:4px auto 0;padding:0 20px;display:grid;
   grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 24px}
