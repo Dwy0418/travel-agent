@@ -958,7 +958,8 @@ def _home_nav_html(active: str = "guide") -> str:
     「开始规划」不做第二次：底部吸底输入卡那颗绿按钮就是唯一入口，导航里再放一颗只是重复。
     """
     links = "".join(
-        f"<a class='wz-link{' on' if key == active else ''}' href='{href}'>{label}</a>"
+        f"<a class='wz-link{' on' if key == active else ''}' data-nav='{key}' "
+        f"href='{href}' title='{'跳到指南列表顶部' if key == 'guide' else '跳到分类筛选，并滑到后面的特色 / 排序'}'>{label}</a>"
         for label, key, href in HOME_NAV_LINKS
     )
     return (
@@ -1046,7 +1047,7 @@ def _inject_wz_lazy() -> None:
 
 
 def _inject_home_script(anchor: int | None = None) -> None:
-    """同源脚本注入：① 去掉导航链接被 Streamlit 强加的 target=_blank（否则点链接会开新标签而不是本页跳转）；② 有锚点时把胶囊行横向滚到对应分组，rerun 冲掉位置也会重试。"""
+    """同源脚本注入：① 去掉导航链接被 Streamlit 强加的 target=_blank；② 三个入口各跳各的位置并高亮；③ 胶囊行滚轮横滑；④ 有锚点时把胶囊行滚到对应分组，rerun 冲掉位置也会重试。"""
     scroll = ""
     if anchor:
         idx = max(anchor, 1)
@@ -1059,16 +1060,101 @@ def _inject_home_script(anchor: int | None = None) -> None:
             "if(Math.abs(row.scrollLeft-left)>4)row.scrollLeft=left;"
             "if(times++<18)setTimeout(go,300);}go();"
         )
-    html = (
-        "<html><body style='margin:0'><script>(function(){var p=window.parent;"
-        "var k=0;function fix(){var as=[];try{as=p.document.querySelectorAll("
-        "'.wz-link[target],.wz-brand[target],.wz-pill[target],.wz-main[target],"
-        ".wz-gen[target],.wz-dest a[target],.wz-scta[target],.wz-like[target],"
-        ".wz-cmt[target]');}catch(e){}"
-        "for(var i=0;i<as.length;i++)as[i].removeAttribute('target');"
-        "if(k++<12)setTimeout(fix,200);}fix();"
-        f"{scroll}}})();</script></body></html>"
-    )
+    script = """
+(function(){
+  var p = window.parent;
+  var doc = p.document;
+
+  function row(){ return doc.querySelector('.st-key-home_filters div[data-testid="stHorizontalBlock"]'); }
+  function pulse(el){
+    if(!el){ return; }
+    el.classList.remove('wz-pulse'); void el.offsetWidth; el.classList.add('wz-pulse');
+    setTimeout(function(){ el.classList.remove('wz-pulse'); }, 1400);
+  }
+
+  // 1) 去掉 Streamlit 给链接加的 target=_blank，保证在本页内跳转
+  var k = 0;
+  function fix(){
+    var as = [];
+    try {
+      as = doc.querySelectorAll('.wz-link[target],.wz-brand[target],.wz-pill[target],.wz-main[target],.wz-gen[target],.wz-dest a[target],.wz-scta[target],.wz-like[target],.wz-cmt[target]');
+    } catch(e){}
+    for (var i = 0; i < as.length; i++){ as[i].removeAttribute('target'); }
+    if (k++ < 12){ setTimeout(fix, 200); }
+  }
+  fix();
+
+  // 2) 三个入口各干各的事：旅行指南滚到列表首行，分类筛选滚到胶囊行并横滑到特色组，品牌回顶
+  function bindNav(){
+    var tries = 0;
+    function bindOne(a){
+      if (a.__wzNav){ return; }
+      a.__wzNav = 1;
+      a.addEventListener('click', function(e){
+        e.preventDefault();
+        var kind = a.getAttribute('data-nav');
+        if (kind === 'filter'){
+          var box = doc.querySelector('.st-key-home_filters');
+          var r = row();
+          if (box){ box.scrollIntoView({block: 'center', behavior: 'smooth'}); }
+          if (r && r.children.length > 16){
+            r.scrollTo({left: Math.max(0, r.children[16].offsetLeft - 18), behavior: 'smooth'});
+          }
+          pulse(box);
+        } else {
+          var sec = doc.querySelector('#sec-guides');
+          if (sec){ sec.scrollIntoView({block: 'start', behavior: 'smooth'}); }
+          pulse(sec);
+        }
+      });
+    }
+    function tb(){
+      var links = doc.querySelectorAll('.wz-link[data-nav]');
+      if (!links.length){
+        if (tries++ < 40){ setTimeout(tb, 150); }
+        return;
+      }
+      for (var i = 0; i < links.length; i++){ bindOne(links[i]); }
+    }
+    tb();
+    var brand = doc.querySelector('.wz-brand');
+    if (brand && !brand.__wzTop){
+      brand.__wzTop = 1;
+      brand.addEventListener('click', function(e){
+        e.preventDefault();
+        var m = doc.querySelector('[data-testid="stMain"]');
+        if (m){ m.scrollTop = 0; }
+        doc.documentElement.scrollTop = 0;
+        pulse(doc.querySelector('#sec-top'));
+      });
+    }
+  }
+  bindNav();
+
+  // 3) 鼠标停在这一排上滚轮就横滑，右边被藏起来的选项也能翻出来
+  function bindWheel(){
+    var box = doc.querySelector('.st-key-home_filters');
+    var r = row();
+    if (!box || !r || box.__wzW){ return; }
+    box.__wzW = 1;
+    box.addEventListener('wheel', function(e){
+      if (e.ctrlKey || (Math.abs(e.deltaX) >= Math.abs(e.deltaY))){ return; }
+      var target = r;
+      if (target.scrollWidth <= target.clientWidth){ return; }
+      target.scrollLeft += e.deltaY;
+      e.preventDefault();
+      e.stopPropagation();
+    }, {passive: false});
+  }
+  bindWheel();
+  var wt = 0;
+  var wi = setInterval(function(){ bindWheel(); if (wt++ > 20){ clearInterval(wi); } }, 700);
+
+  __SCROLL__
+})();
+"""
+    script = script.replace("__SCROLL__", scroll)
+    html = "<html><body style='margin:0'><script>" + script + "</script></body></html>"
     frame = getattr(st, "iframe", None)
     if callable(frame):
         try:
@@ -1309,6 +1395,19 @@ body:has(.wz-home-flag) main[data-testid="stMain"]{background:#FFFFFF}
 /* 右侧淡出，暗示这排胶囊还能往右滑 */
 .st-key-home_filters{-webkit-mask-image:linear-gradient(90deg,#000 92%,transparent 100%);
   mask-image:linear-gradient(90deg,#000 92%,transparent 100%)}
+/* 悬停时给一条细滚动条 + 抓手光标，明确这里能横向滑 */
+.st-key-home_filters [data-testid="stHorizontalBlock"]{cursor:grab}
+.st-key-home_filters:hover [data-testid="stHorizontalBlock"]::-webkit-scrollbar{
+  display:block;height:5px}
+.st-key-home_filters [data-testid="stHorizontalBlock"]::-webkit-scrollbar-thumb{
+  background:#D3DCE3;border-radius:99px}
+.st-key-home_filters [data-testid="stHorizontalBlock"]::-webkit-scrollbar-track{background:transparent}
+/* 导航跳转后的高亮提示：让「旅行指南 / 分类筛选」点了有明确反馈 */
+.wz-pulse{animation:wzPulse 1.3s ease}
+@keyframes wzPulse{0%{outline:2px solid rgba(240,86,44,0);outline-offset:6px}
+  30%{outline:2px solid rgba(240,86,44,.55);outline-offset:6px}
+  100%{outline:2px solid rgba(240,86,44,0);outline-offset:6px}}
+#sec-guides,.st-key-home_filters{scroll-margin-top:76px}
 /* ---------- 指南卡网格：4 / 3 / 2 / 1 列 ---------- */
 .wz-grid{max-width:1140px;margin:4px auto 0;padding:0 20px;display:grid;
   grid-template-columns:repeat(4,minmax(0,1fr));gap:24px 24px}
