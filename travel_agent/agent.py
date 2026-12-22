@@ -1133,6 +1133,12 @@ class TravelAgent:
                 continue
             self.state.pop("truncated", None)
 
+            # 时间重叠 / 结束早于开始这类纯时间问题，代码直接平移解决，
+            # 免得为了挪几十分钟让模型把整份行程重写一遍（一次多等 8-12 秒）。
+            fixed_times = validator.autofix_times(parsed)
+            if fixed_times:
+                self._trace(f"代码已平移 {fixed_times} 处时间，不再让模型整份重排", "validation")
+
             self.state["itinerary_draft"] = parsed
             _poi_confirmed = sum(
                 1

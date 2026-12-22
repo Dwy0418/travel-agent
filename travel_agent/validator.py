@@ -61,6 +61,45 @@ def fmt_hm(minutes: float) -> str:
     return f"{total // 60:02d}:{total % 60:02d}"
 
 
+# 时间自愈：这些类型默认占用的分钟数，仅用于「缺时间 / 结束早于开始」兜底
+AUTOFIX_MINUTES: dict[str, int] = {"attraction": 120, "food": 60, "hotel": 30, "transport": 30, "rest": 45}
+DAY_OPEN_MIN = 9 * 60    # 与提示词口径一致：早 9 点开始
+DAY_CLOSE_MIN = 18 * 60  # 晚 6 点收尾
+
+
+def autofix_times(itinerary: dict[str, Any]) -> int:
+    """把「结束不晚于开始」和「与上一项重叠」这两类纯时间问题按顺序平移开。
+
+    只挪时间：不改点位、不改时长、也不替模型删景点。平移会越过 18:00 的就原样留着，
+    交给模型重排（那种情况本来就要少排一个点，代码不该替用户做取舍）。返回修了几条。
+    """
+    fixed = 0
+    for day in itinerary.get("days") or []:
+        cursor = DAY_OPEN_MIN
+        for item in day.get("items") or []:
+            if item.get("long_haul"):
+                # 跨城大交通由代码生成、时间固定，不参与平移
+                continue
+            start = parse_hm(item.get("start"))
+            end = parse_hm(item.get("end"))
+            default = AUTOFIX_MINUTES.get(str(item.get("type") or ""), 60)
+            if start is None:
+                start = cursor
+            if end is None or end <= start:
+                end = start + default
+            duration = end - start
+            new_start = max(start, cursor)
+            new_end = new_start + duration
+            if new_end > DAY_CLOSE_MIN:
+                cursor = max(cursor, new_end)
+                continue
+            if new_start != start or new_end != end or item.get("start") is None:
+                item["start"], item["end"] = fmt_hm(new_start), fmt_hm(new_end)
+                fixed += 1
+            cursor = new_end
+    return fixed
+
+
 def to_date(value: Any) -> date | None:
     if isinstance(value, date) and not isinstance(value, datetime):
         return value
