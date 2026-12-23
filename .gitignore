@@ -12,3 +12,12 @@ __pycache__/
 *.pyc
 
 data/social.json
+
+# 调试截图与一次性探针：证据留在磁盘，不进仓库；正式探针仍可提交
+results/
+_local_run.log
+tools/*
+!tools/probe_round*.py
+.specstory/
+.vscode/
+*.zip
