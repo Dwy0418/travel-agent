@@ -35,8 +35,8 @@ def masked(value: str) -> str:
 # --------------------------------------------------------------------------- #
 def check_keys() -> bool:
     missing = config.require_keys()
-    print(f"  模型：{config.DEEPSEEK_MODEL}　端点：{config.DEEPSEEK_BASE_URL}")
-    print(f"  DEEPSEEK_API_KEY={masked(config.DEEPSEEK_API_KEY)}　AMAP_KEY={masked(config.AMAP_KEY)}")
+    print(f"  后端：{config.LLM_PROVIDER}（{config.LLM_LABEL}）　模型：{config.ZHIPU_MODEL}")
+    print(f"  ZHIPU_API_KEY={masked(config.ZHIPU_API_KEY)}　AMAP_KEY={masked(config.AMAP_KEY)}")
     return check("两个 Key 都已填写", not missing, "缺少：" + "、".join(missing))
 
 
@@ -105,18 +105,8 @@ def check_llm() -> None:
     except llm.LLMError as exc:
         check("DeepSeek 调用可用", False, str(exc))
         return
-    check("DeepSeek 调用可用", bool(message), "返回为空")
+    check("模型调用可用", bool(message), "返回为空")
     print(f"  耗时 {time.time() - started:.1f}s　tokens={usage.get('total_tokens', '?')}")
-
-    if llm.STRICT_STATUS["downgraded"]:
-        check(
-            "strict 工具模式生效",
-            False,
-            f"账号不支持 strict，已自动降级为普通模式：{llm.STRICT_STATUS['reason'][:120]}",
-        )
-        print("  说明：功能不受影响，但答辩时请说「支持 strict，账号不支持时自动降级」。")
-    else:
-        check("strict 工具模式生效", config.STRICT_TOOLS, "STRICT_TOOLS=0，未启用 strict")
 
     calls = message.get("tool_calls") or []
     if check("模型会主动调用工具", bool(calls), "模型只回文本、没有调用工具"):
