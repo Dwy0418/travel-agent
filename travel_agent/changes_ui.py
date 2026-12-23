@@ -1,13 +1,89 @@
 """可预览的单日调整与换站候选。草稿只属于发起请求的那份行程。"""
 
+import re
 from html import escape
 
 import streamlit as st
 
 from . import adjust, reroute, revisions, tools
 
+_ORDINAL = {"一": 0, "二": 1, "三": 2, "四": 3, "1": 0, "2": 1, "3": 2, "4": 3}
+_CONFIRM = re.compile(r"确认采用|就按这个|就用这个|就用第|采用第|确认修改|就这样改|可以，?采用")
+_UNDO = re.compile(r"撤销|撤回|回退|退回去")
 
-def render(result, commit):
+
+def _pick_index(text: str) -> int | None:
+    """从「第二个更合适」「就第二个」里取候选序号；说的是别的意思就返回 None。"""
+    hit = re.search(r"第\s*([一二三四1-4])\s*(?:个|条|项|种)", str(text or ""))
+    return _ORDINAL.get(hit[1]) if hit else None
+
+
+def _day_mention(text: str) -> int | None:
+    """句子里点了「第几天」就取出来；没提返回 None，认不出也返回 None。"""
+    hit = re.match(r"\s*第\s*([0-9一二三四五六七八九十]{1,2})\s*天", str(text or ""))
+    if not hit:
+        return None
+    val = hit[1]
+    if val.isdecimal():
+        return int(val)
+    digits = "一二三四五六七八九十"
+    if val == "十":
+        return 10
+    if val.startswith("十"):
+        return 10 + digits.find(val[1]) + 1 if len(val) > 1 else 10
+    if val.endswith("十"):
+        return (digits.find(val[0]) + 1) * 10
+    return digits.find(val) + 1 if val in digits else None
+
+
+def _pending(result, number):
+    """找出仍与这份行程、这一天对得上的待确认候选；换过行程就不再认旧候选。"""
+    s = st.session_state
+    swap = s.get("_swap_preview")
+    if (
+        swap
+        and swap.get("trip") == result.get("_local_id")
+        and swap.get("candidates")
+        and int(swap.get("number") or 0) == number
+    ):
+        return "swap", swap
+    prop = s.get("_time_preview")
+    if prop and prop.get("number") == number and prop.get("options"):
+        try:
+            same = revisions.day_of(result["itinerary"], number) == prop["source"]
+        except revisions.Conflict:
+            same = False
+        if same:
+            return "time", prop
+    return None, None
+
+
+def _apply_pick(result, kind, preview, index, commit):
+    """按序号采用候选；序号越界或行程已变就重新追问，绝不套用旧候选。"""
+    s = st.session_state
+    try:
+        if kind == "swap":
+            cand = preview["candidates"][index]
+            new = reroute.apply(result, preview, index)
+            message = f"已把「{preview['target']}」换成「{cand['name']}」，其他日期和站点不变。"
+            if cand.get("verify"):
+                message += " 待核实：" + "、".join(cand["verify"]) + "。"
+        else:
+            new = adjust.apply(result, preview, index)
+            message = f"已更新第 {preview['number']} 天。其他日期和费用保持不变。"
+    except (revisions.Conflict, IndexError) as exc:
+        st.warning(str(exc) or "这个序号没有对应候选，请重新预览一次。")
+        s.pop("_swap_preview", None)
+        s.pop("_time_preview", None)
+        return
+    commit(new, message)
+    s.pop("_swap_preview", None)
+    s.pop("_time_preview", None)
+    st.rerun()
+
+
+def render(result, commit, undo=None):
+    """单日调整面板：一句话预览 → 说序号 / 确认采用 → 才真正改行程，可只撤销这一步。"""
     s = st.session_state
     days = result["itinerary"].get("days") or []
     numbers = [int(x["day"]) for x in days if x.get("day") and adjust.timed(x)]
@@ -76,27 +152,70 @@ def render(result, commit):
                 )
         quick = s.pop("_auto_preview", False)
         if ask or quick:
-            s.pop("_time_preview", None)
-            s.pop("_swap_preview", None)
-            if reroute.wants_swap(text):
-                idx = reroute.target_index(active, text)
-                if idx is None:
-                    st.warning("请写明要换哪一站，例如「下午下雨，把景山公园换成室内」。")
+            # 先认「第二个 / 确认采用 / 撤销刚才那步」这类接着上句说的短指令，
+            # 它们不能当新请求清掉候选，否则用户刚挑的序号就丢了。
+            kind, preview = _pending(result, number)
+            pick = _pick_index(text)
+            said_day = _day_mention(text)
+            if said_day is not None and said_day != number:
+                # 句子里点的是别的日期：先让用户切过去，绝不悄悄改错一天
+                st.warning(f"你说的是第 {said_day} 天，先把上面的日期切到第 {said_day} 天再发一次。")
+            elif _UNDO.search(text):
+                s.pop("_time_preview", None)
+                s.pop("_swap_preview", None)
+                if undo:
+                    undo()
+                    st.rerun()
+                st.info("现在没有可撤销的修改。")
+            elif pick is not None:
+                if not preview:
+                    st.info("现在没有待确认的候选。先说清要改第几天哪一站，我再给候选。")
+                elif pick >= len(preview.get("candidates") or preview.get("options") or []):
+                    st.info("这次只有 "
+                            + str(len(preview.get("candidates") or preview.get("options") or []))
+                            + " 个候选，没到你说的那个序号。")
+                else:
+                    preview["pick"] = pick
+                    s["_time_preview" if kind == "time" else "_swap_preview"] = preview
+                    if _CONFIRM.search(text):
+                        _apply_pick(result, kind, preview, pick, commit)
+                    name = (preview.get("candidates") or preview.get("options"))[pick]
+                    label = name.get("name") if isinstance(name, dict) else str(name)
+                    st.info(f"已选第 {pick + 1} 个「{label}」。回「确认采用」我再改行程。")
+            elif _CONFIRM.search(text):
+                if not preview:
+                    st.info("没有等你确认的候选，先说要改什么，我给方案。")
+                else:
+                    picked = preview.get("pick")
+                    if picked is None:
+                        total = len(preview.get("candidates") or preview.get("options") or [])
+                        picked = 0 if total == 1 else None
+                    if picked is None:
+                        st.info("要第几个？说「第一个」或「第二个」，也可以直接点下面的按钮。")
+                    else:
+                        _apply_pick(result, kind, preview, int(picked), commit)
+            else:
+                s.pop("_time_preview", None)
+                s.pop("_swap_preview", None)
+                if reroute.wants_swap(text):
+                    idx = reroute.target_index(active, text)
+                    if idx is None:
+                        st.warning("请写明要换哪一站，例如「下午下雨，把景山公园换成室内」。")
+                    else:
+                        try:
+                            with st.spinner("核对候选、营业时间和站间通勤…"):
+                                s["_swap_preview"] = dict(
+                                    reroute.candidates(result, number, idx, text=text),
+                                    source="text",
+                                )
+                        except revisions.Conflict as exc:
+                            st.warning(str(exc))
                 else:
                     try:
-                        with st.spinner("核对候选、营业时间和站间通勤…"):
-                            s["_swap_preview"] = dict(
-                                reroute.candidates(result, number, idx, text=text),
-                                source="text",
-                            )
+                        with st.spinner("核对时间、停留和固定安排…"):
+                            s["_time_preview"] = adjust.proposals(result, number, text)
                     except revisions.Conflict as exc:
                         st.warning(str(exc))
-            else:
-                try:
-                    with st.spinner("核对时间、停留和固定安排…"):
-                        s["_time_preview"] = adjust.proposals(result, number, text)
-                except revisions.Conflict as exc:
-                    st.warning(str(exc))
         proposal = s.get("_time_preview")
         swap_here = s.get("_swap_preview")
         if (swap_here or {}).get("source") == "day":
@@ -106,7 +225,6 @@ def render(result, commit):
             return
         if (
             proposal["number"] != number
-            or proposal["text"] != text
             or revisions.day_of(result["itinerary"], number) != proposal["source"]
         ):
             s.pop("_time_preview", None)
@@ -114,6 +232,9 @@ def render(result, commit):
         st.caption(
             "第 " + str(number) + " 天 · " + proposal["reason"] + "。尚未修改原行程。"
         )
+        picked_time = proposal.get("pick")
+        if picked_time is not None and 0 <= int(picked_time) < len(proposal["options"]):
+            st.info(f"已选第 {int(picked_time) + 1} 个「{proposal['options'][int(picked_time)]['label']}」，回「确认采用」即可。")
         cards = st.columns(len(proposal["options"]))
         for i, option in enumerate(proposal["options"]):
             with cards[i]:
@@ -136,12 +257,17 @@ def render(result, commit):
                 )
                 if st.button(
                     (
-                        "采用建议"
-                        if len(cards) == 1
-                        else ("保留用餐时间" if i == 0 else "保留游览时间")
+                        "确认采用"
+                        if picked_time == i
+                        else (
+                            "采用建议"
+                            if len(cards) == 1
+                            else ("保留用餐时间" if i == 0 else "保留游览时间")
+                        )
                     ),
                     key=f"accept_{i}",
                     width="stretch",
+                    type="primary" if picked_time == i else "secondary",
                 ):
                     try:
                         new = adjust.apply(result, proposal, i)
@@ -194,6 +320,9 @@ def render_swap(result, preview, commit):
 
     cap = float((result.get("constraints") or {}).get("budget") or 0)
     total = float((result.get("budget") or {}).get("total") or 0)
+    picked = preview.get("pick")
+    if picked is not None and 0 <= int(picked) < len(preview["candidates"]):
+        st.info(f"已选第 {int(picked) + 1} 个「{preview['candidates'][int(picked)]['name']}」，回「确认采用」即可。")
     cards = st.columns(len(preview["candidates"]))
     for i, cand in enumerate(preview["candidates"]):
         with cards[i]:
@@ -232,9 +361,10 @@ def render_swap(result, preview, commit):
             if over:
                 st.caption(f"采用后会超出预算 ¥{total + extra - cap:.0f}")
             if st.button(
-                "仍要采用" if over else "采用这个",
+                ("确认采用" if picked == i else ("仍要采用" if over else "采用这个")),
                 key=f"swap_use_{i}",
                 width="stretch",
+                type="primary" if picked == i else "secondary",
             ):
                 try:
                     new = reroute.apply(result, preview, i)

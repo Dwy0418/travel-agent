@@ -235,6 +235,29 @@ def extract_styles(text: str) -> list[str]:
     return [w for w in _STYLE_WORDS if w in raw]
 
 
+#: 「从广州出发」「深圳出发去北京」里的出发城市；明显不是城市名的词直接排除
+_ORIGIN_FROM = re.compile(r"从\s*([\u4e00-\u9fa5]{2,8}?)\s*(?:出发|启程|走|飞|坐|乘|开车)")
+_ORIGIN_BARE = re.compile(r"(?:^|[，,。；;\s])([\u4e00-\u9fa5]{2,8}?)\s*出发")
+_ORIGIN_STOP = {
+    "家", "家里", "酒店", "宾馆", "民宿", "机场", "车站", "火车站", "高铁站", "公司", "学校",
+    "宿舍", "这里", "那里", "当地", "这边", "那边", "早上", "明天", "今天", "后天",
+}
+
+
+def extract_origin(text: str) -> str | None:
+    """只在句子里明确指出「从某地出发」时返回地名，识别不到就返回 None。
+
+    这里不做城市白名单校验：调用方（build_constraints）会再与目的地比对，
+    同城就当市内游处理，不会因为一句「从家里出发」编出一个城市。
+    """
+    for pattern in (_ORIGIN_FROM, _ORIGIN_BARE):
+        for match in pattern.finditer(str(text or "")):
+            name = match.group(1).strip()
+            if name and name not in _ORIGIN_STOP:
+                return name
+    return None
+
+
 def extract_all(text: str) -> dict:
     """一次性抽取全部维度；空值用 None / []，方便调用方只覆盖说到的项。"""
     raw = str(text or "")
@@ -258,4 +281,5 @@ def extract_all(text: str) -> dict:
         "days": extract_days(raw),
         "budget": budget["budget"],
         "per_person": budget["per_person"],
+        "origin": extract_origin(raw),
     }

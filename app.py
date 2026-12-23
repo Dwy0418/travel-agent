@@ -8692,6 +8692,19 @@ def _request_day_regen(day_no):
         st.rerun()
 
 
+def _undo_one():
+    """只回退刚才那一步修改，更早的历史保留；没有历史就如实说没有。"""
+    s = st.session_state
+    history = s.get("_undo") or []
+    if not history:
+        s["_targeted_note"] = "现在没有可撤销的修改。"
+        return
+    s.pop("_time_preview", None)
+    s.pop("_swap_preview", None)
+    s["result"] = history.pop()
+    s["_targeted_note"] = "已撤销刚才那一步，更早的修改保留。"
+
+
 def _commit_revision(new, message):
     s = st.session_state
     s.pop("_time_preview",None)
@@ -9406,9 +9419,7 @@ def show_result(result: dict[str, Any]) -> None:
     if nav.button("返回首页", key="result_home"):
         _go_home()
     if st.session_state.get("_undo") and nav.button("撤销修改",key="undo_trip"):
-        st.session_state.pop('_time_preview',None)
-        st.session_state["result"] = st.session_state["_undo"].pop()
-        st.session_state["_targeted_note"] = "已恢复上一个版本。"
+        _undo_one()
         st.rerun()
 
     # ci-export-call 导出与分享中心（第 6 部分）：分享链接 + 日历(.ics) + 每日路线图
@@ -9418,7 +9429,7 @@ def show_result(result: dict[str, Any]) -> None:
     if result.get("draft"):
         st.caption(draft.NOTICE + " 请按实际到站时间调整。")
     render_dashboard(result, itinerary, days)
-    changes_ui.render(result,_commit_revision)
+    changes_ui.render(result,_commit_revision,undo=_undo_one)
 
     # 大纲到终稿如果有差异，明确告诉用户改了什么，而不是静默替换
     diff_note = st.session_state.get("_outline_diff_note")

@@ -304,7 +304,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         )
 
     return {
-        "origin": str(raw.get("origin") or "").strip(),
+        "origin": str(raw.get("origin") or "").strip() or str(nat.get("origin") or "").strip(),
         "city": city,
         "days": days,
         "people": people,
