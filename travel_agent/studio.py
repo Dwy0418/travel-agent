@@ -1,0 +1,348 @@
+"""首页组件。编辑状态和已生成行程只存放在当前 Streamlit 会话中。"""
+
+from __future__ import annotations
+
+import base64
+from datetime import date, timedelta
+from html import escape
+from pathlib import Path
+
+import streamlit as st
+
+from . import agent, config, long_haul, regions, tools
+
+ASSETS = Path(__file__).parent / "assets"
+LOCAL = "仅规划市内"
+ORIGINS = list(dict.fromkeys(c for cities in regions.PROVINCE_CITIES.values() for c in cities))
+# 标题、封面、分日示例。示例只供试用，不作为模型已查到的地点和报价。
+ROUTES = {
+    "北京市-2": (
+        "北京慢游",
+        "bj1",
+        "带父母看古都",
+        [
+            ("前门大街", "北京坊"),
+            ("故宫博物院", "景山公园"),
+            ("北海公园", "什刹海"),
+            ("天坛公园", "返程前休息"),
+        ],
+    ),
+    "杭州市-2": ("杭州茶山漫步", "hz2", "龙井村与九溪", [("龙井村", "九溪十八涧"), ("曲院风荷", "平湖秋月")]),
+    "成都市-1": (
+        "成都寻味",
+        "cd1",
+        "熊猫、盖碗茶与火锅",
+        [("成都大熊猫繁育研究基地", "文殊院"), ("人民公园", "宽窄巷子")],
+    ),
+    "大理市-1": (
+        "大理环洱海",
+        "dl1",
+        "古城与湖畔风光",
+        [("大理古城", "三月街"), ("喜洲古镇", "海舌公园"), ("双廊古镇", "玉几岛")],
+    ),
+}
+
+
+@st.cache_data(show_spinner=False)
+def image_uri(name):
+    data = (ASSETS / (name + ".webp")).read_bytes()
+    return "data:image/webp;base64," + base64.b64encode(data).decode("ascii")
+
+
+def styles():
+    st.html(ASSETS / "studio.css")
+
+
+def go(where):
+    s = st.session_state
+    s["page"] = where
+    s["_city_open"] = s["_poi_open"] = s["_open_detail"] = ""
+    s["_home_shown"] = 0
+
+
+def nav(page):
+    current = "dest" if page in ("poi", "city") else page
+    with st.container(key="trip_nav"):
+        cols = st.columns([4, 1, 1, 1, 1], vertical_alignment="center")
+        with cols[0]:
+            st.markdown(
+                """<div class="brandline"><svg viewBox="0 0 42 42" aria-hidden="true">
+            <rect x="1" y="1" width="40" height="40" rx="13" fill="#087462"/>
+            <path d="M7 25 21 10l5.8 7.5L30 14l6 11-14-6-4 5z" fill="#fffdf5"/>
+            <circle cx="31" cy="10" r="3.3" fill="#ffb16e"/>
+            <path d="M7 29q6-3 14 0t14 0" stroke="#fcf7ed" fill="none" stroke-width="2"/>
+            </svg>旅游规划助手</div>""",
+                unsafe_allow_html=True,
+            )
+        for col, (key, label) in zip(
+            cols[1:],
+            [("home", "行程规划"), ("dest", "目的地"), ("filter", "发现路线"), ("recent", "我的行程")],
+        ):
+            with col:
+                st.button(
+                    label,
+                    key="top_" + key,
+                    on_click=go,
+                    args=(key,),
+                    type="primary" if current == key else "tertiary",
+                    width="stretch",
+                )
+
+
+def hero():
+    st.markdown(
+        f'<div class="lake" id="sec-top" style="background-image:url({image_uri("lake")})">'
+        '<div class="lake-text"><h1>下一站，去哪儿？</h1>'
+        "<p>说说你的旅行想法，一起安排每天的路线。</p></div></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def apply_idea(parse, city_to_region):
+    s = st.session_state
+    text = s.get("f_idea", "").strip()
+    s.pop("_selected_route", None)
+    if not text:
+        return
+    found = parse(text)
+    if found.get("city"):
+        s["f_city"] = found["city"]
+        s["f_country"], s["f_province"] = city_to_region(found["city"])
+    if found.get("origin"):
+        s["f_origin"] = found["origin"]
+    if any(v in text for v in ("仅规划市内", "只玩市区", "已经在目的地", "只规划市内")):
+        s["f_origin"] = LOCAL
+    if found.get("start"):
+        s["f_start"] = found["start"]
+    if found.get("days"):
+        s["f_days"] = int(found["days"])
+    elif found.get("end") and found.get("start"):
+        s["f_days"] = (found["end"] - found["start"]).days + 1
+    if found.get("people"):
+        s["f_people"] = int(found["people"])
+    if found.get("per_person"):
+        s["f_budget"] = round(found["per_person"] * s["f_people"])
+    elif found.get("budget"):
+        s["f_budget"] = round(found["budget"])
+    s.pop("_form_hint", None)
+
+
+def planner(*, cities, parse, city_to_region, modes, defaults, missing):
+    s = st.session_state
+    for name in ("idea", "people", "days", "budget"):
+        s.setdefault("f_" + name, defaults[name])
+    s.setdefault("f_start", date.today() + timedelta(days=1))
+    s.setdefault("f_transport_mode", long_haul.MODE_LABELS[long_haul.DEFAULT_MODE])
+    if s.get("f_city") not in cities:
+        s["f_city"] = None
+    if s.get("f_origin") not in ORIGINS + [LOCAL]:
+        s["f_origin"] = None
+    from_text = parse(s["f_idea"], allow_lookup=False) if s["f_idea"] else {}
+    local = s.get("f_origin") == LOCAL or bool(s.get("f_city") and s.get("f_city") == s.get("f_origin"))
+    # AppTest、粘贴大数字、分享链接都可能绕过前端范围校验。
+    for k, lo, hi in (("f_days", 1, 10), ("f_people", 1, 999999), ("f_budget", 200, 9999999)):
+        number = int(s.get(k) or 0)
+        if not lo <= number <= hi:
+            s[k] = min(hi, max(lo, number))
+            s["_adjusted_input"] = True
+            s["_form_hint"] = "有一项超出范围，请核对天数（1–10 天）、人数和总预算（至少 200 元）。"
+    if not isinstance(s["f_start"], date) or s["f_start"] < date.today():
+        s["f_start"] = date.today()
+        s["_adjusted_input"] = True
+        s["_form_hint"] = "出发日期已过，请重新确认日期。"
+
+    with st.container(key="trip_form"):
+        with st.container(key="trip_prompt"):
+            message, button = st.columns([5, 1], vertical_alignment="center")
+            with message:
+                st.text_input(
+                    "旅行想法",
+                    key="f_idea",
+                    icon=":material/auto_awesome:",
+                    placeholder="例如：从广州出发，带爸妈去北京玩 4 天，预算 6500 元，少走路",
+                    label_visibility="collapsed",
+                    max_chars=800,
+                    on_change=apply_idea,
+                    args=(parse, city_to_region),
+                )
+            with button:
+                start = st.button("生成草稿" if config.draft_only() else "开始规划", key="trip_go", type="primary", width="stretch")
+        with st.container(key="trip_fields"):
+            cols = st.columns([1.2, 1.15, 1.4, 0.8, 0.73, 1.1, 1.2], gap="small")
+            with cols[0]:
+                st.selectbox("出发地", [LOCAL] + ORIGINS, index=None, key="f_origin", placeholder="选城市")
+            with cols[1]:
+                dest = st.selectbox("目的地", cities, index=None, key="f_city", placeholder="想去哪")
+            with cols[2]:
+                d = st.date_input("出发日期", min_value=date.today(), format="YYYY/MM/DD", key="f_start")
+            with cols[3]:
+                length = st.selectbox(
+                    "天数", list(range(1, 11)), format_func=lambda x: f"{x} 天", key="f_days"
+                )
+            with cols[4]:
+                people = st.number_input("人数", min_value=1, max_value=999999, step=None, key="f_people")
+            with cols[5]:
+                cap = st.number_input(
+                    "总预算（元）", min_value=200, max_value=9999999, step=None, key="f_budget"
+                )
+            with cols[6]:
+                if local:
+                    st.text_input("交通方式", value="仅市内", key="city_only", disabled=True)
+                    s["f_transport_mode"] = s["f_transport_mode"]
+                else:
+                    st.selectbox(
+                        "交通方式", [long_haul.MODE_LABELS[x] for x in modes], key="f_transport_mode"
+                    )
+        s["f_end"] = d + timedelta(days=length - 1)
+        if dest:
+            s["f_country"], s["f_province"] = city_to_region(dest)
+        if start:
+            s.pop("_form_hint", None)
+            absent = [
+                x for x in ("目的地" if not dest else "", "出发地" if not s.get("f_origin") else "") if x
+            ]
+            if absent:
+                s["_form_hint"] = "还差" + "和".join(absent) + "。已在当地？出发地可选「仅规划市内」。"
+            elif s.get("_adjusted_input"):
+                s.pop("_adjusted_input", None)
+                s["_form_hint"] = "部分输入超出允许范围，请确认自动调整后的值，再点击开始规划。"
+            elif not missing:
+                s["_run_now"] = True
+                st.rerun()
+            else:
+                s["_form_hint"] = "当前没有连接规划服务。可在下方打开示例行程，体验时间调整和导出。"
+        if s.get("_form_hint"):
+            st.markdown(
+                '<div class="trip_hint">' + escape(s["_form_hint"]) + "</div>", unsafe_allow_html=True
+            )
+        if config.draft_only():
+            st.caption("已选择智谱 · 未连接高德，仅生成市内参考草稿，费用不含住宿和交通。")
+        if dest:
+            end = s["f_end"]
+            companions = [
+                x
+                for x in ("带老人", "带小孩", "少走路", "避开爬山", "室内为主")
+                if x in str(from_text) or x in s["f_idea"]
+            ]
+            parts = [
+                f"{end:%m 月 %d 日}结束",
+                f"人均预算 ¥{cap/people:,.0f}",
+                "不含往返大交通" if local else "交通费用为估算",
+            ] + companions
+            st.caption("　·　".join(parts))
+    # Widget keys disappear on pages that don't render them. Retain the draft separately.
+    s["_form_draft"] = {k: s[k] for k in list(s) if k.startswith("f_")}
+
+
+def choose_template(card):
+    s = st.session_state
+    s["_pending_preset"] = card
+    s.pop("_form_hint", None)
+    go("home")
+
+
+def cards(find, demo_fn, missing):
+    s = st.session_state
+    preset_id = s.get("_selected_route")
+    if preset_id in ROUTES and preset_id.split("-")[0] == s.get("f_city"):
+        label, _, _, days = ROUTES[preset_id]
+        with st.container(key="trip_example"):
+            h, c = st.columns([3, 1], vertical_alignment="center")
+            h.markdown(f"**{label} · 原路线参考**")
+            if c.button("打开示例行程", key="use_example", width="stretch"):
+                demo_fn(find(preset_id))
+            for n, pair in enumerate(days, 1):
+                st.markdown(
+                    f'<div class="trip_pair"><b>第 {n} 天</b>{pair[0]}　·　{pair[1]}</div>',
+                    unsafe_allow_html=True,
+                )
+            st.caption("示例使用原路线的天数和人数。点击上方「开始规划」，按修改后的条件生成新行程。")
+    with st.container(key="trip_pickhead"):
+        title, action = st.columns([4, 1], vertical_alignment="center")
+        title.markdown('<div class="trip_heading">精选路线</div>', unsafe_allow_html=True)
+        action.button(
+            "全部路线", key="more_routes", on_click=go, args=("filter",), type="tertiary", width="stretch"
+        )
+    with st.container(key="trip_cards"):
+        for col, (key, (name, image, tagline, days)) in zip(st.columns(4), ROUTES.items()):
+            item = find(key)
+            data = item["payload"]
+            avg = data["budget"] / data["people"]
+            with col, st.container(key="route_" + image):
+                src = image_uri("routes/" + image)
+                st.markdown(
+                    f'<div class="routephoto" style="background-image:url({src})">'
+                    f"<span>{len(days)} 天 {len(days)-1} 晚</span></div>"
+                    f'<div class="routename">{name}</div>'
+                    f'<div class="routeline">{tagline}</div>'
+                    f'<div class="routeavg">参考人均 <strong>¥{avg:,.0f}</strong></div>',
+                    unsafe_allow_html=True,
+                )
+                st.button(
+                    "套用" + name,
+                    key="choose_" + image,
+                    on_click=choose_template,
+                    args=(item,),
+                    width="stretch",
+                )
+    if missing:
+        with st.expander("试用模式 · 查看配置说明"):
+            st.warning("缺少密钥。通过启动器连接智谱可生成草稿，另配高德 Web 服务 Key 可查询地点与路线。")
+            st.caption("选择一条精选路线，再点击「打开示例行程」可离线体验。")
+
+
+def sample(card, start):
+    """可操作的离线示例，使用独立标识，不冒充实时规划。"""
+    p = dict(card["payload"])
+    title, _, _, pairs = ROUTES[card["key"]]
+    p.update(start_date=start.isoformat(), days=len(pairs), origin=p["city"])
+    p["preferences"] = "、".join(p.get("preferences") or [])
+    c = agent.build_constraints(p)
+    days = []
+    for i, (a, b) in enumerate(pairs):
+        items = []
+        for name, kind, t0, t1, price in (
+            (a, "attraction", "09:30", "11:30", 40),
+            ("午餐与休息", "food", "12:00", "13:30", 55),
+            (b, "rest" if "休息" in b else "attraction", "14:30", "16:00", 0),
+        ):
+            items.append(
+                dict(
+                    name=name,
+                    type=kind,
+                    start=t0,
+                    end=t1,
+                    cost=price * c["people"],
+                    note="体验数据，时间和花费仅供演示。",
+                    transport="",
+                    open_time="",
+                )
+            )
+        days.append(
+            dict(
+                day=i + 1,
+                date=(start + timedelta(days=i)).isoformat(),
+                items=items,
+                weather_note="未查询天气",
+            )
+        )
+    it = dict(
+        city=c["city"],
+        days=days,
+        summary=title + " · 离线示例。仅演示市内安排，未查询天气、票务、开放时间和交通。",
+        tips=[],
+    )
+    result = dict(
+        status="ok",
+        constraints=c,
+        itinerary=it,
+        example=True,
+        issues=[],
+        iterations=0,
+        tool_calls=0,
+        elapsed=0,
+        trace=[],
+        budget=tools.apply_cap(tools.summarize_cost(it), c["budget"]),
+    )
+    result["markdown"] = agent.render_markdown(result)
+    return result

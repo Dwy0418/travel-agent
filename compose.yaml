@@ -1,0 +1,37 @@
+name: travel-planner
+services:
+  planner:
+    build: .
+    restart: unless-stopped
+    environment:
+      LLM_PROVIDER: zhipu
+      ZHIPU_API_KEY: "${ZHIPU_API_KEY:?Please set ZHIPU_API_KEY}"
+      AMAP_KEY: "${AMAP_KEY:?Please set AMAP_KEY}"
+      ZHIPU_MODEL: "${ZHIPU_MODEL:-glm-5.3-flash}"
+      TRAVEL_APP_URL: "https://${TRAVEL_DOMAIN:?Please set TRAVEL_DOMAIN}/"
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      planner:
+        condition: service_healthy
+    environment:
+      TRAVEL_DOMAIN: "${TRAVEL_DOMAIN:?Please set TRAVEL_DOMAIN}"
+      TRAVEL_PASSWORD_HASH: "${TRAVEL_PASSWORD_HASH:?Please set the Caddy password hash}"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - travel_certs:/data
+      - travel_config:/config
+volumes:
+  travel_certs:
+  travel_config:

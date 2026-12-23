@@ -133,7 +133,7 @@ def build_report(rows: list[dict[str, Any]], metrics: dict[str, float]) -> str:
         "# 评测报告",
         "",
         f"- 用例数：{len(rows)}　生成时间：{date.today().isoformat()}",
-        f"- 模型：{config.DEEPSEEK_MODEL}　strict 工具模式：{config.STRICT_TOOLS}",
+        f"- 模型：{config.ZHIPU_MODEL}　strict 工具模式：{config.STRICT_TOOLS}",
         "",
         "## 总体指标",
         "",

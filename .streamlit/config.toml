@@ -3,7 +3,7 @@
 [theme]
 # 浅色主题 + 单一主色，保证行程表与黄色校验告警都清晰可读
 base = "light"
-primaryColor = "#1F6FEB"
+primaryColor = "#087461"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F4F6F8"
 textColor = "#1B1F24"
@@ -21,6 +21,6 @@ enableXsrfProtection = true
 maxUploadSize = 5
 
 [client]
-# 出错时把堆栈展示给用户，方便现场排障（答辩演示时很关键）
-showErrorDetails = true
+# 详细异常只留在服务器日志中。
+showErrorDetails = "none"
 toolbarMode = "minimal"

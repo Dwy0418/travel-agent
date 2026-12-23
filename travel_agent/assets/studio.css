@@ -1,0 +1,110 @@
+/* 首页使用原生小部件，所有新选择器只作用于规划器。 */
+:root{--ink:#172e2b;--green:#066b58;--line:#dde6e3;--muted:#60746f}
+.stApp:has(.brandline){background:#fff;color:var(--ink);font-family:Inter,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif}
+.stApp:has(.brandline) header[data-testid="stHeader"]{display:none!important}
+.stApp:has(.brandline) div[data-testid="stMainBlockContainer"]{max-width:1192px!important;padding:0 36px 64px!important;margin:auto}
+.stApp:has(.brandline) div[data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"]{gap:0!important}
+.st-key-trip_nav [data-testid="stHorizontalBlock"],.st-key-trip_pickhead [data-testid="stHorizontalBlock"],.st-key-trip_fields [data-testid="stHorizontalBlock"],.st-key-trip_prompt [data-testid="stHorizontalBlock"],.st-key-trip_cards [data-testid="stHorizontalBlock"]{display:grid!important;align-items:center}
+:is(.st-key-trip_nav,.st-key-trip_pickhead,.st-key-trip_fields,.st-key-trip_prompt,.st-key-trip_cards) [data-testid="stColumn"]{width:100%!important;min-width:0!important;align-self:stretch}
+.st-key-trip_nav [data-testid="stHorizontalBlock"]{grid-template-columns:1fr repeat(4,86px);gap:10px!important;align-items:center;margin:20px 2px 23px}
+.brandline{display:flex;align-items:center;font-size:20px;letter-spacing:-.4px;font-weight:750;color:#103d34;gap:11px;white-space:nowrap;line-height:42px}
+.brandline svg{width:38px;height:38px;flex-shrink:0}
+.st-key-trip_nav .stButton button,.st-key-trip_pickhead .stButton button{border:0!important;background:transparent!important;color:#425853!important;box-shadow:none!important;border-radius:8px;min-height:42px!important;transform:none!important;padding:0!important}
+.st-key-trip_nav button p,.st-key-trip_pickhead button p{font-size:15px!important;font-weight:500;line-height:1.5}
+.st-key-trip_nav button[kind="primary"] p,.st-key-trip_nav button:hover p,.st-key-trip_pickhead button:hover p{color:var(--green)!important;font-weight:650}
+.st-key-trip_nav button[kind="primary"]::after{position:absolute;content:"";height:3px;bottom:0;width:25px;border-radius:3px;background:var(--green)}
+.st-key-trip_nav button{position:relative}
+.lake{position:relative;overflow:hidden;border-radius:24px;background-color:#ecf6f0;background-size:100% 100%;height:clamp(268px,26vw,335px);width:100%}
+.lake-text{position:absolute;top:24%;left:5.8%;color:var(--ink)}
+.lake .lake-text h1{font-size:clamp(36px,4vw,54px);line-height:1.3;font-weight:800;letter-spacing:-1.6px;padding:0;margin:0;color:#113f36;font-family:"Songti SC","STSong","Source Han Serif SC","Noto Serif CJK SC",serif}
+.lake-text p{margin:12px 0 0!important;font-size:17px;color:#425f56}
+.lake h1 a{display:none!important}
+.st-key-trip_form{position:relative;z-index:2;border:1px solid #e3ebe7;border-radius:20px;box-shadow:0 8px 26px #173b2d10,0 2px 6px #19372905;background:white;max-width:93%;margin:-78px auto 0;padding:20px 24px;gap:14px!important}
+.st-key-trip_prompt [data-testid="stHorizontalBlock"]{grid-template-columns:minmax(0,1fr) 145px;gap:14px!important}
+.st-key-trip_prompt [data-testid="stTextInput"] [data-baseweb="input"],.st-key-trip_prompt [data-testid="stTextInput"] [data-baseweb="base-input"]{border:0!important;background:transparent!important;border-radius:0!important;box-shadow:none!important}
+.st-key-trip_prompt input{color:var(--ink);font-size:17px;min-height:48px;padding-left:9px!important}
+.st-key-trip_prompt [data-testid="stIconMaterial"]{color:#168571}
+.st-key-trip_prompt input::placeholder{color:#738682;opacity:1}
+.st-key-trip_prompt [data-testid="stTextInput"]:focus-within{box-shadow:inset 0 -2px #22816e}
+.st-key-trip_prompt button[kind="primary"],.st-key-trip_prompt button[kind="primary"]:hover{background:#087461!important;color:#fff!important;box-shadow:none!important;border:none;border-radius:12px!important;height:48px;transform:none}
+.st-key-trip_prompt button[kind="primary"]:hover{background:#095e4f!important}
+.st-key-trip_prompt button p{font-size:16px;font-weight:650;letter-spacing:.04em}
+.st-key-trip_fields{border-top:1px solid var(--line);padding-top:15px}
+.st-key-trip_fields [data-testid="stHorizontalBlock"]{grid-template-columns:1.05fr 1.05fr 1.52fr .77fr .61fr 1.02fr 1.22fr;gap:12px!important}
+.st-key-trip_fields [data-testid="stWidgetLabel"]{margin-bottom:3px!important;min-height:20px}
+.st-key-trip_fields [data-testid="stWidgetLabel"] p{font-size:14px!important;color:#586e68;font-weight:500}
+.st-key-trip_fields :is([data-baseweb="select"]>div,[data-baseweb="input"],[data-baseweb="base-input"],[data-testid="stDateInput"] [role=group], [data-testid="stNumberInputContainer"]){background:#f4f7f6!important;border-radius:9px!important;box-shadow:none!important;border-color:transparent!important;min-height:40px!important}
+.st-key-trip_fields :is([data-testid="stSelectbox"],[data-testid="stDateInput"],[data-testid="stNumberInput"],[data-testid="stTextInput"]){font-size:15px}
+.st-key-trip_fields [data-baseweb=select] div,.st-key-trip_fields input{font-size:15px!important}
+.st-key-trip_fields [data-baseweb=select]>div>div:first-child{padding-left:10px!important;padding-right:2px!important}
+.st-key-trip_fields [data-baseweb=select] svg{width:18px!important;margin-right:3px!important}
+.st-key-trip_fields [data-testid="stNumberInputContainer"] button{display:none}
+.st-key-trip_fields [data-baseweb=select]:focus-within,.st-key-trip_fields [data-testid=stNumberInputContainer]:focus-within{outline:2px solid #3c9c85;border-radius:9px}
+.trip_hint{padding:9px 14px;border-radius:8px;background:#fff5e8;color:#8b4513;font-size:15px}
+.st-key-trip_form [data-testid="stCaptionContainer"] p{font-size:14px;color:#366458;margin:0}
+.st-key-trip_pickhead [data-testid="stHorizontalBlock"]{grid-template-columns:1fr 72px;margin:32px 0 14px;gap:0}
+.trip_heading{font-size:24px;font-weight:720;letter-spacing:-.5px;line-height:42px;color:var(--ink)}
+.st-key-trip_pickhead button p{color:var(--green)}
+.st-key-trip_cards [data-testid="stHorizontalBlock"]{grid-template-columns:repeat(4,minmax(0,1fr));gap:22px!important}
+.st-key-trip_cards [class*="st-key-route_"]{position:relative;display:block;cursor:pointer}
+.st-key-trip_cards [class*="st-key-route_"] [data-testid="stElementContainer"]:has(button){position:absolute!important;inset:0!important;height:100%!important;width:100%!important;margin:0!important}
+.st-key-trip_cards [data-testid="stButton"]{height:100%!important}
+.st-key-trip_cards button{width:100%!important;height:100%!important;opacity:0!important}
+.st-key-trip_cards [class*="st-key-route_"]:focus-within{outline:2px solid var(--green);outline-offset:5px;border-radius:12px}
+.routephoto{border-radius:16px;aspect-ratio:1.68;background-color:#e1ecea;background-size:cover;background-position:center;overflow:hidden;padding:13px;transition:filter .2s ease}
+.routephoto span{font-size:13px;display:inline-block;padding:4px 10px;background:#fffffff2;color:#23483f;border-radius:7px;line-height:1.45;font-weight:550}
+.routename{margin:14px 0 5px;color:var(--ink);font-size:19px;font-weight:680;line-height:1.35}
+.routeline,.routeavg{font-size:14px;color:#61756f;line-height:1.65}
+.routeavg{margin-top:5px}
+.routeavg strong{font-size:16px;color:var(--green)}
+.st-key-trip_cards{margin-bottom:25px}
+.st-key-trip_cards [class*="st-key-route_"]:hover .routephoto{filter:brightness(.91)}
+.st-key-trip_cards [class*="st-key-route_"]:hover .routename{color:#087461}
+.st-key-trip_example{padding:20px 24px;background:#f4f8f6;border-radius:16px;margin-top:24px;gap:7px!important}
+.trip_pair{display:flex;gap:20px;font-size:15px;color:#405b53}
+.trip_pair b{color:#0a715f}
+.st-key-trip_nav button:focus-visible,.st-key-trip_form button:focus-visible{outline:2px solid #138670!important;outline-offset:2px}
+@media(max-width:1080px){
+.st-key-trip_fields [data-testid="stHorizontalBlock"]{grid-template-columns:1.05fr 1fr 1.28fr .88fr!important}
+.st-key-trip_form{max-width:94%;padding:16px 21px}
+.st-key-trip_cards [data-testid="stHorizontalBlock"]{gap:16px!important}
+}
+@media(max-width:800px){
+.stApp:has(.brandline) div[data-testid="stMainBlockContainer"]{padding:0 18px 70px!important}
+.st-key-trip_nav [data-testid="stHorizontalBlock"]{grid-template-columns:1fr repeat(4,72px);gap:4px!important}
+.lake{height:230px}
+.lake-text{top:22%}
+.lake-text p{font-size:15px}
+.st-key-trip_form{margin-top:-56px;max-width:96%}
+.st-key-trip_cards [data-testid="stHorizontalBlock"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.st-key-trip_prompt [data-testid="stHorizontalBlock"]{grid-template-columns:minmax(0,1fr) 116px}
+}
+@media(max-width:620px){
+.stApp:has(.brandline) div[data-testid="stMainBlockContainer"]{padding:0 14px 64px!important}
+.st-key-trip_nav [data-testid="stHorizontalBlock"]{grid-template-columns:36px 1.12fr .86fr 1.12fr 1.12fr;margin:12px 0 15px}
+.brandline{font-size:0;gap:0;height:40px}
+.brandline svg{width:32px;height:32px}
+.st-key-trip_nav button p{font-size:14px!important}
+.lake{border-radius:17px;height:186px;background-size:cover;background-position:77% center}
+.lake:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#f8f7edec,60%,transparent 80%)}
+.lake .lake-text h1{font-size:28px;letter-spacing:-.9px}
+.lake-text p{font-size:14px;width:154px;line-height:1.55;margin-top:7px!important}
+.lake-text{top:18%;left:5.5%}
+.st-key-trip_form{display:flex;position:relative;max-width:100%;margin:-30px 0 0;padding:12px 14px 16px;gap:8px!important;border-radius:17px}
+.st-key-trip_prompt [data-testid="stHorizontalBlock"]{grid-template-columns:minmax(0,1fr) 92px;gap:6px!important}
+.st-key-trip_prompt button[kind="primary"]{padding:0 6px!important}
+.st-key-trip_prompt button p{font-size:15px}
+.st-key-trip_prompt input{font-size:16px}
+.st-key-trip_fields [data-testid="stHorizontalBlock"]{grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:10px!important}
+.st-key-trip_fields [data-testid="stColumn"]{grid-column:span 3}
+.st-key-trip_fields [data-testid="stColumn"]:nth-child(n+5){grid-column:span 2}
+.st-key-trip_fields [data-testid="stColumn"]:nth-child(5){grid-column:span 1}
+.st-key-trip_fields [data-testid="stColumn"]:nth-child(7){grid-column:span 3}
+.st-key-trip_fields input{padding-left:8px!important;padding-right:3px!important}
+.st-key-trip_pickhead [data-testid="stHorizontalBlock"]{margin:18px 0 10px}
+.trip_heading{font-size:21px}
+.st-key-trip_cards [data-testid="stHorizontalBlock"]{gap:18px 12px!important}
+.routephoto{padding:8px;border-radius:12px;aspect-ratio:1.35}
+.routename{font-size:17px;margin-top:10px}
+.st-key-trip_example{padding:16px}
+}

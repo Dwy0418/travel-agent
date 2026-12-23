@@ -1,0 +1,45 @@
+.stApp,.stApp [data-testid="stAppViewContainer"]{background:#f7f9f8!important;color:#16372e}
+.stApp .stButton>button,.stApp .stDownloadButton>button{background:white!important;color:#145344!important;border:1px solid #d5e4de!important;border-radius:10px!important;box-shadow:none!important;transform:none!important}
+.stApp .stButton>button:hover,.stApp .stDownloadButton>button:hover{background:#e8f4f0!important}
+.stApp .stButton>button[kind="primary"]{background:#087461!important;color:#fff!important}
+.stApp:not(:has(.wz-home-flag)) div[data-testid="stMainBlockContainer"]{max-width:1120px!important;padding-top:68px!important}
+.stApp .dash-card,.stApp .qy-stop,.stApp .itn-table,.stApp .ci-plan-card{box-shadow:none!important;border:1px solid #e1e9e5!important;background:#fff!important}
+.stApp .qy-name,.stApp .qy-dayhead-t,.stApp .qy-time,.stApp .dash-value,.stApp .itn-table td,.stApp .ci-plan-title{color:#143930!important}
+.stApp .qy-line,.stApp .qy-note,.stApp .dash-sub,.stApp .dash-label,.stApp .qy-dayhead-s{color:#50685f!important}
+.stApp .qy-daybadge{background:#087461!important;box-shadow:none!important}
+.stApp .trip_pair{background:white;padding:16px;border:1px solid #e5ece8;border-radius:12px}
+.stApp .trip_pair b{color:#087461;margin-right:20px}
+@media(max-width:640px){.stApp:not(:has(.wz-home-flag)) div[data-testid="stMainBlockContainer"]{padding:60px 14px!important}}
+.st-key-reroute{background:white!important;padding:20px!important;border-radius:20px!important;border-color:#dbe9e3!important}
+.st-key-reroute h4{color:#143f36!important;font-size:21px!important;padding:0!important}
+.st-key-reroute .st-key-quick_adjust button{background:#f0f7f4!important;font-size:13px!important;border:none!important;min-height:32px!important;padding:4px 12px!important;border-radius:20px!important}
+.st-key-reroute .st-key-quick_adjust button p{font-size:13px!important}
+.rvcard{border-radius:14px;padding:15px 18px;background:#eff7f3;color:#0c5d4d}
+.rvrow{display:flex;flex-wrap:wrap;gap:4px;justify-content:space-between;border-top:1px solid #d6e5de;padding:12px 0 2px;margin-top:10px;font-size:15px}
+.rvrow span,.rvrow s{font-size:14px;color:#57746a}
+.rvrow div{width:100%;font-size:16px;font-variant-numeric:tabular-nums}
+.stApp .dash-card{border-radius:17px!important}
+.stApp .dash-value,.stApp .dash-label,.stApp .dash-sub{color:#173e35!important}
+.stApp .st-key-reroute button[kind="primary"] *{color:#fff!important}
+.stApp .st-key-reroute button[kind="primary"]:hover{background:#005e50!important;color:#fff!important}
+.stApp .rvstops{display:flex;align-items:center;gap:14px;overflow-x:auto;padding:0 0 6px;scrollbar-width:thin}
+.rvstops>div{display:grid;grid-template-columns:1fr;gap:2px;position:relative;min-width:max-content;padding-right:25px}
+.rvstops>div:not(:last-child):after{content:"→";position:absolute;top:10px;right:0;color:#7a998e}
+.rvstops b{font-size:15px!important;color:#15483f!important}
+.rvstops small{font-size:13px!important;font-weight:600!important;color:#087461!important}
+.stApp .st-key-reroute h4{margin:8px 0!important;padding-top:12px!important;border-top:1px solid #e4ede8!important}
+.stApp .dash.trip_over{display:grid!important;grid-template-columns:1fr 1fr 1fr!important;gap:8px!important;border-radius:20px!important;background:linear-gradient(90deg,rgba(9,53,43,.96),rgba(8,50,40,.76) 62%,rgba(8,50,40,.58)),var(--photo) center 52%/cover!important;padding:19px 18px!important;margin:0!important}
+.stApp .dash.trip_over .dash-card{border:0!important;background:none!important;min-width:0!important;padding:5px 14px!important}
+.stApp .dash.trip_over .dash-value,.stApp .dash.trip_over .dash-label,.stApp .dash.trip_over .dash-sub{color:white!important;opacity:1!important;letter-spacing:0!important}
+.stApp .dash.trip_over .dash-value{font-size:24px!important}
+.stApp .dash.trip_over .dash-sub,.stApp .dash.trip_over .dash-label{font-size:13px!important}
+.stApp .st-key-back_actions{flex-direction:row!important;gap:10px!important}
+@media(max-width:640px){
+.stApp:not(:has(.wz-home-flag)) div[data-testid="stMainBlockContainer"]{padding:42px 12px!important}
+.stApp .dash.trip_over{padding:11px 8px!important;gap:0!important}
+.stApp .dash.trip_over .dash-card{padding:5px!important}
+.stApp .dash.trip_over .dash-value{font-size:18px!important;white-space:normal!important;overflow-wrap:anywhere}
+.stApp .dash.trip_over .dash-sub,.stApp .dash.trip_over .dash-label{font-size:11.5px!important}
+.stApp .st-key-reroute{padding:14px!important}
+.rvstops>div{padding-right:17px}
+}

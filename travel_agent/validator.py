@@ -76,27 +76,42 @@ def autofix_times(itinerary: dict[str, Any]) -> int:
     fixed = 0
     for day in itinerary.get("days") or []:
         cursor = DAY_OPEN_MIN
-        for item in day.get("items") or []:
-            if item.get("long_haul"):
-                # 跨城大交通由代码生成、时间固定，不参与平移
-                continue
+        items = day.get("items") or []
+        # 先看下一处不能移动的时间，避免将原本不冲突的条目移到车次或预约上。
+        bounds = [DAY_CLOSE_MIN] * len(items)
+        bound = DAY_CLOSE_MIN
+        for i in reversed(range(len(items))):
+            it = items[i]
+            if it.get("long_haul") or it.get("locked"):
+                t = parse_hm(it.get("start"))
+                bound = min(bound, t if t is not None else 0)
+            bounds[i] = bound
+        for i, item in enumerate(items):
             start = parse_hm(item.get("start"))
             end = parse_hm(item.get("end"))
-            default = AUTOFIX_MINUTES.get(str(item.get("type") or ""), 60)
-            if start is None:
-                start = cursor
-            if end is None or end <= start:
-                end = start + default
-            duration = end - start
-            new_start = max(start, cursor)
-            new_end = new_start + duration
-            if new_end > DAY_CLOSE_MIN:
-                cursor = max(cursor, new_end)
+            if item.get("long_haul") or item.get("locked"):
+                cursor = max(cursor, end if end is not None else DAY_CLOSE_MIN)
                 continue
-            if new_start != start or new_end != end or item.get("start") is None:
-                item["start"], item["end"] = fmt_hm(new_start), fmt_hm(new_end)
+            if item.get("type") == "transport" and not item.get("start") and not item.get("end"):
+                continue
+            default = AUTOFIX_MINUTES.get(str(item.get("type") or ""), 60)
+            begin = start if start is not None else cursor
+            duration = end - begin if end is not None and end > begin else default
+            proposed = max(begin, cursor)
+            if (start, end) != (proposed, proposed + duration):
+                windows = opening_windows(str(item.get("open_time") or ""))
+                if windows:
+                    possible = [max(a, proposed) for a,b in windows if max(a, proposed)+duration <= b]
+                    if not possible:
+                        cursor = max(cursor, end or begin)
+                        continue
+                    proposed = min(possible)
+                if proposed + duration > bounds[i]:
+                    cursor = max(cursor, end or begin)
+                    continue
+                item["start"], item["end"] = fmt_hm(proposed), fmt_hm(proposed+duration)
                 fixed += 1
-            cursor = new_end
+            cursor = proposed + duration
     return fixed
 
 
@@ -363,8 +378,10 @@ def validate(
             windows = opening_windows(item.get("open_time") or "")
             start = parse_hm(item.get("start"))
             if windows and start is not None:
-                # 落在任一分时段内、且距该时段结束还有 30 分钟以上，才算能进馆
-                ok = any(open_at <= start <= close_at - 30 for open_at, close_at in windows)
+                # 入场和离场都必须在同一开放区间内。
+                finish = parse_hm(item.get("end"))
+                ok = any(open_at <= start <= close_at - 30 and finish is not None and finish <= close_at
+                         for open_at, close_at in windows)
                 if not ok:
                     issues.append(
                         f"{label}「{name}」计划 {item.get('start')} 游览，但营业时间为 "

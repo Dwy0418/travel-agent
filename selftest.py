@@ -653,8 +653,8 @@ def test_ui_apptest() -> None:
     page = str(Path(__file__).resolve().parent / "app.py")
     # 界面用例只验证「缺 Key 时的降级行为」，与本地 .env 是否已填 Key 无关：
     # 临时清空 Key，避免自检跑去真实调用（既慢又花钱）
-    real_keys = (config.DEEPSEEK_API_KEY, config.AMAP_KEY)
-    config.DEEPSEEK_API_KEY, config.AMAP_KEY = "", ""
+    real_keys = (config.ZHIPU_API_KEY, config.AMAP_KEY)
+    config.ZHIPU_API_KEY, config.AMAP_KEY = "", ""
     try:
         page_app = AppTest.from_file(page, default_timeout=90).run()
         check("界面：首屏无异常", not page_app.exception, str([e.value for e in page_app.exception]))
@@ -677,8 +677,8 @@ def test_ui_apptest() -> None:
             mode_boxes[0].set_value("飞机").run()
             check(
                 "界面：交通方式切换后写入 session_state",
-                str(page_app.session_state.get("f_transport_mode")) == "飞机",
-                str(page_app.session_state.get("f_transport_mode")),
+                str(page_app.session_state["f_transport_mode"]) == "飞机",
+                str(page_app.session_state["f_transport_mode"]),
             )
             next(
                 box for box in page_app.selectbox if str(box.label) == "交通方式"
@@ -700,7 +700,7 @@ def test_ui_apptest() -> None:
             f"exception={page_app.exception} error={[e.value for e in page_app.error]}",
         )
     finally:
-        config.DEEPSEEK_API_KEY, config.AMAP_KEY = real_keys
+        config.ZHIPU_API_KEY, config.AMAP_KEY = real_keys
 
     cons = constraints()
     result = {

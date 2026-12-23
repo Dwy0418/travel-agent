@@ -1,4 +1,4 @@
-"""工具 Schema（DeepSeek strict 模式）+ 参数 pydantic 校验 + 行程结构定义。"""
+"""工具 Schema（函数调用）+ 参数 pydantic 校验 + 行程结构定义。"""
 from __future__ import annotations
 
 import json

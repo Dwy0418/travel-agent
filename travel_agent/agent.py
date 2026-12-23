@@ -44,7 +44,7 @@ SYSTEM_PROMPT = """你是专业的国内旅行规划师，严格遵守以下规�
 14. 付费项目必须写真实单价，禁止用 0 敷衍：打车 / 网约车按里程估 10-30 元/段，正餐按 20-80 元/人，
     门票按实际票价填写。只有确实免费的项目（公园、步道、免费展馆、酒店含早）才填 0；
     安排了打车、正餐、收费景点却写 0 / 免费，会被校验打回重写。
-15. 首日与末日必须给大交通留时间：首日只排到达后的半天（最多 2 个景点、游览不超过 3 小时），
+15. 仅在明确跨城出游时，首日与末日要给大交通留时间：首日只排到达后的半天（最多 2 个景点、游览不超过 3 小时），
     末日只排返程前的半天（最多 2 个景点），返程后不再排景点；中间日正常安排。
     跨城去程/回程条目由代码统一生成并标注「估算」，你不要自行添加跨城大交通，也不要编造机票/高铁票价。
 16. 出发城市与目的地城市相同（「北京市」与「北京」算同一座城）时，禁止生成任何「去程 / 返程 / 大交通 / 高铁 / 动车 / 机票」
@@ -253,6 +253,9 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     nat = natural.extract_all(request)
 
     # 冲突规则：原话写明的天数 / 人数 / 预算优先于下拉框，与前端填写口径一致。
+    # 首页已用自然语言填好控件。用户二次修订控件后，原句不能再覆盖它们。
+    if raw.get("confirmed"):
+        nat.update(days=None, people=None, budget=None, per_person=None)
     days = int(nat["days"] or raw.get("days") or 1)
     if not 1 <= days <= 10:
         raise AgentError("行程天数需在 1-10 天之间")
@@ -372,6 +375,8 @@ def constraint_lines(c: dict[str, Any]) -> str:
         "（最多 2 个景点、游览不超过 3 小时），末日返程前只排半天（最多 2 个景点）；"
         "去程/回程条目由代码统一生成，你不要自行添加跨城大交通，也不要写机票/高铁票价",
     ]
+    if not c.get("origin") or _same_city_name(c.get("origin"), c.get("city")):
+        lines[-1] = "- 只规划市内交通，首末日都按整天安排，不计往返大交通费用。"
     if c.get("origin"):
         lines.insert(0, f"- 出发地：{c['origin']}")
     else:
@@ -558,7 +563,7 @@ class TravelAgent:
             raw_args = {}
         if name == "get_weather" and self.state.get("weather_unavailable"):
             # 预取已确认天气接口不可用：别再让同一份行程等第二次超时
-            return {"success": False, "error": "天气接口暂不可用，按晴天规划"}
+            return {"success": False, "error": "天气接口暂不可用，天气待核实，请为室外活动保留备选"}
         valid, err = schemas.validate_args(name, raw_args)
         if valid is None:
             result = {"success": False, "error": err or "参数非法"}
@@ -769,6 +774,7 @@ class TravelAgent:
         return (
             "【用户需求（大致想法原文）】\n"
             f"{request or '按默认偏好规划'}\n\n"
+            "用户确认后的城市、天数、人数、日期和预算优先于原句。\n"
             "【从大致想法提取的约束（必须执行，不能只把原话抄一遍）】\n"
             f"- 同行人：{'、'.join(c.get('companions') or []) or '无'}\n"
             f"- 偏好：{c.get('preferences') or '无'}\n"
@@ -963,7 +969,7 @@ class TravelAgent:
         self.state["prefetch"] = {"weather": weather, "pois": pois}
         if self.state.get("weather_unavailable"):
             self._trace(
-                f"{self._rp()}天气接口本次不可用，已跳过重复查询，按晴天安排",
+                f"{self._rp()}天气接口本次不可用，已跳过重复查询，天气待核实",
                 "prepare",
             )
         hits = sum(len(items) for items in pois.values())
@@ -997,7 +1003,7 @@ class TravelAgent:
         if self.state.get("weather_unavailable"):
             lines.append(
                 "天气：接口本次不可用（代码已尝试），不要再调用 get_weather；"
-                "按常规天气安排，户外项目顺手留一个室内备选即可。"
+                "请将天气标为待核实，不能虚构温度或天气，户外项目提供室内备选。"
             )
 
         pois = data.get("pois") or {}
@@ -1077,9 +1083,11 @@ class TravelAgent:
             tool_calls = message.get("tool_calls") or []
 
             if tool_calls:
-                messages.append(
-                    {"role": "assistant", "content": message.get("content") or "", "tool_calls": tool_calls}
-                )
+                turn = {"role": "assistant", "content": message.get("content") or "", "tool_calls": tool_calls}
+                # 服务端要求多轮工具调用携带的上下文只在这一轮请求链内使用。
+                if message.get("reasoning_content"):
+                    turn["reasoning_content"] = message["reasoning_content"]
+                messages.append(turn)
                 names = [zh_labels.tool_name((call.get("function") or {}).get("name")) for call in tool_calls]
                 self._trace(
                     f"{self._rp()}模型决策：调用 {len(tool_calls)} 个工具（{'、'.join(names)}）",
@@ -1207,11 +1215,14 @@ class TravelAgent:
             itinerary = self.state.get("itinerary_draft") or {}
         # 实拍图只从真实 POI 缓存里取，按地点名精确匹配；没有就留空
         self._attach_poi_photos(itinerary)
+        if self.state.get("weather_unavailable"):
+            for day in itinerary.get("days", []):
+                day["weather_note"] = "天气待核实"
         # 小贴士里的金额是模型自己算的，和明细必然对不上：只留文字建议，金额一律删掉
         itinerary["tips"] = _merge_tags(
             _sanitize_tips(itinerary.get("tips") or []), _reservation_tips(itinerary)
         )
-        status = "ok" if (itinerary and not issues) else ("max_iterations" if itinerary else "failed")
+        status = ("max_iterations" if issues else "ok") if itinerary.get("days") else "failed"
 
         # 跨城去程/回程由代码统一生成：写进首末日明细，价格按公开区间估算并标注「估算」。
         origin_coord = (
@@ -1290,7 +1301,7 @@ class TravelAgent:
     # ------------------------------------------------------------------ #
     # 两段式：先出大纲（3-5 秒），再复用同一份缓存跑完整规划
     # ------------------------------------------------------------------ #
-    OUTLINE_SYSTEM = "你是行程大纲助手。只输出 JSON，不调用工具，不写解释。"
+
 
     def run_two_stage(
         self,
@@ -1298,46 +1309,30 @@ class TravelAgent:
         constraints: dict[str, Any],
         on_outline: Callable[[dict[str, Any] | None], None] | None = None,
     ) -> dict[str, Any]:
-        """先给大纲回调，再返回完整结果。
-
-        大纲与完整规划共用同一次城市定位和天气/景点预取（self.state），
-        所以第二阶段不会再等一遍天气；失败也不阻断，直接按原流程出完整结果。
-        两条线并行跑：大纲单独一次轻量请求（约 3 秒），让它和完整规划同时开始，
-        终稿不必再等大纲那 3 秒。
-        """
+        """优先展示预取景点的参考顺序。预览不另发模型请求，也不会阻塞终稿。"""
         started = time.time()
         c = self._setup(request, constraints)
-        outline: dict[str, Any] | None = None
-        worker = concurrent.futures.ThreadPoolExecutor(max_workers=2)
-        try:
-            outline_task = worker.submit(self._build_outline, c, started)
-            plan_task = worker.submit(self._plan_loop, c, started)
+        self._check_cancelled()
+        if on_outline is not None:
             try:
-                outline = outline_task.result()
-            except Exception as exc:  # noqa: BLE001 - 大纲失败不能让整次规划失败
-                self._trace("大纲生成失败，直接进入完整规划", "prepare", detail=str(exc))
-            self.state["outline_seconds"] = round(time.time() - started, 1)
-            if on_outline is not None:
-                try:
+                outline = self._build_outline(c, started)
+                if outline:
+                    self.state["outline_seconds"] = round(time.time()-started, 2)
                     on_outline(outline)
-                except Exception:  # noqa: BLE001 - UI 回调异常不影响规划
-                    _detail_logger.exception("outline_callback_failed")
-            self._check_cancelled()
-            result = plan_task.result()
-        finally:
-            worker.shutdown(wait=False)
+            except Exception:
+                _detail_logger.exception("outline_callback_failed")
+        self._check_cancelled()
+        result = self._plan_loop(c,started)
         result["outline_seconds"] = self.state.get("outline_seconds")
         return result
 
     def _build_outline(self, c: dict[str, Any], started: float) -> dict[str, Any] | None:
-        days = self._parse_outline(self._outline_reply(c), c)
-        if not days:
-            days = self._fallback_outline(c)
+        days = self._fallback_outline(c)
         if not days:
             return None
         itinerary = {
             "city": c["city"],
-            "summary": "AI 已给出每日框架，路况、预算与校验正在后台补全。",
+            "summary": "根据已查到的地点生成的预览。具体时间与费用以终稿为准。",
             "days": days,
             "tips": [],
         }
@@ -1358,115 +1353,6 @@ class TravelAgent:
             "markdown": "",
         }
 
-    def _outline_reply(self, c: dict[str, Any]) -> str:
-        """一次不带工具的轻量请求：只要每天点位 + 时间，输出约 150 token。"""
-        user = (
-            f"{self._prefetch_block(c)}\n\n"
-            f"请为「{c['city']}」{c['days']} 天行程只输出大纲 JSON。\n"
-            "要求：每天 2 个景点；坐标必须取自上面的候选，不要编造；"
-            "只保留 name/start/end/lng/lat 五个字段，不要 note、花费、交通、天气。\n"
-            '格式：{"days":[{"day":1,"date":"YYYY-MM-DD","items":['
-            '{"name":"景点","start":"09:30","end":"11:30","lng":116.1,"lat":24.3}]}]}'
-        )
-        try:
-            message, usage = self._chat(
-                [
-                    {"role": "system", "content": self.OUTLINE_SYSTEM},
-                    {"role": "user", "content": user},
-                ],
-                tools=None,
-                max_tokens=700,
-            )
-        except llm.LLMError as exc:
-            raise AgentError(str(exc)) from exc
-        if usage:
-            self.state.setdefault("outline_usage", usage)
-        return str(message.get("content") or "")
-
-    @staticmethod
-    def _outline_time(value: Any, fallback: str) -> str:
-        text = str(value or "")
-        match = re.search(r"(\d{1,2})\s*[:：]\s*(\d{2})", text)
-        if not match:
-            return fallback
-        hour, minute = int(match.group(1)), int(match.group(2))
-        if not (0 <= hour <= 23 and 0 <= minute <= 59):
-            return fallback
-        return f"{hour:02d}:{minute:02d}"
-
-    def _parse_outline(self, text: str, c: dict[str, Any]) -> list[dict[str, Any]]:
-        """宽松解析模型大纲；坐标优先用候选清单里的真值，防止模型编坐标。"""
-        raw = str(text or "").strip()
-        fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, re.S)
-        candidate = fenced.group(1) if fenced else raw
-        if "{" in candidate and "}" in candidate:
-            candidate = candidate[candidate.find("{") : candidate.rfind("}") + 1]
-        try:
-            data = json.loads(candidate)
-        except (json.JSONDecodeError, TypeError):
-            return []
-
-        known: dict[str, tuple[float, float]] = {}
-        for items in (self.state.get("prefetch") or {}).get("pois", {}).values():
-            for poi in items:
-                lng, lat = self._num(poi.get("lng")), self._num(poi.get("lat"))
-                if poi.get("name") and lng is not None and lat is not None:
-                    known[str(poi["name"])] = (lng, lat)
-
-        start = c.get("start_date")
-        try:
-            start_date = date.fromisoformat(str(start)) if start else date.today()
-        except ValueError:
-            start_date = date.today()
-
-        days: list[dict[str, Any]] = []
-        for index, raw_day in enumerate((data.get("days") or [])[: int(c["days"])], 1):
-            entries = raw_day.get("items") or raw_day.get("pois") or []
-            items: list[dict[str, Any]] = []
-            for slot, entry in enumerate(entries[:3]):
-                name = str(entry.get("name") or "").strip()
-                if not name:
-                    continue
-                lng, lat = known.get(name, (None, None))
-                if lng is None:
-                    lng, lat = self._num(entry.get("lng")), self._num(entry.get("lat"))
-                if lng is None or lat is None:
-                    continue
-                if not (73 <= lng <= 136 and 3 <= lat <= 54):
-                    continue
-                fallback_start = "09:30" if slot == 0 else "14:00"
-                fallback_end = "11:30" if slot == 0 else "16:00"
-                items.append(
-                    {
-                        "type": "attraction",
-                        "name": name,
-                        "start": self._outline_time(entry.get("start"), fallback_start),
-                        "end": self._outline_time(entry.get("end"), fallback_end),
-                        "lng": lng,
-                        "lat": lat,
-                        "cost": 0,
-                        "transport": "walking" if slot == 0 else "driving",
-                        "walk_km": 0,
-                        "note": "",
-                        "open_time": "",
-                        "photos": [],
-                    }
-                )
-            if not items:
-                continue
-            day_date = str(raw_day.get("date") or "")
-            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day_date):
-                day_date = (start_date + timedelta(days=index - 1)).isoformat()
-            days.append(
-                {
-                    "day": index,
-                    "date": day_date,
-                    "weather_note": self._outline_weather(day_date),
-                    "items": items,
-                }
-            )
-        return days
-
     def _outline_weather(self, day_date: str) -> str:
         for row in (self.state.get("prefetch") or {}).get("weather") or []:
             if str(row.get("date")) != day_date:
@@ -1479,10 +1365,13 @@ class TravelAgent:
         return ""
 
     def _fallback_outline(self, c: dict[str, Any]) -> list[dict[str, Any]]:
-        """模型大纲不可用时，用预取到的真实 POI 直接排一个两段式骨架。"""
+        """用预取的候选地点做临时分组，同一天优先邻近地点，不声称已验证通勤时间。"""
         pois: list[dict[str, Any]] = []
         seen: set[str] = set()
-        for items in (self.state.get("prefetch") or {}).get("pois", {}).values():
+        pools = (self.state.get("prefetch") or {}).get("pois", {})
+        for kw, items in pools.items():
+            if kw in {"美食", "酒店"}:
+                continue
             for poi in items:
                 name = str(poi.get("name") or "")
                 if not name or name in seen:
@@ -1500,14 +1389,34 @@ class TravelAgent:
         except ValueError:
             start_date = date.today()
         days: list[dict[str, Any]] = []
-        cursor = 0
         for index in range(int(c["days"])):
             items: list[dict[str, Any]] = []
-            for begin, end, transport in slots:
-                if cursor >= len(pois):
-                    break
-                poi = pois[cursor]
-                cursor += 1
+            cross = bool(c.get("origin")) and not _same_city_name(c["origin"],c["city"])
+            subset = slots
+            if cross and int(c["days"]) > 1:
+                if index == 0:
+                    subset = slots[1:]
+                elif index == int(c["days"])-1:
+                    subset = slots[:1]
+            for begin, end, transport in subset:
+                candidates = []
+                for i, candidate in enumerate(pois):
+                    hours = str(candidate.get("open_time") or "")
+                    windows = validator.opening_windows(hours)
+                    if windows and not any(a <= validator.parse_hm(begin) and validator.parse_hm(end) <= b for a,b in windows):
+                        continue
+                    if (start_date+timedelta(days=index)).weekday() in validator.closed_weekdays(hours):
+                        continue
+                    indoor = validator.is_indoor(candidate)
+                    if c.get("no_mountain") and any(k in candidate["name"] for k in ("山","峰","岭")):
+                        continue
+                    prev = items[-1] if items else c
+                    distance = long_haul.haversine_km((prev.get("lng"),prev.get("lat")) if prev.get("lng") is not None and prev.get("lat") is not None else None,
+                                                     (self._num(candidate["lng"]), self._num(candidate["lat"])))
+                    candidates.append((bool(c.get("indoor") and not indoor), distance or 0., i))
+                if not candidates:
+                    continue
+                poi = pois.pop(min(candidates)[2])
                 items.append(
                     {
                         "type": "attraction",
@@ -1525,7 +1434,7 @@ class TravelAgent:
                     }
                 )
             if not items:
-                break
+                continue
             day_date = (start_date + timedelta(days=index)).isoformat()
             days.append(
                 {
@@ -1631,7 +1540,9 @@ def render_markdown(result: dict[str, Any]) -> str:
         "",
         "---",
         "",
-        f"数据来源：{config.LLM_LABEL}（决策）· 高德地图（地理编码 / 地点检索 / 路径规划）· "
-        "Open-Meteo（天气）· 预算与耗时由代码计算。",
+        ("市内草稿由智谱建议地点，未查询地图或天气。" if result.get("draft") else
+         "离线样例，未查询地图或天气。" if result.get("example") else
+         f"数据来源：{config.LLM_LABEL}（决策）· 高德地图（地理编码 / 地点检索 / 路径规划）· "
+         "Open-Meteo（天气）· 预算与耗时由代码计算。"),
     ]
     return "\n".join(lines)

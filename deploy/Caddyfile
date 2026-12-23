@@ -1,0 +1,8 @@
+{$TRAVEL_DOMAIN} {
+    basic_auth {
+        traveler {$TRAVEL_PASSWORD_HASH}
+    }
+    reverse_proxy planner:8501 {
+        header_up -Authorization
+    }
+}

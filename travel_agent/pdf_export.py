@@ -335,7 +335,7 @@ def _timeline_table(pdf: _ItineraryPDF, day: dict[str, Any]) -> None:
                 _clean(item.get("name")) or "—",
                 activity,
                 zh_labels.transport(item.get("transport")) or "—",
-                _money(cost),
+                _money(cost,free="待核实" if item.get("draft_price") else "免费"),
             ]
         )
     if not rows:

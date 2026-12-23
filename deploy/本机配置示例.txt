@@ -1,0 +1,4 @@
+LLM_PROVIDER=zhipu
+AMAP_KEY=
+ZHIPU_API_KEY=
+ZHIPU_MODEL=glm-5.3-flash

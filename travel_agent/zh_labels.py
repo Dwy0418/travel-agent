@@ -52,13 +52,14 @@ BUDGET_LABELS: dict[str, str] = {
 #: 规划状态
 STATUS_LABELS: dict[str, str] = {
     "ok": "通过",
+    "draft": "市内草稿",
     "max_iterations": "已达迭代上限",
     "failed": "规划失败",
 }
 
 #: 缺少密钥时页面显示的中文名（环境变量名只在配置文件里出现）
 KEY_LABELS: dict[str, str] = {
-    "DEEPSEEK_API_KEY": "DeepSeek 接口密钥",
+    "ZHIPU_API_KEY": "智谱接口密钥",
     "AMAP_KEY": "高德地图密钥",
 }
 
