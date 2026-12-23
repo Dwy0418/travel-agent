@@ -289,13 +289,14 @@ def validate(
                     f"{label}「{item.get('name')}」缺少经纬度，请用「地点检索」返回的真实坐标补全，禁止编造"
                 )
 
-        # 天气校验
-        if day_weather and not day_weather.get("is_outdoor_ok", True):
+        # 天气校验：只有明确「不适合户外」才拦；数据缺失（None）不拦，也不当作晴天。
+        if day_weather and day_weather.get("is_outdoor_ok") is False:
             rain = day_weather.get("rain_prob")
             for item in [i for i in attractions if not is_indoor(i)]:
+                prob = f"降水概率 {rain:.0f}%" if isinstance(rain, (int, float)) else "预报有雨"
                 issues.append(
-                    f"{label}（{current}）安排了户外景点「{item.get('name')}」，但当天降水概率 "
-                    f"{rain}%，户外景点不适宜，请换到晴天或改成室内景点"
+                    f"{label}（{current}）安排了户外景点「{item.get('name')}」，但当天 {prob}，"
+                    f"户外景点不适宜，请换到晴天或改成室内景点"
                     f"（室内候选不够时，先用「地点检索」搜「博物馆」「美术馆」「展览馆」「科技馆」"
                     f"「商场」等关键词补充；不要靠重复同一两个室内景点凑数）"
                 )

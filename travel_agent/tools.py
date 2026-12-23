@@ -195,8 +195,17 @@ def search_poi(city: str, keyword: str, count: int = 5) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # 2.3 get_weather（Open-Meteo，WGS-84 区域级数据，无需坐标转换）
 # --------------------------------------------------------------------------- #
+def _at(seq: Any, idx: int) -> Any:
+    """数组取值；缺项或非列表一律给 None，绝不拿 0 冒充「没下雨」。"""
+    return seq[idx] if isinstance(seq, list) and idx < len(seq) else None
+
+
 def get_weather(lng: float, lat: float, days: int = 3) -> dict[str, Any]:
-    """查坐标未来 N 天天气；失败时默认按晴天规划（校验层会跳过天气校验）。"""
+    """查坐标未来 N 天日预报。查不到就说查不到：未知天气一律 unknown，不许当晴天。
+
+    单行字段含义：rain_prob / weathercode 缺失为 None；is_rainy、is_outdoor_ok 三态
+    （True 有雨判断依据 / False / None 数据不足）。只有日预报，不能证明某个小时下雨。
+    """
     try:
         days = max(1, min(int(days or 3), 16))
         data = _get_json(
@@ -212,28 +221,46 @@ def get_weather(lng: float, lat: float, days: int = 3) -> dict[str, Any]:
             timeout=config.WEATHER_TIMEOUT,
             retries=config.WEATHER_RETRIES,
         )
-        daily = data.get("daily") or {}
-        dates = daily.get("time") or []
+        daily = data.get("daily") if isinstance(data.get("daily"), dict) else {}
+        dates = daily.get("time") if isinstance(daily.get("time"), list) else []
         result: list[dict[str, Any]] = []
         for idx, day in enumerate(dates):
-            code = int(_to_float((daily.get("weathercode") or [])[idx], 0) or 0)
-            prob = int(_to_float((daily.get("precipitation_probability_max") or [])[idx], 0) or 0)
+            if not day:
+                continue
+            code_f = _to_float(_at(daily.get("weathercode"), idx))
+            prob_f = _to_float(_at(daily.get("precipitation_probability_max"), idx))
+            if prob_f is not None:
+                prob_f = max(0.0, min(100.0, prob_f))  # 越界值按边界收口，不放大成 120%
+            known = code_f is not None or prob_f is not None
+            wet = (code_f is not None and code_f >= 51) or (
+                prob_f is not None and prob_f >= config.RAIN_PROB_THRESHOLD
+            )
             result.append(
                 {
-                    "date": day,
-                    "max_temp": _to_float((daily.get("temperature_2m_max") or [])[idx]),
-                    "min_temp": _to_float((daily.get("temperature_2m_min") or [])[idx]),
-                    "rain_prob": prob,
-                    "weathercode": code,
-                    "is_rainy": code >= 51,  # >=51 为小雨及以上
-                    "is_outdoor_ok": prob < config.RAIN_PROB_THRESHOLD,
+                    "date": str(day),
+                    "max_temp": _to_float(_at(daily.get("temperature_2m_max"), idx)),
+                    "min_temp": _to_float(_at(daily.get("temperature_2m_min"), idx)),
+                    "rain_prob": prob_f,
+                    "weathercode": int(code_f) if code_f is not None else None,
+                    "is_rainy": wet if known else None,
+                    "is_outdoor_ok": (not wet) if known else None,
+                    "known": known,
                 }
             )
         if not result:
             raise ToolError("天气数据为空")
-        return {"success": True, "days": result, "timezone": data.get("timezone", "Asia/Shanghai")}
-    except Exception:  # noqa: BLE001
-        return {"success": False, "error": "天气查询失败，默认按晴天规划"}
+        return {
+            "success": True,
+            "status": "ok",
+            "days": result,
+            "timezone": data.get("timezone", "Asia/Shanghai"),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "success": False,
+            "status": "unavailable",
+            "error": f"天气未查到（{type(exc).__name__}）。这不等于晴天，出行前请自行确认。",
+        }
 
 
 # --------------------------------------------------------------------------- #
@@ -369,23 +396,54 @@ def summarize_cost(itinerary: dict[str, Any]) -> dict[str, Any]:
 
     顶部预算条、预算卡片、详情页、PDF 全都只读这个结果，不存在第二套数字。
     条目带了 budget_item 就按它归桶，否则按 type 归桶，无法归类的进 other。
+    价格分四态：免费 / 已确认 / 估算 / 未核实；cost 为空或标注未核实的条目
+    不并进合计（避免把未知价当 0 元），分别列在 free_items / estimated_items /
+    verify_items / unknown_items，界面必须把「已知小计」和缺失项分开写。
     """
     sums = {"ticket": 0.0, "transport": 0.0, "food": 0.0, "hotel": 0.0, "other": 0.0}
     count = 0
+    free_items: list[str] = []
+    estimated_items: list[str] = []
+    verify_items: list[str] = []
+    unknown_items: list[str] = []
     for _day_index, _day, item in iter_cost_items(itinerary):
-        cost = _to_float(item.get("cost"), 0.0) or 0.0
+        name = str(item.get("name") or "未命名项")
+        basis = str(item.get("cost_basis") or "").strip().lower()
+        note = str(item.get("note") or "")
+        cost = _to_float(item.get("cost"), None)
+        unsure = basis in ("unknown", "未核实", "待核实") or any(
+            word in note for word in ("票价未核实", "价格未核实", "价格未知")
+        )
+        if cost is None:
+            unknown_items.append(name)
+            continue
         if cost <= 0:
+            if basis in ("free", "免费") or "免费" in note or "免费" in name:
+                free_items.append(name)
             continue
         kind = str(item.get("budget_item") or item.get("type") or "attraction").strip().lower()
         bucket = _COST_BUCKETS.get(kind, "other")
         sums[bucket] = round(sums[bucket] + cost, 1)
         count += 1
+        if unsure:
+            verify_items.append(name)
+        elif basis in ("estimated", "估价", "估算") or any(
+            word in note for word in ("经济标准", "估算", "参考价")
+        ):
+            estimated_items.append(name)
+    total = round(sum(sums.values()), 1)
     return {
         "success": True,
-        "total": round(sum(sums.values()), 1),
+        "total": total,
+        "known_total": total,
         "breakdown": {key: value for key, value in sums.items() if value},
         "items_count": count,
         "source": "items",
+        "free_items": free_items,
+        "estimated_items": estimated_items,
+        "verify_items": verify_items,
+        "unknown_items": unknown_items,
+        "missing_count": len(unknown_items) + len(verify_items),
     }
 
 

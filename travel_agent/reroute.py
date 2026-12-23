@@ -103,6 +103,17 @@ def weather_for(constraints, day, days_count: int, fetch: Callable | None = None
             prob = float(prob) if prob is not None else None
         except (TypeError, ValueError):
             prob = None
+        known = row.get("known")
+        if known is None:
+            known = prob is not None or row.get("is_rainy") is not None
+        if not known:  # 有这一天但没有可用数值：说未核实，不替天气下结论
+            return {
+                "status": "unknown",
+                "date": str(date_),
+                "rainy": None,
+                "rain_prob": None,
+                "note": f"{date_} 的天气数据缺失，未核实是否下雨",
+            }
         rainy = bool(row.get("is_rainy")) or (prob is not None and prob >= 60)
         note = (
             f"{date_} 日预报有雨（降水概率 {prob:.0f}%），具体时段未核实"

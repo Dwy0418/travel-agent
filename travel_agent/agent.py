@@ -992,9 +992,16 @@ class TravelAgent:
             day = weather.get(key)
             if not day:
                 continue
-            flag = "适宜户外" if day.get("is_outdoor_ok") else "不宜户外（优先排室内）"
+            ok = day.get("is_outdoor_ok")
+            flag = (
+                "适宜户外" if ok is True
+                else "不宜户外（优先排室内）" if ok is False
+                else "天气数据缺失，未核实能否户外"
+            )
+            prob = day.get("rain_prob")
+            prob_text = f"{prob:.0f}%" if isinstance(prob, (int, float)) else "未知"
             lines.append(
-                f"- 第{index + 1}天 {key}：降水概率 {day.get('rain_prob')}%，"
+                f"- 第{index + 1}天 {key}：降水概率 {prob_text}，"
                 f"{day.get('min_temp')}~{day.get('max_temp')}℃，{flag}"
             )
         if lines:

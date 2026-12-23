@@ -69,9 +69,12 @@ def check_weather(lng: float, lat: float) -> None:
     ok = check("天气接口可用（Open-Meteo）", weather.get("success") is True, str(weather.get("error", "")))
     if ok:
         for day in weather.get("days", [])[:3]:
+            prob = day.get("rain_prob")
+            prob_text = f"{prob:.0f}%" if isinstance(prob, (int, float)) else "未知"
+            outdoor = {True: "可行", False: "不宜"}.get(day.get("is_outdoor_ok"), "未核实")
             print(
-                f"  {day['date']} 降水概率 {day['rain_prob']}% "
-                f"{day['min_temp']}~{day['max_temp']}℃ 户外{'可行' if day['is_outdoor_ok'] else '不宜'}"
+                f"  {day['date']} 降水概率 {prob_text} "
+                f"{day['min_temp']}~{day['max_temp']}℃ 户外{outdoor}"
             )
 
 

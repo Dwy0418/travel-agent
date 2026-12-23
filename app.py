@@ -23,7 +23,7 @@ from urllib.parse import quote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import changes_ui, draft, agent, config, long_haul, natural, pdf_export, regions, tools, zh_labels, studio, validator, revisions, reroute
+from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, pdf_export, regions, tools, zh_labels, studio, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -8758,83 +8758,11 @@ def render_dashboard(result: dict[str, Any], itinerary: dict[str, Any], days: li
 
 
 # ---------------------------------------------------------------------------
-# 一键极限压缩预算：就地替换，不重新调用模型（第 3 部分 · 第 2 步）
+# 一键极限压缩预算：逻辑在 travel_agent/budget.py，这里只留入口
 # ---------------------------------------------------------------------------
-#: 经济标准单价（估算口径，不是实时查询到的价格）
-ECON_HOTEL_PER_PERSON_NIGHT = 60.0   # 青年旅舍 / 床位，每人每晚
-ECON_FOOD_PER_PERSON_MEAL = 25.0     # 简餐 / 快餐，每人每餐
-
-#: 名称里代表「高价住宿」的词，压缩时去掉，只留地名或品牌主干
-_HOTEL_TYPE_WORDS = (
-    "度假酒店", "大酒店", "酒店", "宾馆", "饭店", "旅馆", "招待所",
-    "度假村", "民宿", "客栈", "公寓", "套房", "山庄",
-)
-#: 名称里代表「正餐馆子」的词
-_FOOD_TYPE_WORDS = (
-    "餐厅", "食府", "菜馆", "酒楼", "饭店", "饭馆", "料理", "烤肉",
-    "火锅", "烧烤", "小吃店", "美食城", "大排档", "私房菜",
-)
-
-_ECON_TAG = "（已按经济标准压缩，金额为估算）"
-
-
-def _econ_base(old: str, drop_words: tuple, fallback: str) -> str:
-    """去掉名称里的类型词，保留地名 / 品牌主干；空了就用 fallback。"""
-    base = str(old or "").strip()
-    for word in drop_words:
-        base = base.replace(word, "")
-    base = base.strip(" ·-—/、,，()（）【】[]")
-    return base or fallback
-
-
-def _econ_hotel_name(old: str, city: str) -> str:
-    """住宿换成青年旅舍床位；已经是青旅 / 床位的只补个「（床位）」。"""
-    text = str(old or "").strip()
-    if "青年旅舍" in text or "青旅" in text or "床位" in text:
-        return text if "床位" in text else text + "（床位）"
-    return _econ_base(text, _HOTEL_TYPE_WORDS, city or "市区") + "青年旅舍（床位）"
-
-
-def _econ_food_name(old: str) -> str:
-    """餐饮换成简餐；已经是简餐 / 快餐 / 小吃的原样保留。"""
-    text = str(old or "").strip()
-    if "简餐" in text or "快餐" in text or "小吃" in text or "食堂" in text or "便利店" in text:
-        return text
-    return _econ_base(text, _FOOD_TYPE_WORDS, "本地小吃") + "（简餐）"
-
-
-def _mark_econ(item: dict[str, Any]) -> None:
-    """在备注里标出这条是经济标准估算价，不是实时查到的价格。"""
-    note = str(item.get("note") or "").strip()
-    if "经济标准" not in note:
-        item["note"] = (note + " " if note else "") + _ECON_TAG
-
-
 def _apply_extreme_budget(result: dict[str, Any]) -> int:
-    """就地压缩：住宿换青旅 / 床位、餐饮换简餐，按经济标准重算花费，不调模型。
-
-    只改行程条目本身（名称 / 单次花费 / 备注），预算总额交给结果页里
-    同一套 summarize_cost + apply_cap 重算，保证顶部、预算卡、表格、PDF 口径一致。
-    返回被调整的条目数。
-    """
-    constraints = result.get("constraints") or {}
-    itinerary = result.get("itinerary") or {}
-    people = max(1, int(constraints.get("people") or 1))
-    city = str(itinerary.get("city") or constraints.get("city") or "").strip()
-    changed = 0
-    for _day_index, _day, item in tools.iter_cost_items(itinerary):
-        kind = str(item.get("budget_item") or item.get("type") or "").strip().lower()
-        if kind == "hotel":
-            item["name"] = _econ_hotel_name(item.get("name"), city)
-            item["cost"] = round(ECON_HOTEL_PER_PERSON_NIGHT * people, 1)
-        elif kind in ("food", "meal"):
-            item["name"] = _econ_food_name(item.get("name"))
-            item["cost"] = round(ECON_FOOD_PER_PERSON_MEAL * people, 1)
-        else:
-            continue
-        _mark_econ(item)
-        changed += 1
-    return changed
+    """就地压缩住宿与餐饮花费（不换商家、不调模型），返回被调整的条目数。"""
+    return budget.squeeze(result)
 
 
 def render_budget(budget: dict[str, Any], cap: float) -> None:
@@ -8874,6 +8802,20 @@ def render_budget(budget: dict[str, Any], cap: float) -> None:
             )
         if rows:
             st.markdown("<div class='dash-card'>" + "".join(rows) + "</div>", unsafe_allow_html=True)
+
+    # 金额四态分开写：已知小计 / 估算 / 待核实 / 未计入，避免把未知价当 0 元。
+    notes: list[str] = []
+    estimated = budget.get("estimated_items") or []
+    verify = budget.get("verify_items") or []
+    unknown = budget.get("unknown_items") or []
+    if estimated:
+        notes.append(f"估算价 {len(estimated)} 项（{'、'.join(estimated[:3])}{' 等' if len(estimated) > 3 else ''}）")
+    if verify:
+        notes.append(f"待核实 {len(verify)} 项（{'、'.join(verify[:3])}{' 等' if len(verify) > 3 else ''}）")
+    if unknown:
+        notes.append(f"价格未知、未计入 {len(unknown)} 项（{'、'.join(unknown[:3])}{' 等' if len(unknown) > 3 else ''}）")
+    if notes:
+        st.caption(f"以上 ¥{total:,.0f} 是已知部分：" + "；".join(notes) + "。价格未知时不能承诺不超预算。")
 
 
 def render_ai_bubble(itinerary: dict[str, Any], c: dict[str, Any]) -> None:
