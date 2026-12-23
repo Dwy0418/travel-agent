@@ -1,0 +1,267 @@
+"""本地行程与偏好存储：按版本号存 JSON，写入失败不破坏上一份可读存档。
+
+个人数据放在用户目录（可用环境变量 TRAVEL_AGENT_DATA 改），不进项目源码与交付包。
+只读写自己定义的 JSON 结构，不执行文件里的任何代码。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+import uuid
+from copy import deepcopy
+from pathlib import Path
+
+VERSION = 1
+MAX_FILE_BYTES = 4 * 1024 * 1024
+MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
+
+#: 分享副本里一律抹掉的字段：私人备注、住址、票务与实时位置
+PRIVATE_KEYS = ("note", "notes", "remark", "address", "home", "hotel_address",
+                "ticket_no", "order_no", "phone", "lng", "lat", "loc")
+#: 行程里必须保留的可核对信息，导入时缺了就拒收
+REQUIRED_DAY_KEYS = ("day", "items")
+
+
+def data_dir() -> Path:
+    """个人数据目录：默认用户目录下的 .travel-agent，可用 TRAVEL_AGENT_DATA 覆盖。"""
+    raw = os.environ.get("TRAVEL_AGENT_DATA") or ""
+    root = Path(raw) if raw else Path.home() / ".travel-agent"
+    return root
+
+
+def _path(name: str) -> Path:
+    return data_dir() / name
+
+
+def _read(name: str) -> dict:
+    """读存档；文件坏了返回空结构，不抛异常，也不清掉坏文件（留给用户排查）。"""
+    path = _path(name)
+    try:
+        if not path.exists() or path.stat().st_size > MAX_FILE_BYTES:
+            return {}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(name: str, data: dict) -> tuple[bool, str]:
+    """原子写：先写临时文件再替换，失败时上一份存档仍然可读。"""
+    root = data_dir()
+    path = root / name
+    tmp = root / (name + ".tmp")
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            backup = root / (name + ".bak")
+            try:
+                backup.write_bytes(path.read_bytes())
+            except OSError:
+                pass
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+        return True, ""
+    except OSError as exc:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        return False, f"没写成存档：{exc}。上一份存档没有改动。"
+
+
+def _trips() -> dict:
+    data = _read("trips.json")
+    trips = data.get("trips")
+    if not isinstance(trips, list):
+        trips = []
+    data["version"] = int(data.get("version") or VERSION)
+    data["trips"] = trips
+    return data
+
+
+def list_trips() -> list[dict]:
+    """已保存行程，新的在前；只返回预览需要的字段。"""
+    rows = []
+    for trip in _trips()["trips"]:
+        c = trip.get("constraints") or {}
+        rows.append({
+            "id": trip.get("id"),
+            "name": trip.get("name") or f"{c.get('city','行程')} {c.get('days','')} 天",
+            "city": c.get("city", ""),
+            "days": c.get("days", 0),
+            "start_date": c.get("start_date", ""),
+            "people": c.get("people", 0),
+            "total": (trip.get("budget") or {}).get("total"),
+            "saved_at": trip.get("saved_at", ""),
+            "locked": sum(1 for d in (trip.get("itinerary") or {}).get("days") or []
+                          for it in d.get("items") or [] if it.get("locked")),
+            "reserved": sum(1 for d in (trip.get("itinerary") or {}).get("days") or []
+                            for it in d.get("items") or [] if it.get("reserved")),
+        })
+    return rows
+
+
+def get_trip(trip_id: str) -> dict | None:
+    for trip in _trips()["trips"]:
+        if trip.get("id") == trip_id:
+            return deepcopy(trip)
+    return None
+
+
+def save_trip(result: dict, name: str = "") -> tuple[bool, str]:
+    """保存当前行程；同 id 覆盖，保留锁定、预约与最近编辑时间。"""
+    if not isinstance(result, dict) or not (result.get("itinerary") or {}).get("days"):
+        return False, "这份行程还没有内容，先完成规划再保存。"
+    data = _trips()
+    trip_id = str(result.get("_local_id") or uuid.uuid4().hex)
+    record = {
+        "id": trip_id,
+        "name": (name or "").strip() or f"{(result.get('constraints') or {}).get('city','行程')} 行程",
+        "saved_at": time.strftime("%Y-%m-%d %H:%M"),
+        "constraints": deepcopy(result.get("constraints") or {}),
+        "itinerary": deepcopy(result.get("itinerary") or {}),
+        "budget": deepcopy(result.get("budget") or {}),
+        "source": "example" if result.get("example") else ("draft" if result.get("draft") else "model"),
+    }
+    trips = [t for t in data["trips"] if t.get("id") != trip_id]
+    data["trips"] = [record] + trips
+    ok, why = _write("trips.json", data)
+    if ok:
+        result["_local_id"] = trip_id
+    return ok, why or f"已保存到 {data_dir() / 'trips.json'}"
+
+
+def rename_trip(trip_id: str, name: str) -> tuple[bool, str]:
+    data = _trips()
+    for trip in data["trips"]:
+        if trip.get("id") == trip_id:
+            trip["name"] = (name or "").strip() or trip.get("name", "行程")
+            trip["saved_at"] = time.strftime("%Y-%m-%d %H:%M")
+            return _write("trips.json", data)
+    return False, "没找到这份存档。"
+
+
+def duplicate_trip(trip_id: str, name: str = "") -> tuple[bool, str]:
+    data = _trips()
+    for trip in data["trips"]:
+        if trip.get("id") == trip_id:
+            copy = deepcopy(trip)
+            copy["id"] = uuid.uuid4().hex
+            copy["name"] = (name or "").strip() or (str(trip.get("name") or "行程") + " 副本")
+            copy["saved_at"] = time.strftime("%Y-%m-%d %H:%M")
+            data["trips"] = [copy] + data["trips"]
+            return _write("trips.json", data)
+    return False, "没找到这份存档。"
+
+
+def delete_trip(trip_id: str) -> tuple[bool, str]:
+    data = _trips()
+    left = [t for t in data["trips"] if t.get("id") != trip_id]
+    if len(left) == len(data["trips"]):
+        return False, "没找到这份存档。"
+    data["trips"] = left
+    return _write("trips.json", data)
+
+
+def _strip(value, *, private: bool):
+    """递归抹掉私人与不便分享的字段；地点名、时间、金额保留。"""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            if private and str(key).lower() in PRIVATE_KEYS:
+                continue
+            out[key] = _strip(item, private=private)
+        return out
+    if isinstance(value, list):
+        return [_strip(x, private=private) for x in value]
+    return value
+
+
+def share_payload(trip: dict, *, private: bool = True) -> dict:
+    """导出副本：带版本号与生成时间；private=True 时默认隐藏私人与精确位置。"""
+    body = {
+        "app": "travel-agent",
+        "version": VERSION,
+        "kind": "share",
+        "exported_at": time.strftime("%Y-%m-%d %H:%M"),
+        "trip": _strip(deepcopy(trip), private=private),
+    }
+    if private:
+        body["trip"]["name"] = str(trip.get("name") or "行程") + "（脱敏副本）"
+        body["note"] = "已隐藏私人备注、精确坐标与住址；时间与地点用于核对，不含票务信息。"
+    return body
+
+
+def check_payload(data: object) -> tuple[bool, str, dict]:
+    """校验导入文件：版本、大小、结构；不认识就拒收，绝不覆盖现有存档。"""
+    if not isinstance(data, dict):
+        return False, "文件内容不是行程副本。", {}
+    if data.get("app") not in (None, "travel-agent"):
+        return False, "这不是本应用导出的行程文件。", {}
+    version = data.get("version")
+    if not isinstance(version, int) or version > VERSION:
+        return False, f"这份文件版本是 {version!r}，当前只认 {VERSION} 及更早的版本。", {}
+    trip = data.get("trip") if "trip" in data else data
+    if not isinstance(trip, dict):
+        return False, "文件里没有行程内容。", {}
+    itinerary = trip.get("itinerary")
+    if not isinstance(itinerary, dict) or not isinstance(itinerary.get("days"), list) or not itinerary["days"]:
+        return False, "文件里的行程没有可用日期。", {}
+    for day in itinerary["days"]:
+        if not isinstance(day, dict) or any(k not in day for k in REQUIRED_DAY_KEYS):
+            return False, "文件里的行程结构不完整（缺日期或条目）。", {}
+        if not isinstance(day.get("items"), list):
+            return False, "文件里的行程条目格式不对。", {}
+        for item in day["items"]:
+            if not isinstance(item, dict) or not str(item.get("name") or "").strip():
+                return False, "文件里有条目缺少地点名称。", {}
+    return True, "", trip
+
+
+def import_payload(text: str) -> tuple[bool, str, dict]:
+    """导入副本文件：只做 JSON 解析与结构校验，不执行任何代码。"""
+    if len(text.encode("utf-8", "ignore")) > MAX_PAYLOAD_BYTES:
+        return False, "文件太大，超过 2MB 的行程副本不接收。", {}
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        return False, f"文件不是合法 JSON：{exc}", {}
+    ok, why, trip = check_payload(data)
+    if not ok:
+        return False, why, {}
+    trip = deepcopy(trip)
+    trip["id"] = uuid.uuid4().hex
+    trip["name"] = str(trip.get("name") or "导入的行程")
+    trip["imported_at"] = time.strftime("%Y-%m-%d %H:%M")
+    return True, "", trip
+
+
+def add_trip(trip: dict) -> tuple[bool, str]:
+    """把导入的副本放进存档，作为新的一份，不覆盖同名的原有行程。"""
+    data = _trips()
+    data["trips"] = [deepcopy(trip)] + data["trips"]
+    return _write("trips.json", data)
+
+
+def prefs() -> dict:
+    data = _read("prefs.json")
+    return {
+        "enabled": bool(data.get("enabled")),
+        "walk": bool(data.get("walk")),
+        "food": str(data.get("food") or ""),
+        "budget": data.get("budget"),
+        "people": data.get("people") or "",
+    }
+
+
+def save_prefs(values: dict) -> tuple[bool, str]:
+    body = {"version": VERSION, **prefs(), **{k: v for k, v in (values or {}).items() if k in
+                                               ("enabled", "walk", "food", "budget", "people")}}
+    return _write("prefs.json", body)
+
+
+def clear_prefs() -> tuple[bool, str]:
+    return _write("prefs.json", {"version": VERSION, "enabled": False, "walk": False,
+                                 "food": "", "budget": None, "people": ""})

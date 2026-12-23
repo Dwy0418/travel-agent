@@ -11,6 +11,7 @@ from datetime import date, timedelta
 from typing import Any, Callable
 
 from . import config, llm, long_haul, natural, schemas, tools, validator, zh_labels
+from .store import prefs as _prefs
 
 #: 技术明细（原始参数、坐标、耗时）只进后台日志文件，不上屏。
 _detail_logger = logging.getLogger("travel_agent.detail")
@@ -251,6 +252,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         raise AgentError("请先填写目的地城市")
     request = str(raw.get("request") or "").strip()
     nat = natural.extract_all(request)
+    saved = _prefs()  # 已保存的偏好：只在这次没说到的项上补默认
 
     # 冲突规则：原话写明的天数 / 人数 / 预算优先于下拉框，与前端填写口径一致。
     # 首页已用自然语言填好控件。用户二次修订控件后，原句不能再覆盖它们。
@@ -265,6 +267,8 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         budget = float(nat["per_person"]) * people
     elif nat["budget"]:
         budget = float(nat["budget"])
+    elif saved.get("enabled") and saved.get("budget") and not raw.get("budget"):
+        budget = float(saved["budget"])
 
     start = raw.get("start_date")
     if isinstance(start, str):
@@ -284,6 +288,11 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     for tag in nat["preferences"]:
         if tag not in preferences:
             preferences = f"{preferences}、{tag}" if preferences else tag
+    # 偏好里勾了「少走路」而这次没提节奏，就按少走路补上；这次说了以这次为准
+    if saved.get("enabled") and saved.get("walk") and not any(
+        word in request for word in ("少走路", "多逛", "多玩", "赶", "密集")
+    ) and "少走路/休闲游" not in preferences:
+        preferences = f"{preferences}、少走路/休闲游" if preferences else "少走路/休闲游"
 
     avoid = _merge_tags(raw.get("avoid"), nat["avoid"])
     hard = _merge_tags(raw.get("hard"), nat["hard"])

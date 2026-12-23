@@ -23,7 +23,7 @@ from urllib.parse import quote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, pdf_export, regions, timeline, tools, zh_labels, studio, validator, revisions, reroute
+from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, pdf_export, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -6305,24 +6305,162 @@ def _open_example(preset):
     st.rerun()
 
 
+def _prefs_panel():
+    """偏好：开启后只补没说过的默认；关掉即不再自动应用，本趟亲口说的始终优先。"""
+    saved = store.prefs()
+    with st.expander("我的旅行偏好", expanded=False):
+        on = st.toggle("按偏好自动补充条件", value=saved["enabled"], key="pref_on",
+                       help="只在这次规划没说到的项上补默认值。")
+        walk = st.checkbox("少走路、每天最多两个点", value=saved["walk"], key="pref_walk")
+        food = st.text_input("饮食要求", value=saved["food"], key="pref_food",
+                             placeholder="例如 不吃辣 / 素食 / 海鲜过敏")
+        money = st.number_input("默认总预算（元，0 表示不限）", min_value=0, step=500,
+                                value=int(saved["budget"] or 0), key="pref_budget")
+        cols = st.columns(2)
+        if cols[0].button("保存偏好", key="pref_save", width="stretch"):
+            ok, why = store.save_prefs({"enabled": on, "walk": walk, "food": food.strip(),
+                                        "budget": int(money) or None})
+            (st.success if ok else st.warning)("已保存偏好。" if ok else why)
+        if cols[1].button("清空偏好", key="pref_clear", width="stretch"):
+            ok, why = store.clear_prefs()
+            (st.success if ok else st.warning)("已清空偏好。" if ok else why)
+        st.caption("关闭开关后不再自动应用；换一份行程也不会继承上一份的候选、预约或临时要求。")
+
+
+def _open_saved(row):
+    """打开本地存档：只恢复已确认的行程，撤销记录不跨重启保留。"""
+    s = st.session_state
+    trip = store.get_trip(row["id"])
+    if not trip:
+        st.warning("这份存档已经找不到了。")
+        return
+    result = {"status": "ok", "itinerary": deepcopy(trip["itinerary"]),
+              "constraints": deepcopy(trip["constraints"]), "budget": deepcopy(trip.get("budget") or {}),
+              "trace": [], "issues": [], "_local_id": trip["id"]}
+    result["markdown"] = agent.render_markdown(result)
+    s["result"] = result
+    s["_last_payload"] = dict(trip["constraints"])
+    s["_saved_name"] = trip.get("name", "")
+    s.pop("_undo", None)
+    s.pop("_time_preview", None)
+    s.pop("_swap_preview", None)
+    st.rerun()
+
+
 def _recent_trips():
+    """我的行程：本地已保存的版本（刷新、重启后都在），可打开、改名、复制、删除、导出、导入。"""
+    st.markdown("<span class='saved-page-flag'></span>", unsafe_allow_html=True)
+    st.html("""<style>
+    /* 这页内容少，别跟着首页做垂直居中，否则顶部空一大片；只保留让开悬浮头的留白 */
+    div[data-testid="stMainBlockContainer"]:has(.saved-page-flag){margin-top:0!important;
+      padding-top:clamp(72px,7vh,96px)!important}
+    </style>""")
     st.subheader("我的行程")
-    st.caption("这里保留当前会话最近的 5 份行程。刷新或关闭网页前，建议下载行程单。")
-    recents = st.session_state.get("_recents", [])
-    if not recents:
-        st.info("还没有行程。先选一条感兴趣的路线，或写下你的旅行想法。")
-        st.button("去规划", key="recent_home", on_click=studio.go, args=("home",))
-    for idx, (saved, params) in enumerate(recents):
-        c = saved["constraints"]
-        with st.container(border=True):
-            info, action = st.columns([4,1],vertical_alignment="center")
-            info.markdown(f"**{c['city']} · {c['days']} 天**"+("　离线示例" if saved.get("example") else ""))
-            info.caption(f"{c['start_date']} 出发 · {c['people']} 人 · 预计 ¥{saved['budget']['total']:,.0f}")
-            if action.button("打开行程", key=f"load_{idx}",width="stretch"):
-                st.session_state["result"] = deepcopy(saved)
-                st.session_state["_last_payload"] = deepcopy(params)
-                st.session_state.pop("_undo",None)
+    st.caption("已保存的行程放在这台电脑的用户目录，不在项目源码里；换电脑请导出副本。"
+               "撤销记录只在本次会话内，重开后从保存版本继续。")
+    s = st.session_state
+    cur = s.get("result") or {}
+    if cur.get("itinerary"):
+        cols = st.columns([3, 1, 1], vertical_alignment="bottom")
+        name = cols[0].text_input("保存名称", value=str(s.get("_saved_name") or ""), key="save_name",
+                                  placeholder="例如 春节北京 2 人")
+        if cols[1].button("保存当前行程", key="save_trip", width="stretch"):
+            ok, why = store.save_trip(cur, name)
+            if ok:
+                s["_saved_name"] = name
+                st.success(why)
                 st.rerun()
+            else:
+                st.warning(why)
+        if cols[2].button("回到行程", key="back_trip", width="stretch"):
+            s["page"] = ""
+            st.rerun()
+    else:
+        st.caption("还没有打开中的行程；先规划一份，再回来保存。")
+
+    _prefs_panel()
+
+    # 本次会话看过的行程：刷新即消失，不算已保存
+    recents = s.get("_recents", [])
+    if recents:
+        st.caption("本次会话（未保存，刷新就没了）")
+        for idx, (saved, params) in enumerate(recents[:5]):
+            c = saved["constraints"]
+            with st.container(border=True):
+                info, action = st.columns([4, 1], vertical_alignment="center")
+                info.markdown(f"**{c['city']} · {c['days']} 天**" + ("　离线示例" if saved.get("example") else ""))
+                info.caption(f"{c['start_date']} 出发 · {c['people']} 人 · 预计 ¥{saved['budget']['total']:,.0f}")
+                if action.button("打开行程", key=f"load_{idx}", width="stretch"):
+                    s["result"] = deepcopy(saved)
+                    s["_last_payload"] = deepcopy(params)
+                    s.pop("_undo", None)
+                    s["page"] = ""
+                    st.rerun()
+
+    st.caption("已保存（跨刷新、重启都在）")
+
+    rows = store.list_trips()
+    if not rows:
+        st.info("本机还没有已保存的行程。完成一次规划后，在上方点「保存当前行程」。")
+    for row in rows:
+        with st.container(border=True):
+            info, acts = st.columns([3, 2], vertical_alignment="center")
+            money = f"¥{row['total']:,.0f}" if row["total"] is not None else "费用待核"
+            info.markdown(f"**{row['name']}**")
+            info.caption(f"{row['city']} · {row['days']} 天 · {row['start_date']} 出发 · "
+                         f"{row['people']} 人 · {money} · 锁定 {row['locked']} 处 · 预约 {row['reserved']} 处"
+                         f" · 保存于 {row['saved_at']}")
+            a, b, c = acts.columns(3)
+            if a.button("打开", key=f"sopen_{row['id']}", width="stretch"):
+                _open_saved(row)
+            if b.button("复制", key=f"scopy_{row['id']}", width="stretch",
+                        help="复制成独立副本，改副本不影响原件。"):
+                ok, why = store.duplicate_trip(row["id"])
+                (st.success if ok else st.warning)("已复制一份副本。" if ok else why)
+                if ok:
+                    st.rerun()
+            trip = store.get_trip(row["id"]) or {}
+            payload = json.dumps(store.share_payload(trip), ensure_ascii=False, indent=1)
+            c.download_button("导出副本", data=payload.encode("utf-8"),
+                              file_name=f"{row['name'] or '行程'}-脱敏副本.json",
+                              mime="application/json", key=f"sexport_{row['id']}",
+                              width="stretch", help="默认隐藏私人备注、精确坐标与票务信息。")
+            with st.expander("改名 / 删除"):
+                new_name = st.text_input("新名称", value=row["name"], key=f"sname_{row['id']}")
+                if st.button("保存名称", key=f"srename_{row['id']}"):
+                    ok, why = store.rename_trip(row["id"], new_name)
+                    (st.success if ok else st.warning)("已改名。" if ok else why)
+                    if ok:
+                        st.rerun()
+                sure = st.checkbox("确认删除这份存档（不可恢复）", key=f"sdel_ok_{row['id']}")
+                if st.button("删除", key=f"sdel_{row['id']}", disabled=not sure):
+                    ok, why = store.delete_trip(row["id"])
+                    (st.success if ok else st.warning)("已删除。" if ok else why)
+                    if ok:
+                        st.rerun()
+
+    with st.expander("导入同行副本"):
+        st.caption("只读取 JSON 行程副本，校验版本与结构；导入失败不会覆盖现有存档，也不会执行文件里的任何代码。")
+        upload = st.file_uploader("选择副本文件", type=["json"], key="import_file")
+        if upload is not None:
+            text = upload.getvalue().decode("utf-8", "ignore")
+            ok, why, trip = store.import_payload(text)
+            if not ok:
+                st.error("导入失败：" + why)
+            else:
+                c = trip.get("constraints") or {}
+                days = len((trip.get("itinerary") or {}).get("days") or [])
+                same = [r for r in store.list_trips() if r["name"] == trip.get("name")]
+                if same:
+                    st.warning(f"本机已有同名存档「{trip.get('name')}」（保存于 {same[0]['saved_at']}）。"
+                               "导入会作为新副本，不覆盖它；如果手里是旧版本，请先核对日期和差价再决定用哪份。")
+                st.info(f"将导入「{trip.get('name')}」：{c.get('city','')} · {days} 天 · "
+                        f"{c.get('start_date','')} 出发，作为一份新存档，不覆盖已有行程。")
+                if st.button("确认导入", key="import_ok"):
+                    ok, why = store.add_trip(trip)
+                    (st.success if ok else st.warning)("已导入，去列表里打开。" if ok else why)
+                    if ok:
+                        st.rerun()
 
 
 def _remember_trip(result):
@@ -9673,7 +9811,11 @@ def main() -> None:
 
     result = st.session_state.get("result")
     css_done = False
-    if not result and str(st.session_state.get("_view") or "") == "discover":
+    if str(st.session_state.get("page") or "") == "recent":
+        # 「我的行程」优先于结果页：手上有行程时也能进来保存、改名、找回存档
+        render_empty_state()
+        css_done = True
+    elif not result and str(st.session_state.get("_view") or "") == "discover":
         # 目的地发现页（第 9 部分）：独立长页面，不参与首页整屏吸附
         render_discovery()
         css_done = True
