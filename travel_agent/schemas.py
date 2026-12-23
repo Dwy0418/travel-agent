@@ -260,6 +260,9 @@ class PlanItem(BaseModel):
     transport: str = "driving"
     walk_km: float | None = None
     note: str = ""
+    # 预留：用户已确认的入场时段（"10:00-10:30"）与「可能需要预约」标记，二者不能混为一谈
+    reserved: str = ""
+    needs_booking: bool = False
 
     @field_validator("type")
     @classmethod

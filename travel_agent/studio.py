@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from datetime import date, timedelta
+from datetime import date, time as clock, timedelta
 from html import escape
 from pathlib import Path
 
@@ -194,6 +194,26 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                         "交通方式", [long_haul.MODE_LABELS[x] for x in modes], key="f_transport_mode"
                     )
         s["f_end"] = d + timedelta(days=length - 1)
+        # 到离时间（可选）：勾了才算得出「最晚几点离开上一站」，不勾就不占版面
+        with st.container(key="trip_arrive_depart"):
+            s.setdefault("f_has_return", False)
+            s.setdefault("f_return_time", clock(17, 0))
+            s.setdefault("f_station_buffer", 60)
+            s.setdefault("f_transfer_minutes", 40)
+            rows = st.columns([1.1, 1, 0.9, 0.9, 2.2], gap="small")
+            with rows[0]:
+                has_return = st.checkbox(
+                    "已知返程时间", key="f_has_return", help="勾选后才核对末日来不来得及赶车；返程班次不会自动改"
+                )
+            if has_return:
+                with rows[1]:
+                    st.time_input("返程时刻", value=clock(17, 0), step=300, key="f_return_time")
+                with rows[2]:
+                    st.number_input("提前到站", min_value=0, max_value=180, step=5, key="f_station_buffer")
+                with rows[3]:
+                    st.number_input("到车站分钟", min_value=0, max_value=180, step=5, key="f_transfer_minutes")
+                with rows[4]:
+                    st.caption("例：17:00 返程、提前 60 分钟到站、接驳 40 分钟 → 最晚 15:20 离开上一站")
         if dest:
             s["f_country"], s["f_province"] = city_to_region(dest)
         if start:

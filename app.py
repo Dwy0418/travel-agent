@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, timedelta, time as clock
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,7 @@ from urllib.parse import quote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, pdf_export, regions, tools, zh_labels, studio, validator, revisions, reroute
+from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, pdf_export, regions, timeline, tools, zh_labels, studio, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -7095,6 +7095,28 @@ def _constraint_fields(prefix: str, *, seed: dict[str, Any] | None = None) -> di
         help="点输入框直接键入数字，例如 3000",
     )
 
+    # 到离时间（可选）：填了才算得出「最晚几点离开上一站」，不填不影响规划
+    with st.container(key="arrive_depart"):
+        has_return = st.checkbox(
+            "已知返程时间（用来推算最晚离开时刻）",
+            key=k("has_return"),
+            help="填了才会核对最后一天来不来得及赶车；返程班次不会自动改动",
+        )
+        return_time_text = ""
+        station_buffer = 60
+        transfer_minutes = 40
+        if has_return:
+            cols = st.columns(3)
+            picked = cols[0].time_input("返程时刻", value=clock(17, 0), step=300, key=k("return_time"))
+            return_time_text = picked.strftime("%H:%M") if picked else ""
+            station_buffer = cols[1].number_input(
+                "提前到站（分钟）", min_value=0, max_value=180, value=60, step=5, key=k("station_buffer")
+            )
+            transfer_minutes = cols[2].number_input(
+                "上一站到车站（分钟）", min_value=0, max_value=180, value=40, step=5, key=k("transfer_minutes")
+            )
+            st.caption("示例：17:00 返程、提前 60 分钟到站、接驳 40 分钟，最晚 15:20 就要离开上一站。")
+
     return {
         "origin": origin,
         "country": country,
@@ -7106,6 +7128,9 @@ def _constraint_fields(prefix: str, *, seed: dict[str, Any] | None = None) -> di
         "transport_mode": transport_mode,
         "start_date": start_date.isoformat(),
         "end": end_date.isoformat(),
+        "return_time": return_time_text,
+        "station_buffer": int(station_buffer),
+        "transfer_minutes": int(transfer_minutes),
     }
 
 
@@ -7532,6 +7557,11 @@ def _state_snapshot() -> dict[str, Any]:
             long_haul.MODE_LABELS[CONSTRAINT_DEFAULTS["transport_mode"]],
         ),
         "idea": str(st.session_state.get("f_idea", CONSTRAINT_DEFAULTS["idea"]) or ""),
+        # 到离时间：没勾「已知返程时间」就当作未知，不拿默认 17:00 冒充用户班次
+        "has_return": bool(st.session_state.get("f_has_return")),
+        "return_time": st.session_state.get("f_return_time"),
+        "station_buffer": st.session_state.get("f_station_buffer", 60),
+        "transfer_minutes": st.session_state.get("f_transfer_minutes", 40),
     }
 
 
@@ -7574,6 +7604,14 @@ def _payload_from_state() -> dict[str, Any]:
         "styles": derived["styles"],
         "per_person": derived["per_person"],
         "request": derived["request"],
+        # 返程：只有勾了「已知返程时间」才带班次，否则留空让截止时间显示为未核实
+        "return_time": (
+            snap["return_time"].strftime("%H:%M")
+            if snap.get("has_return") and hasattr(snap.get("return_time"), "strftime")
+            else ""
+        ),
+        "station_buffer": int(snap.get("station_buffer") or 60),
+        "transfer_minutes": int(snap.get("transfer_minutes") or 40) if snap.get("has_return") else None,
     }
 
 
@@ -8519,8 +8557,19 @@ def _qy_stop_html(item: dict[str, Any]) -> str:
         cost = 0.0
     cost_badge = (
         "<span class='qy-cost'>\u00a5" + ("%g" % cost) + "</span>"
-        if cost else "<span class='qy-cost qy-cost-free'>" + ("待核实" if item.get("draft_price") else "免费") + "</span>"
+        if cost
+        else "<span class='qy-cost qy-cost-free'>"
+        + (
+            "待核实"
+            if item.get("draft_price")
+            or str(item.get("cost_basis") or "") in ("unknown", "未核实")
+            or "未核实" in str(item.get("note") or "")
+            else "免费"
+        )
+        + "</span>"
     )
+    booking = timeline.booking_flags(item)
+    booking_html = ("<span class='qy-open'>\U0001f39f " + escape(booking) + "</span>") if booking else ""
     note = escape(str(item.get("note") or ""))
     note_html = ("<div class='qy-note'>" + note + "</div>") if note else ""
     open_time = str(item.get("open_time") or "")
@@ -8535,7 +8584,7 @@ def _qy_stop_html(item: dict[str, Any]) -> str:
         + "<div class='qy-stop-top'><span class='qy-time'>\U0001f552 " + time_txt + "</span>"
         + "<span class='qy-name'>" + title + name + "</span></div>"
         + "<div class='qy-line'>" + _transport_line(item) + "</div>"
-        + "<div class='qy-meta'>" + cost_badge + open_html + "</div>"
+        + "<div class='qy-meta'>" + cost_badge + open_html + booking_html + "</div>"
         + note_html
         + ("<div class='qy-foot'>" + nav + "</div>" if nav else "")
         + "</div></div>"
@@ -8584,6 +8633,13 @@ def render_day_card(day: dict[str, Any]) -> None:
             "<div class='qy-stops'>" + "".join(_qy_stop_html(it) for it in items) + "</div>",
             unsafe_allow_html=True,
         )
+        # 末日返程核对：只显示算得清的结果；缺返程或接驳信息时不占版面
+        if c and day_no == len(itinerary.get("days") or []) and timeline.deadline(c).get("known"):
+            check = timeline.check_day(day, c)
+            if check.get("status") == "late":
+                st.warning("⏰ " + check["note"])
+            elif check.get("status") == "ok":
+                st.caption("⏰ " + check["note"])
         if result:
             _render_day_edit(day)
 
@@ -8701,6 +8757,36 @@ def _render_day_edit(day):
             if more[1].button("重排这天",key=f"regen_day_{n}",width="stretch",disabled=pins,
                               help="当天有锁定项时，请先解锁。" if pins else "只替换这一天，保留其他日期。"):
                 _request_day_regen(n)
+        # 预约时段：只有用户明确填了才当「已预约」，并顺手锁定这一站
+        res_cols = st.columns([3, 1], vertical_alignment="bottom")
+        entered = res_cols[0].text_input(
+            "预约时段（可选）",
+            value=str(items[idx].get("reserved") or ""),
+            placeholder="例如 10:00-10:30",
+            key=f"resv_{n}_{idx}",
+            help="填写后用这个时段替换这一站的起止时间，并锁定它；留空保存表示清除预约",
+        )
+        if res_cols[1].button("保存预约", key=f"resv_save_{n}_{idx}", width="stretch"):
+            text = entered.strip().replace("：", ":").replace("~", "-").replace("—", "-")
+            if not text:
+                new = deepcopy(result)
+                revisions.day_of(new["itinerary"], n)["items"][idx].pop("reserved", None)
+                _commit_revision(new, "已清除这一站的预约时段。")
+                st.rerun()
+            window = timeline.reserved_window({"reserved": text}) if text else None
+            if text and (not window or window[1] is None):
+                st.warning("预约时段请按「10:00-10:30」的格式填写。")
+            elif window:
+                new = deepcopy(result)
+                target = revisions.day_of(new["itinerary"], n)["items"][idx]
+                target["reserved"] = f"{validator.fmt_hm(window[0])}-{validator.fmt_hm(window[1])}"
+                target["start"], target["end"] = validator.fmt_hm(window[0]), validator.fmt_hm(window[1])
+                target["locked"] = True
+                _commit_revision(
+                    new,
+                    f"已按预约时段 {target['reserved']} 安排并锁定「{target['name']}」，未查询余票。",
+                )
+                st.rerun()
         if mine:
             changes_ui.render_swap(result, mine, _commit_revision)
 

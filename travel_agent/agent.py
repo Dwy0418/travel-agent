@@ -342,7 +342,31 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         # 定点修改（第 7 部分）：只重排指定的一天；edit_context 为当前整份行程 JSON 文本
         "edit_day": (int(raw.get("edit_day") or 0) or None),
         "edit_context": str(raw.get("edit_context") or ""),
+        # 到离时间：只有用户填了返程才参与「最晚离开」计算，没填就是未知，不猜。
+        "arrive_time": str(raw.get("arrive_time") or "").strip(),
+        "return_time": _clock_text(raw.get("return_time")),
+        "station_buffer": _minutes_value(raw.get("station_buffer"), 60),
+        "transfer_minutes": _minutes_value(raw.get("transfer_minutes"), None),
     }
+
+
+def _clock_text(value: Any) -> str:
+    """把 17:00 / 17：00 / 17 点 归一成 HH:MM；认不出就留空。"""
+    text = str(value or "").strip().replace("：", ":")
+    match = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?\s*点?", text)
+    if not match:
+        return ""
+    hour, minute = int(match.group(1)), int(match.group(2) or 0)
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return ""
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _minutes_value(value: Any, default: int | None) -> int | None:
+    try:
+        return max(0, int(float(value))) if value is not None and value != "" else default
+    except (TypeError, ValueError):
+        return default
 
 
 def _same_city_name(a: str, b: str) -> bool:
@@ -406,6 +430,20 @@ def constraint_lines(c: dict[str, Any]) -> str:
             "- 极限压缩（必须执行）：住宿改青旅/床位或该城市最便宜的选项，市内交通以公交/地铁/步行为主，"
             "餐饮按人均 30 元/天以内，只安排免费或低价景点；每一项仍要写清单次花费"
         )
+    if c.get("return_time"):
+        buffer = c.get("station_buffer")
+        transfer = c.get("transfer_minutes")
+        tail = f"- 末日返程：{c['return_time']}"
+        if buffer is not None:
+            tail += f"，需提前 {buffer} 分钟到站"
+        if transfer is not None:
+            tail += f"，最后一站到车站约 {transfer} 分钟"
+        lines.append(
+            tail + "；末日的景点必须在离开时刻前结束，返程班次不得改动，"
+            "如果时间不够就少排一站或缩短停留"
+        )
+    if c.get("arrive_time"):
+        lines.append(f"- 首日到达：{c['arrive_time']} 之后才开始安排市内项目")
     return "\n".join(lines)
 
 

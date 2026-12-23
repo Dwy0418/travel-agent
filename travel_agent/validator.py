@@ -569,6 +569,16 @@ def validate(
                 f"{transport:.0f} + 餐饮 {float(parts.get('food') or 0):.0f} + 住宿 {float(parts.get('hotel') or 0):.0f}），"
                 f"超过用户设定的 {float(budget):.0f} 元预算，请减少收费景点或调整交通/住宿标准"
             )
+
+    # 预约时段与到离时间：已确认的入场时段不许被排程挪开；末日不许赶不上返程。
+    if constraints:
+        from . import timeline  # 局部导入：timeline 复用本模块的 parse_hm / opening_windows
+
+        issues.extend(timeline.reservation_issues(itinerary))
+        if timeline.deadline(constraints).get("known") and days:
+            check = timeline.check_day(days[-1], constraints)
+            if check.get("status") == "late":
+                issues.append(check["note"])
     return issues
 
 
