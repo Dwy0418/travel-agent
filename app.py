@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from datetime import date, timedelta, time as clock
+from datetime import date, datetime, timedelta, time as clock
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,7 @@ from urllib.parse import quote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, pdf_export, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, now as nowmod, pdf_export, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -6305,6 +6305,65 @@ def _open_example(preset):
     st.rerun()
 
 
+def render_today(result):
+    """今天：手选日期与时间看当前站、下一站和建议出发；迟到只顺延未完成的站。"""
+    s = st.session_state
+    itinerary = result.get("itinerary") or {}
+    c = result.get("constraints") or {}
+    days = [int(d["day"]) for d in itinerary.get("days") or []]
+    if not days:
+        return
+    stamp = datetime.now()
+    auto_day, _ = nowmod.pick_day(itinerary, c, stamp.date())
+    with st.container(key="today_box", border=True):
+        head = st.columns([1.1, 1.3, 2.4], vertical_alignment="bottom")
+        day_no = head[0].selectbox(
+            "看哪一天", days, index=days.index(auto_day) if auto_day in days else 0,
+            format_func=lambda n: f"第 {n} 天", key="today_day",
+        )
+        picked = head[1].time_input("现在几点（可手改）", value=stamp.time().replace(second=0, microsecond=0),
+                                    step=300, key="today_clock")
+        state = nowmod.status(itinerary, c, today=stamp.date(),
+                              now=picked.hour * 60 + picked.minute, day_no=day_no)
+        lines = []
+        if state.get("current"):
+            lines.append("**当前站** " + str(state["current"].get("name"))
+                         + f"（{state['current'].get('start')}–{state['current'].get('end')}）")
+        elif state.get("next"):
+            lines.append("**还没到第一站**，下一站 " + str(state["next"].get("name"))
+                         + f"（{state['next'].get('start')} 开始）")
+        else:
+            lines.append("**当前没有安排**")
+        if state.get("next") and state.get("current"):
+            nxt = state["next"]
+            lines.append("**下一站** " + str(nxt.get("name")) + f"（{nxt.get('start')}）")
+        if state.get("leave"):
+            lines.append(f"建议 {nowmod.minutes_text(state['leave'])} 出发去下一站（按提前 15 分钟动身算，"
+                         "真实通勤以原安排里的路程为准）。")
+        head[2].markdown("　·　".join(lines) if lines else state.get("note", ""))
+        if state.get("note"):
+            st.caption(state["note"])
+        act = st.columns([1, 1, 1, 2.2], vertical_alignment="center")
+        for i, minutes in enumerate((15, 30, 60)):
+            if act[i].button(f"我晚了 {minutes} 分钟", key=f"late_{minutes}", width="stretch"):
+                try:
+                    plan = nowmod.late_plan(result, day_no, minutes,
+                                            now_min=picked.hour * 60 + picked.minute)
+                    new = revisions.delay(result, day_no, plan["index"], minutes)
+                except revisions.Conflict as exc:
+                    st.warning(str(exc))
+                else:
+                    first = revisions.day_of(new["itinerary"], day_no)["items"][plan["index"]]
+                    _commit_revision(new, f"第 {day_no} 天按晚 {minutes} 分钟顺延，已完成和已锁定的站没动；"
+                                          f"现在「{first.get('name')}」{first.get('start')} 开始。可撤销。")
+                    st.rerun()
+        html = nowmod.carry_on_html(result, today=stamp.date())
+        act[3].download_button("下载离线随身版（.html）", data=html.encode("utf-8"),
+                               file_name=f"{c.get('city') or '行程'}-随身版.html", mime="text/html",
+                               key="carry_download", width="stretch",
+                               help="单文件、全内联样式，断网也能看时间、地点和待核实信息。")
+
+
 def _prefs_panel():
     """偏好：开启后只补没说过的默认；关掉即不再自动应用，本趟亲口说的始终优先。"""
     saved = store.prefs()
@@ -9567,6 +9626,7 @@ def show_result(result: dict[str, Any]) -> None:
     if result.get("draft"):
         st.caption(draft.NOTICE + " 请按实际到站时间调整。")
     render_dashboard(result, itinerary, days)
+    render_today(result)
     changes_ui.render(result,_commit_revision,undo=_undo_one)
 
     # 大纲到终稿如果有差异，明确告诉用户改了什么，而不是静默替换
