@@ -6396,6 +6396,8 @@ def _open_saved(row):
     result = {"status": "ok", "itinerary": deepcopy(trip["itinerary"]),
               "constraints": deepcopy(trip["constraints"]), "budget": deepcopy(trip.get("budget") or {}),
               "trace": [], "issues": [], "_local_id": trip["id"]}
+    result["example"] = trip.get("source") == "example"
+    result["draft"] = trip.get("source") == "draft"
     result["markdown"] = agent.render_markdown(result)
     s["result"] = result
     s["_last_payload"] = dict(trip["constraints"])
@@ -8992,11 +8994,15 @@ def _render_day_edit(day):
                 target["reserved"] = f"{validator.fmt_hm(window[0])}-{validator.fmt_hm(window[1])}"
                 target["start"], target["end"] = validator.fmt_hm(window[0]), validator.fmt_hm(window[1])
                 target["locked"] = True
-                _commit_revision(
-                    new,
-                    f"已按预约时段 {target['reserved']} 安排并锁定「{target['name']}」，未查询余票。",
-                )
-                st.rerun()
+                issues, _ = revisions.check_day(revisions.day_of(new["itinerary"], n), new["constraints"])
+                if issues:
+                    st.warning(issues[0] + "，预约未保存。")
+                else:
+                    _commit_revision(
+                        new,
+                        f"已按预约时段 {target['reserved']} 安排并锁定「{target['name']}」，未查询余票。",
+                    )
+                    st.rerun()
         if mine:
             changes_ui.render_swap(result, mine, _commit_revision)
 

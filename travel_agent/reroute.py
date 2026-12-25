@@ -48,13 +48,15 @@ def target_index(day: dict[str, Any], text: str) -> int | None:
             best = i
     if best is not None:
         return best
+    attractions = [(i, it) for i, it in stops if it.get("type") == "attraction"]
     if "上午" in t:
-        return stops[0][0]
+        morning = [(i, it) for i, it in attractions if (v.parse_hm(it.get("start")) or 0) < 12 * 60]
+        return morning[0][0] if morning else None
     if "下午" in t:
-        for i, it in stops:
+        for i, it in attractions:
             if (v.parse_hm(it.get("start")) or 0) >= 12 * 60:
                 return i
-        return stops[-1][0]
+        return None
     return None
 
 
@@ -361,6 +363,10 @@ def apply(result: dict[str, Any], preview: dict[str, Any], index: int) -> dict[s
     if rev.fixed(items[pos]):
         raise rev.Conflict("这一站已锁定，请先解锁。")
     cand = preview["candidates"][int(index)]
+    if preview.get("budget_locked") and cand.get("cost_delta") is None:
+        raise rev.Conflict("候选价格未核实，无法保证预算不增加，已保留原行程。")
+    if preview.get("budget_locked") and float(cand.get("cost_delta") or 0) > 0:
+        raise rev.Conflict("候选会增加预算，已保留原行程。")
     item = items[pos]
     item.update(name=cand["name"], lng=cand["lng"], lat=cand["lat"])
     for key in ("photos", "address"):

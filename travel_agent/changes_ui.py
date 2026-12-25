@@ -12,6 +12,10 @@ _CONFIRM = re.compile(r"确认采用|就按这个|就用这个|就用第|采用�
 _UNDO = re.compile(r"撤销|撤回|回退|退回去")
 
 
+def _negated_action(text: str) -> bool:
+    return bool(re.search(r"(?:先|暂时|请|别|不要|不想|无需|不用|不必|别再|切勿|莫)\s*(?:不要|别|不|先)?\s*(?:确认|采用|修改|撤销|撤回|回退)", text))
+
+
 def _pick_index(text: str) -> int | None:
     """从「第二个更合适」「就第二个」里取候选序号；说的是别的意思就返回 None。"""
     hit = re.search(r"第\s*([一二三四1-4])\s*(?:个|条|项|种)", str(text or ""))
@@ -160,6 +164,8 @@ def render(result, commit, undo=None):
             if said_day is not None and said_day != number:
                 # 句子里点的是别的日期：先让用户切过去，绝不悄悄改错一天
                 st.warning(f"你说的是第 {said_day} 天，先把上面的日期切到第 {said_day} 天再发一次。")
+            elif _negated_action(text):
+                st.info("已保留当前行程；没有执行修改或撤销。")
             elif _UNDO.search(text):
                 s.pop("_time_preview", None)
                 s.pop("_swap_preview", None)
@@ -207,6 +213,7 @@ def render(result, commit, undo=None):
                                 s["_swap_preview"] = dict(
                                     reroute.candidates(result, number, idx, text=text),
                                     source="text",
+                                    budget_locked=bool(re.search(r"预算(?:也|都)?(?:别|不要|不能|不许|不)增加|不(?:要|能|许)?超(?:出)?预算|费用(?:别|不要|不能|不)增加", text)),
                                 )
                         except revisions.Conflict as exc:
                             st.warning(str(exc))
@@ -358,13 +365,19 @@ def render_swap(result, preview, commit):
             )
             extra = (cand.get("cost_delta") or 0) if cand.get("cost") else 0
             over = bool(cap) and total + extra > cap
+            budget_blocked = bool(preview.get("budget_locked")) and (
+                cand.get("cost_delta") is None or cand["cost_delta"] > 0
+            )
             if over:
                 st.caption(f"采用后会超出预算 ¥{total + extra - cap:.0f}")
+            if budget_blocked:
+                st.caption("你要求预算不增加，此候选费用更高或价格未核实。")
             if st.button(
                 ("确认采用" if picked == i else ("仍要采用" if over else "采用这个")),
                 key=f"swap_use_{i}",
                 width="stretch",
                 type="primary" if picked == i else "secondary",
+                disabled=budget_blocked,
             ):
                 try:
                     new = reroute.apply(result, preview, i)

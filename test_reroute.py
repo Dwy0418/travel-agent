@@ -114,6 +114,23 @@ PARK = {"name": "北海公园", "lng": 116.389, "lat": 39.925, "open_time": "06:
 
 
 class RerouteTest(unittest.TestCase):
+    def test_afternoon_without_name_skips_lunch(self):
+        itinerary = plan()["itinerary"]
+        day = itinerary["days"][1]
+        self.assertEqual(reroute.target_index(day, "第二天下午下雨，换个室内景点"), 2)
+        self.assertEqual(reroute.target_index(day, "上午故宫已经约好了"), 0)
+
+    def test_no_budget_increase_blocks_expensive_and_unknown(self):
+        base = plan()
+        preview = {"trip": base["_local_id"], "number": 2, "index": 2,
+                   "target": "景山公园", "budget_locked": True,
+                   "candidates": [{"name": "首都博物馆", "cost_delta": 60},
+                                  {"name": "未知价展馆", "cost_delta": None}]}
+        for index in (0, 1):
+            with self.assertRaises(Conflict):
+                reroute.apply(base, preview, index)
+        self.assertEqual(base["itinerary"]["days"][1]["items"][2]["name"], "景山公园")
+
     def test_a2_first_candidate_too_slow_second_wins(self):
         """A2：首选 35 分钟赶不上 30 分钟空档，应继续试 12 分钟的次选并说明原因。"""
         hall_route = {
