@@ -443,6 +443,15 @@ def validate(
                 for item in items
             ):
                 issues.append(f"{label}没有任何餐饮花费，请补一条带 cost 的正餐（再便宜也要写实际金额）")
+            elif constraints.get("complete_meals"):
+                meals = [item for item in items
+                         if str(item.get("type") or "") in ("food", "meal") and _item_cost(item) > 0]
+                lunch = any((start := parse_hm(item.get("start"))) is not None
+                            and 11 * 60 <= start <= 14 * 60 + 30 for item in meals)
+                dinner = any((start := parse_hm(item.get("start"))) is not None
+                             and start >= 16 * 60 for item in meals)
+                if not lunch or not dinner:
+                    issues.append(f"{label}缺少午餐或晚餐；请分别安排 11:00-14:30 的午餐与 16:00 后的晚餐，写明真实餐厅和花费")
             if idx < total_days - 1 and not any(
                 str(item.get("type") or "") == "hotel" and _item_cost(item) > 0 for item in items
             ):

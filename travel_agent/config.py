@@ -57,18 +57,53 @@ def _cfg(name: str, default: str = "") -> str:
 
 
 AMAP_KEY = _cfg("AMAP_KEY")
+TENCENT_MAP_KEY = _cfg("TENCENT_MAP_KEY")
+MAP_PROVIDER = _cfg("MAP_PROVIDER", "auto").lower()
+MAP_PROVIDER_ORDER = tuple(
+    item.strip().lower() for item in _cfg(
+        "MAP_PROVIDER_ORDER", "amap,tencent,osm,geoapify"
+    ).split(",") if item.strip()
+)
+# 海外城市：中文名 → 全球地图认得的英文检索词（高德会把「东京」匹配成国内同名村镇，海外不能走高德）
+OVERSEAS_QUERY = {
+    "东京": "Tokyo Japan", "东京都": "Tokyo Japan", "大阪": "Osaka Japan", "京都": "Kyoto Japan",
+    "北海道": "Hokkaido Japan", "曼谷": "Bangkok Thailand", "清迈": "Chiang Mai Thailand",
+    "普吉岛": "Phuket Thailand", "普吉": "Phuket Thailand", "新加坡": "Singapore",
+    "首尔": "Seoul South Korea", "釜山": "Busan South Korea", "巴黎": "Paris France",
+    "伦敦": "London United Kingdom", "纽约": "New York USA", "悉尼": "Sydney Australia",
+    "罗马": "Rome Italy", "巴塞罗那": "Barcelona Spain",
+}
+
+
+def overseas_query(name: str) -> str:
+    """海外目的地返回英文检索词；国内地点返回空串。"""
+    text = str(name or "").strip()
+    if not text:
+        return ""
+    if text in OVERSEAS_QUERY:
+        return OVERSEAS_QUERY[text]
+    return text if any(ch.isascii() and ch.isalpha() for ch in text) else ""
+
+
+def is_overseas(name: str) -> bool:
+    return bool(overseas_query(name))
+GEOAPIFY_API_KEY = _cfg("GEOAPIFY_API_KEY")
+GEOAPIFY_BASE_URL = _cfg("GEOAPIFY_BASE_URL", "https://api.geoapify.com")
 AMAP_JS_KEY = _cfg("AMAP_JS_KEY")
 AMAP_JS_SECURITY = _cfg("AMAP_JS_SECURITY")
-# 这个版本固定走智谱标准 API。旧项目的模型选择和旧密钥不会参与路由。
-LLM_PROVIDER = "zhipu"
 LLM_LABEL = "智谱 GLM"
 ZHIPU_API_KEY = _cfg("ZHIPU_API_KEY")
 ZHIPU_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
-ZHIPU_MODEL = _cfg("ZHIPU_MODEL", "glm-5.3-flash")
+ZHIPU_MODEL = _cfg("ZHIPU_MODEL", "glm-5.3")
 ZHIPU_REASONING = _cfg("ZHIPU_REASONING", "low").lower()
 if ZHIPU_REASONING not in ("low", "high", "max"):
     ZHIPU_REASONING = "low"
 STRICT_TOOLS = False
+
+def llm_candidates() -> list[tuple[str, str, str, str]]:
+    if not ZHIPU_API_KEY:
+        return []
+    return [("zhipu", LLM_LABEL, ZHIPU_API_KEY, ZHIPU_BASE_URL)]
 
 HTTP_TIMEOUT = 10
 HTTP_RETRIES = 2
@@ -96,15 +131,41 @@ ELDER_WALK_KM_LIMIT = 5.0
 def require_keys(need_llm: bool = True) -> list[str]:
     """返回缺失的 Key 名称列表；不抛异常，由上层决定如何提示。"""
     missing: list[str] = []
-    if need_llm and not ZHIPU_API_KEY:
+    if need_llm and not llm_candidates():
         missing.append("ZHIPU_API_KEY")
-    if not AMAP_KEY:
-        missing.append("AMAP_KEY")
+    if not map_ready():
+        missing.append("TENCENT_MAP_KEY 或 AMAP_KEY")
     return missing
 
 
 def draft_only() -> bool:
-    return bool(ZHIPU_API_KEY and not AMAP_KEY)
+    return bool(llm_candidates() and not map_ready())
+
+
+def map_provider() -> str:
+    """Return the explicitly selected provider, or the first automatic candidate."""
+    if MAP_PROVIDER in ("geoapify", "tencent", "amap", "osm"):
+        return MAP_PROVIDER
+    return next((name for name in MAP_PROVIDER_ORDER
+                 if name == "osm" or (name == "geoapify" and GEOAPIFY_API_KEY)
+                 or (name == "amap" and AMAP_KEY) or (name == "tencent" and TENCENT_MAP_KEY)), "osm")
+
+
+def map_candidates(name: str = "", overseas: bool = False) -> list[str]:
+    """按目的地排序要尝试的地图服务：国内先高德/腾讯，海外只走全球服务；显式 MAP_PROVIDER 时只走它。"""
+    if MAP_PROVIDER in ("geoapify", "tencent", "amap", "osm"):
+        ready = (MAP_PROVIDER == "osm" or (MAP_PROVIDER == "geoapify" and GEOAPIFY_API_KEY)
+                 or (MAP_PROVIDER == "amap" and AMAP_KEY) or (MAP_PROVIDER == "tencent" and TENCENT_MAP_KEY))
+        return [MAP_PROVIDER] if ready else []
+    order = ("osm", "geoapify") if (overseas or is_overseas(name)) else MAP_PROVIDER_ORDER
+    result = [n for n in order
+              if n == "osm" or (n == "geoapify" and GEOAPIFY_API_KEY)
+              or (n == "amap" and AMAP_KEY) or (n == "tencent" and TENCENT_MAP_KEY)]
+    return result or ["osm"]
+
+
+def map_ready() -> bool:
+    return bool(map_candidates())
 
 
 def map_js_ready() -> bool:

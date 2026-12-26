@@ -23,7 +23,7 @@ from urllib.parse import quote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, now as nowmod, pdf_export, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, now as nowmod, pdf_export, profile, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -137,8 +137,8 @@ DESTINATION_TREE: dict[str, dict[str, list[str]]] = {
         "天津市": ["天津市"],
         "宁夏回族自治区": ["银川市", "中卫市"],
     },
-    # 预留位：后续要走出国门时，按同样三层结构补数据即可，联动与 payload 逻辑都不用改。
-    "🌏 其他国家 / 地区（敬请期待）": {
+    # 海外目的地：地图走 OpenStreetMap / Photon，路线只支持步行与驾车（不提供公交班次）
+    "🌏 其他国家 / 地区": {
         "🇯🇵 日本": ["东京", "大阪", "京都", "北海道"],
         "🇹🇭 泰国": ["曼谷", "清迈", "普吉岛"],
         "🇸🇬 新加坡": ["新加坡"],
@@ -4355,7 +4355,14 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
 
     st.session_state["f_days"] = int(payload.get("days") or CONSTRAINT_DEFAULTS["days"])
     st.session_state["f_people"] = int(payload.get("people") or CONSTRAINT_DEFAULTS["people"])
+    st.session_state["f_rooms"] = int(payload.get("rooms") or (st.session_state["f_people"] + 1) // 2)
+    st.session_state["f_rooms_custom"] = payload.get("rooms") is not None
+    st.session_state["f_hotel_requirements"] = str(payload.get("hotel_requirements") or "")
     st.session_state["f_budget"] = int(float(payload.get("budget") or CONSTRAINT_DEFAULTS["budget"]))
+    st.session_state["f_budget_custom"] = payload.get("budget") is not None
+    selected_profile = profile.normalize(payload, text=str(payload.get("idea") or payload.get("request") or ""))
+    for key, value in selected_profile.items():
+        st.session_state["f_" + key] = value
 
     # 「大致想法」是同行人 / 偏好的唯一入口：卡片没有原句时，用标签拼一句自然语言。
     idea = payload.get("idea")
@@ -6330,7 +6337,8 @@ def render_today(result):
             lines.append("**当前站** " + str(state["current"].get("name"))
                          + f"（{state['current'].get('start')}–{state['current'].get('end')}）")
         elif state.get("next"):
-            lines.append("**还没到第一站**，下一站 " + str(state["next"].get("name"))
+            lead = "这一天尚未开始" if state.get("phase") == "before" else "下一站"
+            lines.append("**" + lead + "**，" + str(state["next"].get("name"))
                          + f"（{state['next'].get('start')} 开始）")
         else:
             lines.append("**当前没有安排**")
@@ -6345,7 +6353,8 @@ def render_today(result):
             st.caption(state["note"])
         act = st.columns([1, 1, 1, 2.2], vertical_alignment="center")
         for i, minutes in enumerate((15, 30, 60)):
-            if act[i].button(f"我晚了 {minutes} 分钟", key=f"late_{minutes}", width="stretch"):
+            if act[i].button(f"我晚了 {minutes} 分钟", key=f"late_{minutes}",
+                             width="stretch", disabled=state.get("phase") != "day"):
                 try:
                     plan = nowmod.late_plan(result, day_no, minutes,
                                             now_min=picked.hour * 60 + picked.minute)
@@ -6537,7 +6546,11 @@ def _render_guide_page():
         if key not in s:
             s[key] = value
     studio.hero()
-    cities = list(dict.fromkeys([*CITY_CARDS, *(city for group in DESTINATION_TREE["🇨🇳 中国"].values() for city in group), *studio.ORIGINS]))
+    cities = list(dict.fromkeys([
+        *CITY_CARDS,
+        *(city for provinces in DESTINATION_TREE.values() for group in provinces.values() for city in group),
+        *studio.ORIGINS,
+    ]))
     missing = [] if config.draft_only() else config.require_keys()
     studio.planner(cities=cities, parse=parse_plan_text, city_to_region=_locate_city,
                    modes=TRANSPORT_MODE_ORDER, defaults=CONSTRAINT_DEFAULTS,
@@ -7418,7 +7431,7 @@ def _landmark_place(text: str, *, allow_lookup: bool = True) -> dict[str, str] |
         if name in text:
             province, city = LANDMARK_ALIAS[name]
             return {"landmark": name, "country": _country_of(province), "province": province, "city": city}
-    if not config.AMAP_KEY or not allow_lookup:
+    if not config.map_ready() or not allow_lookup:
         return None
     hit = _LANDMARK_TAIL.search(text)
     if not hit:
@@ -7707,6 +7720,9 @@ def _apply_idea_autofill() -> list[str]:
             applied.append(f"总预算 ¥{new_budget:,}")
     if new_budget is not None:
         st.session_state["f_budget"] = new_budget
+        st.session_state["f_budget_custom"] = True
+    for key, value in profile.infer(idea).items():
+        st.session_state["f_" + key] = value
     return applied
 
 
@@ -7750,7 +7766,17 @@ def _state_snapshot() -> dict[str, Any]:
         "end": end,
         "days": days,
         "people": st.session_state.get("f_people", CONSTRAINT_DEFAULTS["people"]),
+        "rooms": st.session_state.get("f_rooms"),
+        "hotel_requirements": st.session_state.get("f_hotel_requirements", ""),
         "budget": st.session_state.get("f_budget", CONSTRAINT_DEFAULTS["budget"]),
+        "budget_custom": bool(st.session_state.get("f_budget_custom")),
+        "budget_style": st.session_state.get("f_budget_style", profile.DEFAULTS["budget_style"]),
+        "hotel_style": st.session_state.get("f_hotel_style", profile.DEFAULTS["hotel_style"]),
+        "food_style": st.session_state.get("f_food_style", profile.DEFAULTS["food_style"]),
+        "transport_priority": st.session_state.get("f_transport_priority", profile.DEFAULTS["transport_priority"]),
+        "pace": st.session_state.get("f_pace", profile.DEFAULTS["pace"]),
+        "dietary": st.session_state.get("f_dietary", ""),
+        "must_do": st.session_state.get("f_must_do", ""),
         "transport_mode": st.session_state.get(
             "f_transport_mode",
             long_haul.MODE_LABELS[CONSTRAINT_DEFAULTS["transport_mode"]],
@@ -7789,7 +7815,17 @@ def _payload_from_state() -> dict[str, Any]:
         "city": "" if snap["city"] in unlimited else snap["city"],
         "days": _span_days(start, end),
         "people": int(snap["people"] or CONSTRAINT_DEFAULTS["people"]),
+        "rooms": int(snap["rooms"] or 1),
+        "hotel_requirements": snap["hotel_requirements"],
         "budget": float(snap["budget"] or CONSTRAINT_DEFAULTS["budget"]),
+        "budget_custom": snap["budget_custom"],
+        "budget_style": snap["budget_style"],
+        "hotel_style": snap["hotel_style"],
+        "food_style": snap["food_style"],
+        "transport_priority": snap["transport_priority"],
+        "pace": snap["pace"],
+        "dietary": snap["dietary"],
+        "must_do": snap["must_do"],
         "transport_mode": _transport_mode_code(snap.get("transport_mode")),
         "start_date": start.isoformat(),
         "end": end.isoformat(),
@@ -7906,7 +7942,17 @@ AGENT_PAYLOAD_KEYS = (
     "city",
     "days",
     "people",
+    "rooms",
+    "hotel_requirements",
     "budget",
+    "budget_custom",
+    "budget_style",
+    "hotel_style",
+    "food_style",
+    "transport_priority",
+    "pace",
+    "dietary",
+    "must_do",
     "transport_mode",
     "start_date",
     "companions",
@@ -9242,7 +9288,8 @@ def _table_rows(days: list[dict[str, Any]]) -> str:
                 cost = float(item.get("cost") or 0)
             except (TypeError, ValueError):
                 cost = 0.0
-            cost_txt = f"¥{cost:g}" if cost else ("待核实" if item.get("draft_price") else "免费")
+            unknown_price = str(item.get("cost_basis") or "").lower() == "unknown"
+            cost_txt = f"¥{cost:g}" if cost else ("待核实" if unknown_price or item.get("draft_price") else "免费")
             note = str(item.get("note") or "").strip()
             parts.append(
                 "<tr>"
@@ -9631,6 +9678,22 @@ def show_result(result: dict[str, Any]) -> None:
         st.caption("离线示例 · 时间和费用仅供体验，未查询地图、天气和票务。")
     if result.get("draft"):
         st.caption(draft.NOTICE + " 请按实际到站时间调整。")
+    if not result.get("example") and not result.get("draft"):
+        st.caption(
+            f"本次按 {c.get('budget_style', '均衡性价比')} · {c.get('hotel_style', '交通方便')}住宿 · "
+            f"{c.get('food_style', '本地特色')}餐饮 · {c.get('transport_priority', '少折腾')}交通 · "
+            f"{c.get('pace', '适中')}节奏安排。"
+        )
+        if c.get("dietary"):
+            st.caption(f"饮食要求：{c['dietary']}。餐厅菜单未取得可靠信息时，请出发前与店家确认。")
+        if c.get("hotel_requirements"):
+            st.caption(f"住宿要求：{c['hotel_requirements']}。设施与房型未取得可靠信息时，请预订前向酒店确认。")
+    overseas_src = config.is_overseas(str(c.get("city") or "")) or config.is_overseas(str(c.get("origin") or ""))
+    if (config.map_provider() in ("osm", "geoapify") or overseas_src) and not result.get("example") and not result.get("draft"):
+        source = "Geoapify + © OpenStreetMap contributors" if config.map_provider() == "geoapify" and not overseas_src else "© OpenStreetMap contributors"
+        st.caption(f"地点数据 {source}；打车费为估算，公交路线与票价需另行核实。")
+    if result.get("status") in ("max_iterations", "needs_adjustment") and result.get("issues"):
+        st.warning("规划尚有未核实项：" + "；".join(str(x) for x in result["issues"][:3]))
     render_dashboard(result, itinerary, days)
     render_today(result)
     changes_ui.render(result,_commit_revision,undo=_undo_one)

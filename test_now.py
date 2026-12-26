@@ -41,6 +41,13 @@ class Phases(unittest.TestCase):
         self.assertEqual(got["phase"], "before")
         self.assertEqual(got["day"], 1)
 
+    def test_manual_future_day_ignores_today_clock(self):
+        got = now.status(self.it, self.c, today=dt.date(2026, 12, 20), now=12 * 60,
+                         day_no=1)
+        self.assertEqual(got["phase"], "before")
+        self.assertEqual(got["next"]["name"], "天安门广场")
+        self.assertIsNone(got["current"])
+
     def test_e1_mid_day_current_and_next(self):
         got = now.status(self.it, self.c, today=dt.date(2026, 12, 25), now=9 * 60 + 30)
         self.assertEqual(got["phase"], "day")

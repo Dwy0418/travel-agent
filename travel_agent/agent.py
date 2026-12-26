@@ -10,7 +10,7 @@ import time
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from . import config, llm, long_haul, natural, schemas, tools, validator, zh_labels
+from . import config, llm, long_haul, natural, profile, schemas, tools, validator, zh_labels
 from .store import prefs as _prefs
 
 #: 技术明细（原始参数、坐标、耗时）只进后台日志文件，不上屏。
@@ -18,7 +18,7 @@ _detail_logger = logging.getLogger("travel_agent.detail")
 
 
 SYSTEM_PROMPT = """你是专业的国内旅行规划师，严格遵守以下规则：
-1. 所有事实数据（景点、天气、路程、价格）必须调用工具获取，禁止编造任何信息。
+1. 景点、天气和路程必须调用工具获取，禁止编造；工具没有返回的价格只能明确标为估算或待核实。
 2. 严格按照用户的约束规划：天数、预算、同行人、特殊需求（如避雨、少走路、老人同行等）。
 3. 规划时按天拆分，每天不超过3个主要景点，景点间路程+游览时间总和不超过当日可用时长（默认8小时，早9到晚6）。
 4. 优先把户外景点排到晴天，室内景点可以排雨天。
@@ -42,8 +42,8 @@ SYSTEM_PROMPT = """你是专业的国内旅行规划师，严格遵守以下规�
 13. 凡是打车 / 网约车 / 自驾 / 包车 / 地铁 / 公交等付费方式产生的车费，必须单列一条 type=transport
     的条目并写 cost（取 plan_route 返回的 cost_yuan）；景点条目的 transport 字段只表示「怎么到达」，
     不能代替交通条目。只有全程步行或免费接驳时，才允许没有 transport 条目。
-14. 付费项目必须写真实单价，禁止用 0 敷衍：打车 / 网约车按里程估 10-30 元/段，正餐按 20-80 元/人，
-    门票按实际票价填写。只有确实免费的项目（公园、步道、免费展馆、酒店含早）才填 0；
+14. 付费项目不得用 0 敷衍：打车费根据路线估算，正餐和住宿按用户选择的消费档次估算并注明估算，
+    门票有可靠票价时才标为已确认。只有确实免费的项目才填 0 并标明免费；
     安排了打车、正餐、收费景点却写 0 / 免费，会被校验打回重写。
 15. 仅在明确跨城出游时，首日与末日要给大交通留时间：首日只排到达后的半天（最多 2 个景点、游览不超过 3 小时），
     末日只排返程前的半天（最多 2 个景点），返程后不再排景点；中间日正常安排。
@@ -53,7 +53,15 @@ SYSTEM_PROMPT = """你是专业的国内旅行规划师，严格遵守以下规�
 17. 不要在 summary / tips 里写「大交通约 X 元」「高铁二等座约 X」这类汇总说明：合计与票价依据由程序渲染，你只负责逐条 items。
 18. 工具一轮发完：同一轮可以同时调用多个工具（程序会并行执行），同一天的几段 route、餐厅、酒店一次发出，
     不要一个点一个点分多轮查；上文已给天气与景点候选的，除非确实缺数据，不要再重复搜索。
-    目标是「最多 3 轮工具调用 + 1 轮定稿」，用户不接受把时间耗在反复取数上。"""
+    目标是「最多 3 轮工具调用 + 1 轮定稿」，用户不接受把时间耗在反复取数上。
+19. 用户不应再自行拼凑方案：过夜行程要给具体住宿地点、入住时段和到下一站的交通；
+    每天给午餐和晚餐的具体餐厅与用餐时段，过夜时提示次日早餐选择；住宿 cost 要覆盖全部房间，
+    重点标明每段怎么走、花多久、钱是实价还是估价。
+    用户偏好省钱则优先免费景点、交通方便的低价住宿和少花钱的出行方式；
+    用户偏好奢华则优先品质住宿、精致餐饮与舒适交通，不得机械套用经济模板。
+    对营业、菜单、房价和票价等未返回的数据明确写待核实，不能假装已订或已验证。
+20. 景点、餐厅和酒店名称必须能在地点检索结果中找到。菜名不能当餐厅名，酒店周边散步不能当景点。
+    默认过夜数为天数减一；若提到续住、加住，必须有单独住宿条目及对应费用。"""
 
 OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如下（字段名不得改动、禁止多余文字）：
 {
@@ -73,6 +81,7 @@ OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如
           "lng": 116.407,
           "lat": 24.276,
           "cost": 60,
+          "cost_basis": "estimated",
           "indoor": false,
           "open_time": "08:00-18:00",
           "transport": "driving",
@@ -87,7 +96,9 @@ OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如
 字段硬性要求：
 - type 只能是 attraction / food / hotel / transport / rest；只有 attraction 参与可行性校验。
 - lng / lat 必须是 geocode 或 search_poi 返回的真实坐标（GCJ-02），经度在前；禁止编造。
-- cost 取 POI 的 cost 字段（未知填 0），open_time 取 POI 的 open_time（未返回填空字符串）。
+- cost_basis 只能是 confirmed / estimated / unknown / free。POI 未返回票价时，景点 cost 填 0、cost_basis 填 unknown，不得称免费；
+  餐饮和住宿有具体店名但无报价时按用户消费档次估价，cost_basis 填 estimated；确有免费依据才填 free。
+- open_time 取 POI 的 open_time（未返回填空字符串，不要编造）。
 - indoor：博物馆/展馆/纪念馆等室内为 true，公园/山地/街区/茶田等户外为 false。
 - 每天时间在 09:00-18:00 之间，最多 3 个 attraction（结构化约束给出更低上限时以约束为准），相邻景点之间必须留出交通时间（按 plan_route 结果留足，宁可多留 10-15 分钟）。
 - 单日时间预算（先算再排，别排完才发现超时）：游览合计 ≤ 5 小时（带老人/小孩 ≤ 4 小时）；
@@ -252,6 +263,8 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         raise AgentError("请先填写目的地城市")
     request = str(raw.get("request") or "").strip()
     nat = natural.extract_all(request)
+    selected = profile.normalize(raw, text=request)
+    must_do_nat = natural.extract_all(selected["must_do"])
     saved = _prefs()  # 已保存的偏好：只在这次没说到的项上补默认
 
     # 冲突规则：原话写明的天数 / 人数 / 预算优先于下拉框，与前端填写口径一致。
@@ -262,7 +275,9 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     if not 1 <= days <= 10:
         raise AgentError("行程天数需在 1-10 天之间")
     people = max(1, int(nat["people"] or raw.get("people") or 1))
-    budget = float(raw.get("budget") or 0) or 3000.0
+    budget = float(raw.get("budget") or 0) or float(
+        profile.suggested_budget(selected["budget_style"], people, days)
+    )
     if nat["per_person"]:
         budget = float(nat["per_person"]) * people
     elif nat["budget"]:
@@ -296,14 +311,14 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
 
     avoid = _merge_tags(raw.get("avoid"), nat["avoid"])
     hard = _merge_tags(raw.get("hard"), nat["hard"])
-    foods = _merge_tags(raw.get("foods"), nat["foods"])
-    styles = _merge_tags(raw.get("styles"), nat["styles"])
+    foods = _merge_tags(_merge_tags(raw.get("foods"), nat["foods"]), must_do_nat["foods"])
+    styles = _merge_tags(_merge_tags(raw.get("styles"), nat["styles"]), must_do_nat["styles"])
 
     elder = "带老人" in companions
     child = "带小孩" in companions
-    relaxed = "少走路/休闲游" in preferences
+    relaxed = "少走路/休闲游" in preferences or selected["pace"] == "轻松慢游"
     indoor = "室内为主" in preferences
-    slow_pace = elder or child or relaxed
+    slow_pace = elder or child or relaxed or selected["pace"] == "轻松慢游"
 
     mode = str(raw.get("transport_mode") or long_haul.DEFAULT_MODE).strip()
     if mode not in long_haul.MODE_LABELS:
@@ -312,21 +327,35 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
             long_haul.DEFAULT_MODE,
         )
 
+    origin = str(raw.get("origin") or "").strip() or str(nat.get("origin") or "").strip()
+    # 「仅规划市内」/ 海外目的地（不走国内跨城交通）→ 出发地视为同城，不生成去程返程
+    if raw.get("local_only") or origin in ("仅规划市内", "市内", "本地") or config.is_overseas(city):
+        origin = city
+
     return {
-        "origin": str(raw.get("origin") or "").strip() or str(nat.get("origin") or "").strip(),
+        "origin": origin,
         "city": city,
         "days": days,
         "people": people,
         "transport_mode": mode,
         "transport_label": long_haul.mode_label(mode),
         "rooms": max(1, int(raw.get("rooms") or (people + 1) // 2)),
+        "hotel_requirements": str(raw.get("hotel_requirements") or "").strip()[:100],
         "budget": budget,
         "companions": companions,
         "preferences": preferences,
         "start_date": start.isoformat(),
         "daily_hours": config.DAILY_HOURS,
-        "food_per_person_per_day": float(raw.get("food_per_person_per_day") or config.FOOD_PER_PERSON_PER_DAY),
-        "hotel_per_night": float(raw.get("hotel_per_night") or config.HOTEL_PER_NIGHT),
+        "food_per_person_per_day": float(raw.get("food_per_person_per_day") or profile.FOOD_PER_PERSON_DAY[selected["budget_style"]]),
+        "hotel_per_night": float(raw.get("hotel_per_night") or profile.HOTEL_PER_ROOM_NIGHT[selected["budget_style"]]),
+        **selected,
+        "budget_custom": bool(raw.get("budget_custom") or nat["budget"] or nat["per_person"]),
+        "budget_conflict": bool(
+            (raw.get("budget_custom") or nat["budget"] or nat["per_person"])
+            and selected["budget_style"] in ("舒适优先", "品质奢华")
+            and budget < profile.suggested_budget(selected["budget_style"], people, days) * .6
+        ),
+        "complete_meals": bool(raw.get("confirmed") or raw.get("complete_meals")),
         "request": request,
         # 约束提取的落地口径：validator 与提示词共用，避免各说各话。
         "elder": elder,
@@ -392,6 +421,24 @@ def _same_city_name(a: str, b: str) -> bool:
     return bool(left) and left == right
 
 
+def _unsupported_local_transit(itinerary: dict[str, Any]) -> bool:
+    """The OSM adapter cannot verify transit lines, stops, travel times or fares."""
+    for day in itinerary.get("days") or []:
+        for item in day.get("items") or []:
+            if str(item.get("transport") or "") == "transit":
+                return True
+            if str(item.get("type") or "") == "transport":
+                description = f"{item.get('name') or ''} {item.get('note') or ''}"
+                if any(word in description for word in ("公交", "地铁", "换乘", "乘坐")):
+                    return True
+    return False
+
+
+def _osm_only(c: dict[str, Any]) -> bool:
+    """当前用 OSM 或目的地是海外：没有公交线路数据，市内只能步行/驾车。"""
+    return config.map_provider() == "osm" or config.is_overseas(str(c.get("city") or ""))
+
+
 def constraint_lines(c: dict[str, Any]) -> str:
     start = date.fromisoformat(c["start_date"])
     dates = [f"第{i + 1}天 {(start + timedelta(days=i)).isoformat()}" for i in range(c["days"])]
@@ -403,6 +450,9 @@ def constraint_lines(c: dict[str, Any]) -> str:
         f"- 总预算上限：{c['budget']:.0f} 元（硬性红线；每个条目按实际单价写 cost，不要写合计）",
         f"- 同行人：{companions}",
         f"- 特殊偏好：{c['preferences'] or '无'}",
+        f"- 消费档次：{c.get('budget_style', '均衡性价比')}；住宿：{c.get('hotel_style', '交通方便')}；"
+        f"餐饮：{c.get('food_style', '本地特色')}；市内交通：{c.get('transport_priority', '少折腾')}；"
+        f"节奏：{c.get('pace', '适中')}",
         f"- 每日可用时长：{c['daily_hours']:.0f} 小时（09:00-18:00）",
         f"- 大交通：{long_haul.mode_label(c.get('transport_mode'))}。首日扣除大交通后只排半天"
         "（最多 2 个景点、游览不超过 3 小时），末日返程前只排半天（最多 2 个景点）；"
@@ -426,6 +476,19 @@ def constraint_lines(c: dict[str, Any]) -> str:
         lines.append(f"- 想吃的当地美食：{'、'.join(c['foods'])}（至少安排一顿相关餐厅）")
     if c.get("styles"):
         lines.append(f"- 想看的景观类型：{'、'.join(c['styles'])}")
+    if c.get("dietary"):
+        lines.append(f"- 饮食要求：{c['dietary']}；餐厅菜单无法从地点搜索核实时，必须标注待确认并提供可替换选择")
+    lines.append(f"- 住宿费用按 {c['rooms']} 间房合计，不得只写一间房价；未查到房价时按消费档次估算并标明")
+    if c.get("origin") and not _same_city_name(c.get("origin"), c.get("city")):
+        lines.append(
+            f"- 跨城出行共需 {max(0, int(c['days']) - 1)} 晚住宿：每一晚（含到达当晚、即使傍晚才到）都要写一条 hotel 条目并计房费，返程日不需要住宿，首晚不得漏写"
+        )
+    if c.get("hotel_requirements"):
+        lines.append(f"- 住宿硬要求：{c['hotel_requirements']}；地图无法验证设施时标注待向酒店确认，不得声称已核实")
+    if c.get("must_do"):
+        lines.append(f"- 一定要安排：{c['must_do']}；若无法查到真实地点，明确说明未满足，不要杜撰")
+    if c.get("budget_conflict"):
+        lines.append("- 消费档次与明确预算有冲突：预算上限优先；在上限内尽量保留用户看重的品质，做不到的项目要如实说明")
     if c.get("slow_pace"):
         lines.append(
             f"- 体力与节奏（必须执行）：每天最多 {c['max_attractions']} 个景点，"
@@ -436,8 +499,18 @@ def constraint_lines(c: dict[str, Any]) -> str:
         lines.append("- 室内优先：博物馆 / 美术馆 / 展馆至少占全部景点的一半，户外点位少排")
     if c.get("extreme_budget"):
         lines.append(
-            "- 极限压缩（必须执行）：住宿改青旅/床位或该城市最便宜的选项，市内交通以公交/地铁/步行为主，"
+            "- 极限压缩（必须执行）：住宿改青旅/床位或该城市最便宜的选项，市内交通以可查证的低价方式和步行为主，"
             "餐饮按人均 30 元/天以内，只安排免费或低价景点；每一项仍要写清单次花费"
+        )
+    if _osm_only(c):
+        lines.append(
+            "- 当前地图仅能核实步行与驾车路线，没有公交/地铁线路数据。市内交通只安排 walking 或 driving；"
+            "不得把直线距离估算写成公交线路、站名、票价或确切车程。短距离优先步行，远距离驾车费用标估算。"
+        )
+    if config.is_overseas(str(c.get("city") or "")):
+        lines.append(
+            "- 海外目的地：景点/餐饮/酒店名称一律照抄地图返回的原名（可能是日文、泰文、英文等），不要自行翻译或编造；"
+            "费用按当地货币或人民币估算并标 estimated，汇率拿不准就注明需核实。"
         )
     if c.get("return_time"):
         buffer = c.get("station_buffer")
@@ -558,6 +631,61 @@ class TravelAgent:
                 if pics:
                     item["photos"] = list(pics)
 
+    def _annotate_cost_basis(self, itinerary: dict[str, Any]) -> None:
+        """Keep unknown tickets out of the 'free' bucket and mark unsourced prices."""
+        pois = [poi for result in (self.state.get("tool_results_cache") or {}).values()
+                if isinstance(result, dict) for poi in (result.get("pois") or [])
+                if isinstance(poi, dict)]
+        for day in itinerary.get("days") or []:
+            for item in day.get("items") or []:
+                kind = str(item.get("type") or "")
+                if kind not in ("attraction", "food", "hotel", "transport"):
+                    continue
+                cost = _item_cost(item)
+                def same_place(poi: dict[str, Any]) -> bool:
+                    if not poi.get("name") or str(poi["name"]) not in str(item.get("name") or ""):
+                        return False
+                    try:
+                        return (abs(float(poi["lng"]) - float(item["lng"])) < .001
+                                and abs(float(poi["lat"]) - float(item["lat"])) < .001)
+                    except (KeyError, TypeError, ValueError):
+                        return False
+
+                source = next((poi for poi in pois if same_place(poi)), None)
+                if kind == "attraction":
+                    if cost <= 0 and (source is None or source.get("cost") is None):
+                        item["cost_basis"] = "unknown"
+                    elif cost > 0 and (source is None or source.get("cost") is None):
+                        item["cost_basis"] = "estimated"
+                elif kind in ("food", "hotel") and cost > 0:
+                    item["cost_basis"] = "estimated" if source is None or source.get("cost") is None else (item.get("cost_basis") or "estimated")
+                elif kind == "transport" and cost > 0:
+                    item["cost_basis"] = item.get("cost_basis") or "estimated"
+
+    def _unverified_venues(self, itinerary: dict[str, Any]) -> list[str]:
+        """Check that named places were returned by a map search in this run."""
+        known = {
+            str(poi.get("name") or "").strip()
+            for result in (self.state.get("tool_results_cache") or {}).values()
+            if isinstance(result, dict)
+            for poi in result.get("pois") or []
+            if isinstance(poi, dict) and poi.get("name")
+        }
+        if not known:
+            return []
+        missing: list[str] = []
+        for day in itinerary.get("days") or []:
+            for item in day.get("items") or []:
+                if item.get("type") not in ("attraction", "food", "hotel"):
+                    continue
+                name = str(item.get("name") or "").strip()
+                if name and not any(
+                    name == place or name.startswith(place + " ") or name.startswith(place + "（")
+                    for place in known
+                ) and name not in missing:
+                    missing.append(name)
+        return missing
+
     def _place_name(self, lng: Any, lat: Any) -> str:
         try:
             key = (round(float(lng), 4), round(float(lat), 4))
@@ -624,6 +752,10 @@ class TravelAgent:
             self._log_detail("tool_call_invalid", {"tool": name, "args": raw_args, "error": err})
             return result
 
+        if name == "plan_route":
+            # 海外行程坐标是 WGS-84，路线只能走 OSM，不能把坐标交给高德
+            valid = dict(valid)
+            valid["overseas"] = config.is_overseas(self._city())
         cache: dict[str, Any] = self.state.setdefault("tool_results_cache", {})
         cache_key = f"{name}:{json.dumps(valid, sort_keys=True, ensure_ascii=False)}"
         if name != "estimate_budget" and cache_key in cache:
@@ -807,7 +939,7 @@ class TravelAgent:
         coords = ""
         if c.get("lng") is not None:
             coords = (
-                f"\n城市中心坐标（已由 geocode 工具返回，GCJ-02，经度在前）："
+                f"\n城市中心坐标（已由 geocode 工具返回，{c.get('coordinate_system') or 'GCJ-02'}，经度在前）："
                 f"lng={c['lng']}, lat={c['lat']}，可直接用于 get_weather。"
             )
         prefetched = self._prefetch_block(c)
@@ -825,7 +957,11 @@ class TravelAgent:
             "【从大致想法提取的约束（必须执行，不能只把原话抄一遍）】\n"
             f"- 同行人：{'、'.join(c.get('companions') or []) or '无'}\n"
             f"- 偏好：{c.get('preferences') or '无'}\n"
-            f"- 每日景点上限：{c.get('max_attractions', config.MAX_ATTRACTIONS_PER_DAY)} 个；"
+            f"- 消费档次：{c['budget_style']}；住宿：{c['hotel_style']}；餐饮：{c['food_style']}；"
+            f"市内交通：{c['transport_priority']}；节奏：{c['pace']}\n"
+            + (f"- 忌口/饮食要求：{c['dietary']}（菜单未核实就写待确认）\n" if c.get('dietary') else "")
+            + (f"- 一定要安排：{c['must_do']}\n" if c.get('must_do') else "")
+            + f"- 每日景点上限：{c.get('max_attractions', config.MAX_ATTRACTIONS_PER_DAY)} 个；"
             f"单日游览合计上限：{c.get('dwell_hours', 5)} 小时\n"
             + (
                 "- 慢节奏要求：12:00-14:00 必须安排至少 45 分钟休息（type 填 rest），"
@@ -896,6 +1032,11 @@ class TravelAgent:
             raise AgentError(str(exc)) from exc
         if usage:
             self.state["usage"] = usage
+            if usage.get("provider_label"):
+                self.state["llm_providers_used"] = list(dict.fromkeys(
+                    [*(self.state.get("llm_providers_used") or []), usage["provider_label"]]
+                ))
+                self._trace(f"{self._rp()}模型：{usage['provider_label']}", "model")
             if usage.get("finish_reason") == "length":
                 self.state["truncated"] = True
                 self._trace(f"{self._rp()}输出触达长度上限被截断，将要求模型精简后重发", "truncated")
@@ -909,6 +1050,7 @@ class TravelAgent:
         result = self._execute("geocode", {"place_name": c["city"]}, source="prepare")
         if result.get("success"):
             c["lng"], c["lat"] = result["lng"], result["lat"]
+            c["coordinate_system"] = result.get("coordinate_system") or "GCJ-02"
             c["city_full"] = result.get("city") or c["city"]
             self._trace(
                 f"{self._rp()}城市定位完成：{c['city_full']}（用于天气与路程计算）",
@@ -927,10 +1069,23 @@ class TravelAgent:
                 c["origin_lng"], c["origin_lat"] = seed["lng"], seed["lat"]
                 self._log_detail("origin_center", {"city": origin, "lng": seed["lng"], "lat": seed["lat"]})
 
+    def _longhaul_budget(self, c: dict[str, Any]) -> float:
+        """跨城往返大交通的估算费用：先把这笔钱算进预算校验，别等生成完才发现超支。"""
+        origin = str(c.get("origin") or "").strip()
+        if not origin or _same_city_name(origin, str(c.get("city") or "")):
+            return 0.0
+        if None in (c.get("origin_lng"), c.get("origin_lat"), c.get("lng"), c.get("lat")):
+            return 0.0
+        distance = long_haul.haversine_km((c["origin_lng"], c["origin_lat"]), (c["lng"], c["lat"]))
+        if not distance:
+            return 0.0
+        mode = long_haul.resolve_mode(c.get("transport_mode"), distance)
+        return float(long_haul.estimate(mode, distance, int(c.get("people") or 1))["total"]) * 2
+
     # ------------------------------------------------------------------ #
     # 代码侧预取：进模型前把天气与景点候选查好（省掉 1-2 轮纯取数往返）
     # ------------------------------------------------------------------ #
-    PREFETCH_KEYWORDS = (("景点", 8), ("公园", 6), ("博物馆", 6))
+    PREFETCH_KEYWORDS = (("景点", 8), ("美食", 6), ("酒店", 4))
 
     def _prefetch_results(
         self, tasks: list[tuple[str, dict[str, Any]]]
@@ -988,11 +1143,11 @@ class TravelAgent:
                 )
             )
         keywords = list(self.PREFETCH_KEYWORDS)
-        # 餐饮与住宿也一起预取：模型少一轮「先查餐厅再查酒店」的往返，校验要的餐饮/住宿花费也有真值可填
-        keywords += [("美食", 6), ("酒店", 4)]
         if c.get("indoor"):
             seen_kw = {kw for kw, _ in keywords}
-            keywords += [(kw, n) for kw, n in (("美术馆", 4), ("展览馆", 4)) if kw not in seen_kw]
+            keywords += [(kw, n) for kw, n in (("博物馆", 5),) if kw not in seen_kw]
+        elif c.get("slow_pace") or c.get("budget_style") == "省钱优先":
+            keywords.append(("公园", 5))
         # 用户点名的景观类型直接进候选，模型才有真实可用的点位可挑
         for style in (c.get("styles") or [])[:2]:
             if all(kw != style for kw, _ in keywords):
@@ -1107,6 +1262,9 @@ class TravelAgent:
         )
         self._seed_city(c)
         self._prefetch(c)
+        pools = (self.state.get("prefetch") or {}).get("pois", {})
+        if not any(items for keyword, items in pools.items() if keyword not in ("美食", "酒店")):
+            raise AgentError("地图暂时没有返回可核实的景点，请稍后重试，避免生成未经核实的行程。")
         self._check_cancelled()
         return c
 
@@ -1218,7 +1376,23 @@ class TravelAgent:
             # 即使最终因校验未通过而停在 max_iterations，也要把最后一稿的估算车费落回明细，
             # 否则模型漏写 transport 条目时 transport 桶会一直是 0。
             self.state["leg_transport"] = (leg_cost, leg_notes)
-            issues = validator.validate(parsed, c, router=self._validate_router, extra_transport=leg_cost)
+            longhaul_cost = self._longhaul_budget(c)
+            # 往返大交通已吃掉七成以上预算时，让模型为预算反复重排也压不下来，结束后如实提示超支即可
+            if longhaul_cost and float(c.get("budget") or 0) and longhaul_cost >= float(c["budget"]) * 0.7:
+                longhaul_cost = 0.0
+            issues = validator.validate(parsed, c, router=self._validate_router,
+                                        extra_transport=leg_cost + longhaul_cost)
+            unverified = self._unverified_venues(parsed)
+            if unverified:
+                issues.append(
+                    "以下地点未在地图检索结果中找到：" + "、".join(unverified[:5])
+                    + "。请搜索并换成真实景点/餐厅/酒店名称；找不到就明确取消，不得编造。"
+                )
+            if _osm_only(c or {}) and _unsupported_local_transit(parsed):
+                issues.append("当前地图查不到公交/地铁线路；请改用已核实的步行或驾车路线，不能编造公交车程和票价")
+            if any("续住" in str(item.get("note") or "") or "加住" in str(item.get("note") or "")
+                   for day in parsed.get("days") or [] for item in day.get("items") or []):
+                issues.append("行程备注提到续住/加住，但房费可能没有单列；请去掉未经确认的续住承诺，或增加对应住宿费用条目")
             if issues:
                 self._flush_cache_summary()
                 self._trace(f"{self._rp()}校验结果：发现 {len(issues)} 个问题，需要重排", "validation")
@@ -1269,6 +1443,7 @@ class TravelAgent:
             itinerary = self.state.get("itinerary_draft") or {}
         # 实拍图只从真实 POI 缓存里取，按地点名精确匹配；没有就留空
         self._attach_poi_photos(itinerary)
+        self._annotate_cost_basis(itinerary)
         if self.state.get("weather_unavailable"):
             for day in itinerary.get("days", []):
                 day["weather_note"] = "天气待核实"
@@ -1277,6 +1452,9 @@ class TravelAgent:
             _sanitize_tips(itinerary.get("tips") or []), _reservation_tips(itinerary)
         )
         status = ("max_iterations" if issues else "ok") if itinerary.get("days") else "failed"
+        if status == "ok" and not (self.state.get("prefetch") or {}).get("pois"):
+            issues.append("地图服务未返回可核实的地点，行程地点和坐标尚未核实")
+            status = "max_iterations"
 
         # 跨城去程/回程由代码统一生成：写进首末日明细，价格按公开区间估算并标注「估算」。
         origin_coord = (
@@ -1294,10 +1472,17 @@ class TravelAgent:
         origin_city = str(c.get("origin") or "").strip()
         if origin_city and not _same_city_name(origin_city, str(c.get("city") or "")):
             distance = long_haul.haversine_km(origin_coord, dest_coord)
-            info = long_haul.apply(itinerary, c, distance, origin_coord, dest_coord)
+            info = long_haul.apply(itinerary, c, distance, origin_coord, dest_coord, realtime=False)
         else:
             info = None
         if info:
+            travel_issues = long_haul.feasibility_issues(itinerary, info)
+            if travel_issues:
+                issues.extend(travel_issues)
+                if status == "ok":
+                    status = "needs_adjustment"
+                for issue in travel_issues:
+                    self._trace(f"{self._rp()}大交通可行性：{issue}", "issue", detail=issue)
             if info.get("source") == "amap":
                 price_note = f"票价来自高德实时查询（{info.get('queried_at')}，往返约 {info['total']:.0f} 元）"
             elif info.get("source") == "mixed":
@@ -1324,6 +1509,14 @@ class TravelAgent:
             budget["route_note"] = "点间交通费按路线估算并已写入当天的交通条目"
         cap = float(c.get("budget") or 0)
         budget = tools.apply_cap(budget, cap)
+        if budget.get("over") and status in ("ok", "needs_adjustment"):
+            note = (f"含往返大交通后总预算约 {budget['total']:.0f} 元，超过设定的 {cap:.0f} 元"
+                    f"（超 {budget['over_by']:.0f} 元）；可改更省钱的交通方式或住宿，或提高预算")
+            if note not in issues:
+                issues.append(note)
+            if status == "ok":
+                status = "needs_adjustment"
+            self._trace(f"{self._rp()}预算超支：{note}", "issue", detail=note)
         elapsed = round(time.time() - started, 1)
         tool_calls = self.state.get("tool_call_count", 0)
         cache_hits = self.state.get("cache_hits", 0)
@@ -1525,6 +1718,11 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"- 同行人：{'、'.join(c.get('companions') or []) or '无'}　特殊偏好：{c.get('preferences') or '无'}"
     )
     lines.append(
+        f"- 规划取向：{c.get('budget_style', '均衡性价比')} · 住宿 {c.get('hotel_style', '交通方便')} · "
+        f"餐饮 {c.get('food_style', '本地特色')} · 交通 {c.get('transport_priority', '少折腾')} · "
+        f"节奏 {c.get('pace', '适中')}"
+    )
+    lines.append(
         f"- 总预算：**{budget.get('total', 0)} 元**（用户上限 {float(c.get('budget') or 0):.0f} 元）"
     )
     lines.append(
@@ -1538,6 +1736,11 @@ def render_markdown(result: dict[str, Any]) -> str:
     for key, value in parts.items():
         lines.append(f"| {zh_labels.budget_item(key)} | {value} |")
     lines += [f"| **合计** | **{budget.get('total', 0)}** |", ""]
+    if budget.get("unknown_items"):
+        names = "、".join(str(name) for name in budget["unknown_items"][:6])
+        lines += [f"> 已列出的合计仅含有价格的项目。{names} 等费用待核实，最终花费可能增加。", ""]
+    if budget.get("estimated_items"):
+        lines += ["> 酒店、餐饮和部分交通价格为估算，预订或出发前请核对实时价格。", ""]
     if budget.get("route_note"):
         lines += [f"> {budget['route_note']}", ""]
 
@@ -1553,13 +1756,14 @@ def render_markdown(result: dict[str, Any]) -> str:
             note = item.get("note") or ""
             if item.get("open_time"):
                 note = f"营业 {item['open_time']}　{note}".strip()
+            price = "待核实" if str(item.get("cost_basis") or "").lower() == "unknown" and _item_cost(item) <= 0 else item.get("cost", 0)
             lines.append(
                 "| {time} | {type} | {name} | {transport} | {cost} | {note} |".format(
                     time=f"{item.get('start', '')}-{item.get('end', '')}",
                     type=zh_labels.item_type(item.get("type")),
                     name=item.get("name", ""),
                     transport=zh_labels.transport(item.get("transport")),
-                    cost=item.get("cost", 0),
+                    cost=price,
                     note=note.replace("|", "/"),
                 )
             )
@@ -1571,7 +1775,9 @@ def render_markdown(result: dict[str, Any]) -> str:
 
     issues = result.get("issues") or []
     if issues:
-        lines += ["## 未解决的校验问题（已达迭代上限）", ""] + [f"- {issue}" for issue in issues] + [""]
+        heading = ("## 需要调整的出行条件" if result.get("status") == "needs_adjustment"
+                   else "## 未解决的校验问题（已达迭代上限）")
+        lines += [heading, ""] + [f"- {issue}" for issue in issues] + [""]
 
     key_lines = [
         str(entry.get("line", ""))
@@ -1596,7 +1802,7 @@ def render_markdown(result: dict[str, Any]) -> str:
         "",
         ("市内草稿由智谱建议地点，未查询地图或天气。" if result.get("draft") else
          "离线样例，未查询地图或天气。" if result.get("example") else
-         f"数据来源：{config.LLM_LABEL}（决策）· 高德地图（地理编码 / 地点检索 / 路径规划）· "
+         f"数据来源：{config.LLM_LABEL}（决策）· {dict(geoapify='Geoapify', tencent='腾讯位置服务', osm='OpenStreetMap', amap='高德地图')['osm' if config.is_overseas(str((result.get('constraints') or {}).get('city') or '')) else config.map_provider()]}（地理编码 / 地点检索 / 路径规划）· "
          "Open-Meteo（天气）· 预算与耗时由代码计算。"),
     ]
     return "\n".join(lines)

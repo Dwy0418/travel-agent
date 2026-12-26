@@ -19,7 +19,7 @@ TOOLS: list[dict[str, Any]] = [
         "function": {
             "name": "geocode",
             "strict": config.STRICT_TOOLS,
-            "description": "把地名/城市/地址解析成高德 GCJ-02 经纬度与城市名。"
+            "description": "把地名/城市/地址解析成 GCJ-02 经纬度与城市名。"
             "当用户只说了目的地城市名、或需要城市中心坐标查天气时使用。",
             "parameters": {
                 "type": "object",
@@ -166,12 +166,12 @@ class WeatherArgs(BaseModel):
     @field_validator("lng", "lat")
     @classmethod
     def _swap_guard(cls, value: float, info) -> float:
-        """硬规则：国内坐标经度 73-136、纬度 3-54，超范围基本等于经纬度写反。"""
-        bounds = (73.0, 136.0) if info.field_name == "lng" else (3.0, 54.0)
+        """全球坐标校验（国内 GCJ-02、海外 WGS-84）：经度 -180~180、纬度 -90~90，超范围基本等于经纬度写反。"""
+        bounds = (-180.0, 180.0) if info.field_name == "lng" else (-90.0, 90.0)
         if not bounds[0] <= value <= bounds[1]:
             raise ValueError(
-                f"{info.field_name}={value} 超出国内范围 {bounds[0]}-{bounds[1]}，"
-                "疑似经纬度写反或坐标系错误（高德必须经度在前、GCJ-02）"
+                f"{info.field_name}={value} 超出有效范围 {bounds[0]:.0f}~{bounds[1]:.0f}，"
+                "疑似经纬度写反或坐标系错误（经度在前）"
             )
         return value
 
@@ -189,18 +189,18 @@ class RouteArgs(BaseModel):
     @field_validator("origin_lng", "dest_lng")
     @classmethod
     def _lng_range(cls, value: float, info) -> float:
-        if not 73.0 <= value <= 136.0:
+        if not -180.0 <= value <= 180.0:
             raise ValueError(
-                f"{info.field_name}={value} 超出国内经度范围 73-136，疑似经纬度写反或坐标系错误"
+                f"{info.field_name}={value} 超出经度范围 -180~180，疑似经纬度写反或坐标系错误"
             )
         return value
 
     @field_validator("origin_lat", "dest_lat")
     @classmethod
     def _lat_range(cls, value: float, info) -> float:
-        if not 3.0 <= value <= 54.0:
+        if not -90.0 <= value <= 90.0:
             raise ValueError(
-                f"{info.field_name}={value} 超出国内纬度范围 3-54，疑似经纬度写反或坐标系错误"
+                f"{info.field_name}={value} 超出纬度范围 -90~90，疑似经纬度写反或坐标系错误"
             )
         return value
 
@@ -255,6 +255,7 @@ class PlanItem(BaseModel):
     lng: float | None = None
     lat: float | None = None
     cost: float = 0.0
+    cost_basis: str = ""
     indoor: bool | None = None
     open_time: str = ""
     transport: str = "driving"

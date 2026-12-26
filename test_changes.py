@@ -93,9 +93,9 @@ class API(TestCase):
 
     @patch.object(config, "ZHIPU_API_KEY", "local-mock")
     def test_optional_map(self):
-        with patch.object(config, "AMAP_KEY", ""):
+        with patch.multiple(config, AMAP_KEY="", MAP_PROVIDER="amap"):
             self.assertTrue(config.draft_only())
-        with patch.object(config, "AMAP_KEY", "other-mock"):
+        with patch.multiple(config, AMAP_KEY="other-mock", MAP_PROVIDER="amap"):
             self.assertFalse(config.draft_only())
             self.assertFalse(config.require_keys())
 
@@ -264,7 +264,7 @@ class UI(TestCase):
         self.assertEqual(page.session_state["result"]["itinerary"], before)
         self.assertFalse(page.exception)
 
-    @patch.multiple(config, AMAP_KEY="", ZHIPU_API_KEY="test-only")
+    @patch.multiple(config, AMAP_KEY="", MAP_PROVIDER="amap", ZHIPU_API_KEY="test-only")
     def test_model_only_flow(self):
         with patch.object(llm, "chat", return_value=reply(ONE)) as chat, patch.object(
             agent.TravelAgent, "run_two_stage"

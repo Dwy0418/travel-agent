@@ -27,7 +27,7 @@ from fpdf.enums import TableBordersLayout
 from fpdf.fonts import FontFace
 from PIL import Image
 
-from . import tools, zh_labels
+from . import config, tools, zh_labels
 
 _logger = logging.getLogger("travel_agent.detail")
 
@@ -335,7 +335,7 @@ def _timeline_table(pdf: _ItineraryPDF, day: dict[str, Any]) -> None:
                 _clean(item.get("name")) or "—",
                 activity,
                 zh_labels.transport(item.get("transport")) or "—",
-                _money(cost,free="待核实" if item.get("draft_price") else "免费"),
+                _money(cost,free="待核实" if item.get("draft_price") or str(item.get("cost_basis") or "").lower() == "unknown" else "免费"),
             ]
         )
     if not rows:
@@ -489,7 +489,10 @@ def build_itinerary_pdf(result: dict[str, Any]) -> bytes:
         _timeline_table(pdf, day)
 
     _budget_block(pdf, constraints, budget)
-    _tips_block(pdf, itinerary.get("tips") or [])
+    tips = list(itinerary.get("tips") or [])
+    if config.map_provider() == "osm" and not result.get("example") and not result.get("draft"):
+        tips.append("地点数据 © OpenStreetMap contributors (openstreetmap.org/copyright)；道路路线由 OSRM 计算，打车费为估算。")
+    _tips_block(pdf, tips)
 
     output = pdf.output()
     return bytes(output)

@@ -35,9 +35,13 @@ def masked(value: str) -> str:
 # --------------------------------------------------------------------------- #
 def check_keys() -> bool:
     missing = config.require_keys()
-    print(f"  后端：{config.LLM_PROVIDER}（{config.LLM_LABEL}）　模型：{config.ZHIPU_MODEL}")
-    print(f"  ZHIPU_API_KEY={masked(config.ZHIPU_API_KEY)}　AMAP_KEY={masked(config.AMAP_KEY)}")
-    return check("两个 Key 都已填写", not missing, "缺少：" + "、".join(missing))
+    models = ", ".join(f"{name}:{getattr(config, name.upper() + '_MODEL', '')}" for name, *_ in config.llm_candidates()) or "未配置"
+    print(f"  模型：{models}")
+    provider = config.map_provider()
+    map_keys = {"geoapify": config.GEOAPIFY_API_KEY, "tencent": config.TENCENT_MAP_KEY, "amap": config.AMAP_KEY}
+    key_text = "无需 Key" if provider == "osm" else masked(map_keys[provider])
+    print(f"  地图服务={provider}　地图 Key={key_text}")
+    return check("所需配置已填写", not missing, "缺少：" + "、".join(missing))
 
 
 # --------------------------------------------------------------------------- #
@@ -46,16 +50,16 @@ def check_keys() -> bool:
 def check_amap() -> tuple[float, float] | None:
     started = time.time()
     geo = tools.geocode("梅州市")
-    if not check("高德地理编码可用", geo.get("success") is True, str(geo.get("error", ""))):
+    if not check("地图地理编码可用", geo.get("success") is True, str(geo.get("error", ""))):
         error = str(geo.get("error", "")).upper()
-        if "KEY" in error or "INVALID" in error or "QUOTA" in error or "AMAP" in error:
+        if config.map_provider() == "amap" and ("KEY" in error or "INVALID" in error or "QUOTA" in error or "AMAP" in error):
             print("  提示：Key 类型必须是「Web服务」；检查是否复制完整、是否已开通额度。")
         return None
     lng, lat = float(geo["lng"]), float(geo["lat"])
     print(f"  梅州市 -> lng={lng} lat={lat} city={geo.get('city')}（{time.time() - started:.1f}s）")
 
     poi = tools.search_poi("梅州市", "客家", 3)
-    if check("高德 POI 搜索可用", poi.get("success") is True, str(poi.get("error", ""))):
+    if check("地图 POI 搜索可用", poi.get("success") is True, str(poi.get("error", ""))):
         names = [item["name"] for item in poi.get("pois", [])][:3]
         print(f"  关键词「客家」命中：{'、'.join(names)}")
     return lng, lat
@@ -164,7 +168,7 @@ def main() -> int:
     print("旅行 Agent 预检")
     print("=" * 68)
     if not check_keys():
-        print("\n请先在 .env 中填写两个 Key（值不要加引号、不要有空格），再重新运行本脚本。")
+        print("\n请先在 .env 中填写缺少的配置，再重新运行本脚本。")
         return 2
 
     coords = check_amap()
@@ -172,7 +176,7 @@ def main() -> int:
         check_weather(*coords)
         check_route(*coords)
     else:
-        print("已跳过天气 / 路径规划检查（需要高德返回的坐标）。")
+        print("已跳过天气 / 路径规划检查（需要地图服务返回的坐标）。")
 
     check_llm()
     if args.full:

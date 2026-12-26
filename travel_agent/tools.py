@@ -14,6 +14,9 @@ from typing import Any
 import requests
 
 from . import config
+from . import osm_map
+from . import tencent_map
+from . import geo_map
 
 AMAP_GEOCODE = "https://restapi.amap.com/v3/geocode/geo"
 AMAP_REGEO = "https://restapi.amap.com/v3/geocode/regeo"
@@ -76,7 +79,7 @@ def _get_json(
             last_error = exc
             if attempt < retries:
                 time.sleep(2 ** attempt)  # 1s -> 2s
-    raise ToolError(str(last_error))
+    raise ToolError(f"网络请求失败（{type(last_error).__name__}）")
 
 
 def haversine_m(lng1: float, lat1: float, lng2: float, lat2: float) -> float:
@@ -106,90 +109,78 @@ def _citycode(lng: float, lat: float) -> str:
 # 2.1 geocode
 # --------------------------------------------------------------------------- #
 def geocode(place_name: str) -> dict[str, Any]:
-    """地名/地址 -> GCJ-02 经纬度 + 城市名。"""
-    if not config.AMAP_KEY:
-        return {"success": False, "error": "AMAP_KEY 未配置，请先填写 .env"}
-    try:
-        data = _get_json(AMAP_GEOCODE, {"key": config.AMAP_KEY, "address": place_name})
-        geocodes = data.get("geocodes") or []
-        if data.get("status") != "1":
-            # 把高德的原始原因透出来（INVALID_USER_KEY / USERKEY_PLAT_NOMATCH / QUOTA_PLAN_RUN_OUT…）
-            info = _text(data.get("info")) or "未知原因"
-            return {"success": False, "error": f"地名解析失败：{info}"}
-        if not geocodes:
-            return {"success": False, "error": "地名解析失败，请检查输入"}
-        item = geocodes[0]
-        location = _text(item.get("location")).split(",")
-        if len(location) != 2:
-            return {"success": False, "error": "地名解析失败，请检查输入"}
-        return {
-            "success": True,
-            "name": _text(item.get("formatted_address")) or place_name,
-            "lng": round(float(location[0]), 6),  # 经度在前
-            "lat": round(float(location[1]), 6),  # 纬度在后
-            "city": _text(item.get("city")) or _text(item.get("province")),
-            "adcode": _text(item.get("adcode")),
-            "coordinate_system": "GCJ-02",
-        }
-    except Exception as exc:  # noqa: BLE001
-        return {"success": False, "error": f"地名解析失败，请检查输入（{exc}）"}
+    """地名/地址 -> coordinates，国内先高德/腾讯、海外先全球服务。"""
+    errors = []
+    for provider in config.map_candidates(place_name):
+        if provider == "geoapify":
+            result = geo_map.geocode(place_name, config.GEOAPIFY_API_KEY, _get_json)
+        elif provider == "osm":
+            result = osm_map.geocode(place_name)
+        elif provider == "tencent":
+            result = tencent_map.geocode(place_name, config.TENCENT_MAP_KEY, _get_json)
+        else:
+            try:
+                data = _get_json(AMAP_GEOCODE, {"key": config.AMAP_KEY, "address": place_name})
+                geocodes = data.get("geocodes") or []
+                if data.get("status") != "1" or not geocodes:
+                    result = {"success": False, "error": f"高德地名解析失败：{_text(data.get('info')) or '无结果'}"}
+                else:
+                    item = geocodes[0]
+                    location = _text(item.get("location")).split(",")
+                    result = {"success": len(location) == 2,
+                              "name": _text(item.get("formatted_address")) or place_name,
+                              "lng": round(float(location[0]), 6), "lat": round(float(location[1]), 6),
+                              "city": _text(item.get("city")) or _text(item.get("province")),
+                              "adcode": _text(item.get("adcode")), "coordinate_system": "GCJ-02"}
+            except Exception as exc:  # noqa: BLE001
+                result = {"success": False, "error": f"高德地名解析失败：{type(exc).__name__}"}
+        if result.get("success"):
+            result["map_provider"] = provider
+            return result
+        errors.append(str(result.get("error") or provider))
+    return {"success": False, "error": "地图地名解析全部失败：" + "；".join(errors[:3])}
 
 
 # --------------------------------------------------------------------------- #
 # 2.2 search_poi
 # --------------------------------------------------------------------------- #
 def search_poi(city: str, keyword: str, count: int = 5) -> dict[str, Any]:
-    """按关键词搜城市内景点/餐饮/住宿，返回基础信息。"""
-    if not config.AMAP_KEY:
-        return {"success": False, "error": "AMAP_KEY 未配置，请先填写 .env"}
-    try:
-        count = max(1, min(int(count or 5), 10))
-        data = _get_json(
-            AMAP_POI_TEXT,
-            {
-                "key": config.AMAP_KEY,
-                "keywords": keyword,
-                "city": city,
-                "citylimit": "true",
-                "offset": count,
-                "page": 1,
-                "extensions": "all",
-            },
-        )
-        if data.get("status") != "1":
-            info = _text(data.get("info")) or "未知原因"
-            return {"success": False, "error": f"POI搜索失败：{info}"}
-        pois: list[dict[str, Any]] = []
-        for raw in (data.get("pois") or [])[:count]:
-            location = _text(raw.get("location")).split(",")
-            if len(location) != 2:
-                continue
-            biz = raw.get("biz_ext") if isinstance(raw.get("biz_ext"), dict) else {}
-            # extensions=all 时高德会返回该 POI 的实拍图库；只取 url，最多 4 张。
-            # 没图的地点留空，前端用灰色占位，不拿别的城市照片冒充。
-            photos = [
-                _text(photo.get("url"))
-                for photo in (raw.get("photos") or [])
-                if isinstance(photo, dict) and _text(photo.get("url"))
-            ][:4]
-            pois.append(
-                {
-                    "name": _text(raw.get("name")),
-                    "address": _text(raw.get("address")),
-                    "lng": round(float(location[0]), 6),
-                    "lat": round(float(location[1]), 6),
-                    "tel": _text(raw.get("tel")),
-                    "open_time": _text(biz.get("open_time")),
-                    "cost": _to_float(biz.get("cost")),
-                    "type": _text(raw.get("type")),
-                    "photos": photos,
-                }
-            )
-        if not pois:
-            return {"success": False, "error": "POI搜索失败，换个关键词试试"}
-        return {"success": True, "city": city, "keyword": keyword, "count": len(pois), "pois": pois}
-    except Exception as exc:  # noqa: BLE001
-        return {"success": False, "error": f"POI搜索失败，换个关键词试试（{exc}）"}
+    """按关键词搜城市内景点/餐饮/住宿，国内先高德/腾讯、海外先全球服务。"""
+    errors = []
+    for provider in config.map_candidates(city):
+        if provider == "geoapify":
+            result = geo_map.search_poi(city, keyword, count, config.GEOAPIFY_API_KEY, _get_json)
+        elif provider == "osm":
+            result = osm_map.search_poi(city, keyword, count)
+        elif provider == "tencent":
+            result = tencent_map.search_poi(city, keyword, count, config.TENCENT_MAP_KEY, _get_json)
+        else:
+            try:
+                count = max(1, min(int(count or 5), 10))
+                data = _get_json(AMAP_POI_TEXT, {"key": config.AMAP_KEY, "keywords": keyword,
+                    "city": city, "citylimit": "true", "offset": count, "page": 1, "extensions": "all"})
+                pois = []
+                for raw in (data.get("pois") or [])[:count]:
+                    location = _text(raw.get("location")).split(",")
+                    if len(location) != 2:
+                        continue
+                    biz = raw.get("biz_ext") if isinstance(raw.get("biz_ext"), dict) else {}
+                    pois.append({"name": _text(raw.get("name")), "address": _text(raw.get("address")),
+                        "lng": round(float(location[0]), 6), "lat": round(float(location[1]), 6),
+                        "tel": _text(raw.get("tel")), "open_time": _text(biz.get("open_time")),
+                        "cost": _to_float(biz.get("cost")), "type": _text(raw.get("type")),
+                        "photos": [_text(p.get("url")) for p in (raw.get("photos") or [])
+                                   if isinstance(p, dict) and _text(p.get("url"))][:4]})
+                result = {"success": bool(pois), "city": city, "keyword": keyword,
+                          "count": len(pois), "pois": pois,
+                          "error": "高德没有找到地点" if not pois else ""}
+            except Exception as exc:  # noqa: BLE001
+                result = {"success": False, "error": f"高德 POI 搜索失败：{type(exc).__name__}"}
+        if result.get("success"):
+            result["map_provider"] = provider
+            return result
+        errors.append(str(result.get("error") or provider))
+    return {"success": False, "error": "地图地点搜索全部失败：" + "；".join(errors[:3])}
 
 
 # --------------------------------------------------------------------------- #
@@ -215,7 +206,7 @@ def get_weather(lng: float, lat: float, days: int = 3) -> dict[str, Any]:
                 "longitude": lng,
                 "daily": "temperature_2m_max,temperature_2m_min,"
                 "precipitation_probability_max,weathercode",
-                "timezone": "Asia/Shanghai",
+                "timezone": "auto",
                 "forecast_days": days,
             },
             timeout=config.WEATHER_TIMEOUT,
@@ -305,12 +296,65 @@ def plan_route(
     dest_lng: float,
     dest_lat: float,
     mode: str = "driving",
+    overseas: bool = False,
 ) -> dict[str, Any]:
-    """两点间距离（米）+ 耗时（秒）+ 费用；接口失败自动降级为直线*1.3 估算，不卡流程。"""
+    """Worldwide route with provider fallback; transit stays unknown when unsupported.
+
+    overseas=True 时坐标是 WGS-84 且只走全球服务（OSM），不把高德/腾讯的国内结果混进来。
+    """
+    if config.MAP_PROVIDER not in ("geoapify", "amap", "tencent", "osm"):
+        original = config.MAP_PROVIDER
+        last = {"success": False, "mode": mode, "error": "没有可用地图服务"}
+        try:
+            for provider in config.map_candidates(overseas=bool(overseas)):
+                if overseas and provider in ("amap", "tencent"):
+                    continue
+                config.MAP_PROVIDER = provider
+                last = plan_route(origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas)
+                if last.get("success"):
+                    last["map_provider"] = provider
+                    return last
+        finally:
+            config.MAP_PROVIDER = original
+        return last
     mode = mode if mode in ROUTE_URLS else "driving"
     straight = haversine_m(origin_lng, origin_lat, dest_lng, dest_lat)
     degraded_distance = straight * 1.3
     degraded_duration = degraded_distance / (SPEED_KMH[mode] * 1000 / 3600) + (900 if mode == "transit" else 0)
+    if config.map_provider() == "geoapify":
+        return {"success": False, "mode": mode, "error": "Geoapify 不提供路线规划，已按直线距离估算",
+                "distance_m": round(degraded_distance), "duration_sec": round(degraded_duration),
+                "cost_yuan": _route_cost(mode, degraded_distance, {}), "estimated": True}
+    if config.map_provider() == "osm":
+        if mode == "transit":
+            return {"success": False, "mode": mode,
+                    "error": "OpenStreetMap 公共路线服务不提供公交规划",
+                    "distance_m": None, "duration_sec": None, "cost_yuan": None,
+                    "estimated": False, "unknown": True}
+        result = osm_map.plan_route(origin_lng, origin_lat, dest_lng, dest_lat, mode, gcj=not overseas)
+        if result.get("success"):
+            return result
+        return {"success": False, "mode": mode,
+                "error": f"{result['error']}，已按直线距离估算",
+                "distance_m": round(degraded_distance),
+                "duration_sec": round(degraded_duration),
+                "cost_yuan": _route_cost(mode, degraded_distance, {}),
+                "estimated": True}
+    if config.map_provider() == "tencent":
+        result = (tencent_map.plan_route(origin_lng, origin_lat, dest_lng, dest_lat,
+                                         mode, config.TENCENT_MAP_KEY, _get_json)
+                  if config.TENCENT_MAP_KEY else
+                  {"success": False, "error": "TENCENT_MAP_KEY 未配置"})
+        if result.get("success"):
+            return result
+        return {
+            "success": False, "mode": mode,
+            "error": f"{result['error']}，已按直线距离估算",
+            "distance_m": round(degraded_distance),
+            "duration_sec": round(degraded_duration),
+            "cost_yuan": _route_cost(mode, degraded_distance, {}),
+            "estimated": True,
+        }
     if not config.AMAP_KEY:
         return {
             "success": False,
@@ -418,6 +462,9 @@ def summarize_cost(itinerary: dict[str, Any]) -> dict[str, Any]:
             unknown_items.append(name)
             continue
         if cost <= 0:
+            if unsure:
+                unknown_items.append(name)
+                continue
             if basis in ("free", "免费") or "免费" in note or "免费" in name:
                 free_items.append(name)
             continue

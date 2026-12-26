@@ -80,7 +80,10 @@ def status(itinerary: dict, constraints: dict, *, today: dt.date, now: int | Non
     if day_no is None:
         day_no, phase = pick_day(itinerary, constraints, today)
     else:
-        phase = "day"
+        selected = dict(day_dates(itinerary, constraints)).get(day_no)
+        phase = ("no_date" if selected is None else
+                 "before" if today < selected else
+                 "after" if today > selected else "day")
     try:
         day = revisions.day_of(itinerary, day_no)
     except revisions.Conflict:
@@ -91,6 +94,13 @@ def status(itinerary: dict, constraints: dict, *, today: dt.date, now: int | Non
     if not rows:
         return {"phase": phase, "label": PHASE_LABELS.get(phase, "进行中"), "day": day_no,
                 "current": None, "next": None, "leave": None, "late_by": 0, "note": "这天没有可执行的安排。"}
+    if phase in ("before", "after", "no_date"):
+        note = ("这一天尚未开始，下面显示当天第一站。" if phase == "before" else
+                "这一天已经结束。" if phase == "after" else
+                "缺少这一天的出行日期，无法判断当前进度。")
+        return {"phase": phase, "label": PHASE_LABELS[phase], "day": day_no,
+                "now": now, "current": None, "next": rows[0][1] if phase == "before" else None,
+                "leave": None, "finished": [], "late_by": 0, "note": note}
 
     finished = [it for _, it in rows if (_minutes(it.get("end")) or 0) <= now]
     current = None

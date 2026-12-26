@@ -20,7 +20,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from travel_agent import agent, config, long_haul, schemas, tools, validator, zh_labels
+from travel_agent import agent, config, long_haul, schemas, studio, tools, validator, zh_labels
 
 TODAY = date.today()
 START = (TODAY + timedelta(days=1)).isoformat()
@@ -85,7 +85,9 @@ def install_fakes(rain_on: str = START) -> None:
         if name == "geocode":
             return {"success": True, "name": args.get("place_name"), "lng": 116.12, "lat": 24.29, "city": "梅州市"}
         if name == "search_poi":
-            return {"success": True, "city": args.get("city"), "keyword": args.get("keyword"), "count": 1, "pois": []}
+            names = ("中国客家博物馆", "客家美术馆", "雁南飞茶田", "客家公园", "客家午餐", "客家酒店")
+            pois = [{"name": place, "lng": 116.12, "lat": 24.29} for place in names]
+            return {"success": True, "city": args.get("city"), "keyword": args.get("keyword"), "count": len(pois), "pois": pois}
         return weather(name, args)
 
     tools.execute_tool = fake_execute
@@ -667,6 +669,8 @@ def test_ui_apptest() -> None:
             seed_md[:120],
         )
 
+        check("界面：出发地默认按市内游", page_app.session_state["f_origin"] == studio.LOCAL)
+        page_app.selectbox(key="f_origin").set_value("广州市").run()
         mode_boxes = [box for box in page_app.selectbox if str(box.label) == "交通方式"]
         check(
             "界面：精确设置里有交通方式且默认高铁/动车",
@@ -798,8 +802,10 @@ def test_route_v5_parsing() -> None:
 
     real_get_json = tools._get_json
     real_key = config.AMAP_KEY
+    real_provider = config.MAP_PROVIDER
     tools._get_json = fake_get_json
     config.AMAP_KEY = "test-key"
+    config.MAP_PROVIDER = "amap"
     try:
         driving = tools.plan_route(116.12, 24.29, 116.18, 24.31, "driving")
         walking = tools.plan_route(116.12, 24.29, 116.18, 24.31, "walking")
@@ -807,6 +813,7 @@ def test_route_v5_parsing() -> None:
     finally:
         tools._get_json = real_get_json
         config.AMAP_KEY = real_key
+        config.MAP_PROVIDER = real_provider
 
     check(
         "路径解析：V5 driving 取 cost.duration 且不再降级",
@@ -1084,8 +1091,10 @@ def test_long_haul_realtime() -> None:
     original_json = tools._get_json
     original_city = tools._citycode
     original_key = config.AMAP_KEY
+    original_provider = config.MAP_PROVIDER
     try:
         config.AMAP_KEY = "selftest-key"
+        config.MAP_PROVIDER = "amap"
         tools._citycode = lambda lng, lat: "010"
         tools._get_json = lambda *a, **k: copy.deepcopy(payload)
         live = long_haul.query_realtime("high_speed", (116.4, 39.9), (121.47, 31.23))
@@ -1096,6 +1105,7 @@ def test_long_haul_realtime() -> None:
         tools._get_json = original_json
         tools._citycode = original_city
         config.AMAP_KEY = original_key
+        config.MAP_PROVIDER = original_provider
 
     check("实时票价：G5 取最短耗时班次",
           live is not None and live["trips"] and live["trips"][0].startswith("G5"), str(live))
@@ -1123,7 +1133,7 @@ def test_long_haul_realtime() -> None:
     original_query = long_haul.query_realtime
     try:
         long_haul.query_realtime = lambda mode, a, b: copy.deepcopy(real) if a == (116.4, 39.9) else None
-        mixed = long_haul.apply(plan, cons, 1000, (116.4, 39.9), (121.47, 31.23))
+        mixed = long_haul.apply(plan, cons, 1000, (116.4, 39.9), (121.47, 31.23), realtime=True)
     finally:
         long_haul.query_realtime = original_query
 

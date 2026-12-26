@@ -9,7 +9,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from . import agent, config, long_haul, regions, tools
+from . import agent, config, long_haul, profile, regions, tools
 
 ASSETS = Path(__file__).parent / "assets"
 LOCAL = "仅规划市内"
@@ -122,9 +122,21 @@ def apply_idea(parse, city_to_region):
         s["f_people"] = int(found["people"])
     if found.get("per_person"):
         s["f_budget"] = round(found["per_person"] * s["f_people"])
+        s["f_budget_custom"] = True
     elif found.get("budget"):
         s["f_budget"] = round(found["budget"])
+        s["f_budget_custom"] = True
+    for key, value in profile.infer(text).items():
+        s["f_" + key] = value
     s.pop("_form_hint", None)
+
+
+def mark_budget_custom():
+    st.session_state["f_budget_custom"] = True
+
+
+def mark_rooms_custom():
+    st.session_state["f_rooms_custom"] = True
 
 
 def planner(*, cities, parse, city_to_region, modes, defaults, missing):
@@ -133,10 +145,27 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
         s.setdefault("f_" + name, defaults[name])
     s.setdefault("f_start", date.today() + timedelta(days=1))
     s.setdefault("f_transport_mode", long_haul.MODE_LABELS[long_haul.DEFAULT_MODE])
+    s.setdefault("f_origin", LOCAL)
+    s.setdefault("f_budget_custom", False)
+    s.setdefault("f_rooms_custom", False)
+    for key, value in profile.DEFAULTS.items():
+        s.setdefault("f_" + key, value)
+    s.setdefault("f_dietary", "")
+    s.setdefault("f_must_do", "")
+    s.setdefault("f_hotel_requirements", "")
+    if not s["f_rooms_custom"]:
+        s["f_rooms"] = max(1, (int(s["f_people"] or 2) + 1) // 2)
+    if not s["f_budget_custom"]:
+        s["f_budget"] = profile.suggested_budget(
+            s["f_budget_style"], int(s["f_people"] or 2), int(s["f_days"] or 2)
+        )
     if s.get("f_city") not in cities:
         s["f_city"] = None
     if s.get("f_origin") not in ORIGINS + [LOCAL]:
         s["f_origin"] = None
+    overseas_dest = config.is_overseas(s.get("f_city") or "")
+    if overseas_dest and s.get("f_origin") not in (LOCAL, None):
+        s["f_origin"] = LOCAL  # 海外目的地不走国内跨城交通，出发地只能是「仅规划市内」
     from_text = parse(s["f_idea"], allow_lookup=False) if s["f_idea"] else {}
     local = s.get("f_origin") == LOCAL or bool(s.get("f_city") and s.get("f_city") == s.get("f_origin"))
     # AppTest、粘贴大数字、分享链接都可能绕过前端范围校验。
@@ -170,7 +199,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
         with st.container(key="trip_fields"):
             cols = st.columns([1.2, 1.15, 1.4, 0.8, 0.73, 1.1, 1.2], gap="small")
             with cols[0]:
-                st.selectbox("出发地", [LOCAL] + ORIGINS, index=None, key="f_origin", placeholder="选城市")
+                st.selectbox("出发地", [LOCAL] if overseas_dest else [LOCAL] + ORIGINS, index=None, key="f_origin", placeholder="选城市")
             with cols[1]:
                 dest = st.selectbox("目的地", cities, index=None, key="f_city", placeholder="想去哪")
             with cols[2]:
@@ -183,7 +212,8 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 people = st.number_input("人数", min_value=1, max_value=999999, step=None, key="f_people")
             with cols[5]:
                 cap = st.number_input(
-                    "总预算（元）", min_value=200, max_value=9999999, step=None, key="f_budget"
+                    "总预算（元）", min_value=200, max_value=9999999, step=None, key="f_budget",
+                    on_change=mark_budget_custom,
                 )
             with cols[6]:
                 if local:
@@ -193,6 +223,37 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                     st.selectbox(
                         "交通方式", [long_haul.MODE_LABELS[x] for x in modes], key="f_transport_mode"
                     )
+        with st.expander("按我的习惯安排 · 可选", expanded=False):
+            st.caption("这些选择会影响酒店、餐饮、交通和每天的节奏；不选就按均衡性价比安排。")
+            row = st.columns(3)
+            with row[0]:
+                st.selectbox("消费档次", profile.BUDGET_STYLES, key="f_budget_style")
+            with row[1]:
+                st.selectbox("住宿偏好", profile.HOTEL_STYLES, key="f_hotel_style")
+            with row[2]:
+                st.selectbox("吃饭偏好", profile.FOOD_STYLES, key="f_food_style")
+            row = st.columns([1, 3])
+            with row[0]:
+                st.number_input("房间数", min_value=1, max_value=100, step=1,
+                                key="f_rooms", on_change=mark_rooms_custom)
+            with row[1]:
+                st.text_input("住宿硬要求", key="f_hotel_requirements",
+                              placeholder="例如：电梯、禁烟、两张床、近地铁", max_chars=100)
+            row = st.columns(2)
+            with row[0]:
+                st.selectbox("市内交通优先考虑", profile.TRANSPORT_PRIORITIES, key="f_transport_priority")
+            with row[1]:
+                st.selectbox("旅行节奏", profile.PACES, key="f_pace")
+            st.text_input("忌口或饮食要求", key="f_dietary", placeholder="例如：素食、不吃辣、花生过敏", max_chars=80)
+            st.text_input("一定要安排", key="f_must_do", placeholder="例如：看日落、吃客家菜、住在老城区", max_chars=120)
+        st.caption(
+            f"已按「{s['f_budget_style']} · {s['f_hotel_style']} · {s['f_food_style']} · "
+            f"{s['f_transport_priority']}」准备方案；预算 ¥{cap:,.0f}，可以直接开始规划。"
+        )
+        if overseas_dest:
+            st.caption("海外目的地：地点与路线来自 OpenStreetMap（仅步行/驾车），没有公交班次数据；费用为估算，汇率以实际为准。")
+        if s["f_budget_custom"] and s["f_budget_style"] in ("舒适优先", "品质奢华") and cap < profile.suggested_budget(s["f_budget_style"], int(people), int(length)) * .6:
+            st.caption("你填写的预算低于该消费档次的参考范围。本次会优先守住预算，并说明无法同时满足的部分。")
         s["f_end"] = d + timedelta(days=length - 1)
         # 到离时间（可选）：勾了才算得出「最晚几点离开上一站」，不勾就不占版面
         with st.container(key="trip_arrive_depart"):
@@ -236,7 +297,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 '<div class="trip_hint">' + escape(s["_form_hint"]) + "</div>", unsafe_allow_html=True
             )
         if config.draft_only():
-            st.caption("已选择智谱 · 未连接高德，仅生成市内参考草稿，费用不含住宿和交通。")
+            st.caption("已选择智谱 · 未连接地图服务，仅生成市内参考草稿，费用不含住宿和交通。")
         if dest:
             end = s["f_end"]
             companions = [
@@ -307,7 +368,7 @@ def cards(find, demo_fn, missing):
                 )
     if missing:
         with st.expander("试用模式 · 查看配置说明"):
-            st.warning("缺少密钥。通过启动器连接智谱可生成草稿，另配高德 Web 服务 Key 可查询地点与路线。")
+            st.warning("缺少密钥。通过启动器连接智谱可生成草稿，另配腾讯位置服务或高德 Web 服务 Key 可查询地点与路线。")
             st.caption("选择一条精选路线，再点击「打开示例行程」可离线体验。")
 
 

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from travel_agent import agent, store, tools
+from travel_agent import agent, profile, store, tools
 
 
 def trip(city="北京市", tag="trip-a"):
@@ -131,7 +131,8 @@ class Store(unittest.TestCase):
         store.save_prefs({"enabled": False})
         off = agent.build_constraints({"city": "杭州市", "request": "去杭州玩 2 天"})
         self.assertFalse(off["relaxed"])
-        self.assertEqual(off["budget"], 3000)
+        self.assertEqual(off["budget"], profile.suggested_budget(
+            off["budget_style"], off.get("people", 2), off.get("days", 1)))
 
     def test_d3_prefs_roundtrip_and_clear(self):
         ok, why = store.save_prefs({"enabled": True, "walk": True, "food": "不吃辣", "budget": 3000})

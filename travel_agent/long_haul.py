@@ -206,7 +206,7 @@ def query_realtime(mode: str, origin_coord: tuple[float, float] | None,
     """查高德 V3 实时铁路票价；拿不到返回 None（调用方回落估算）。"""
     if mode not in ("high_speed", "train"):
         return None
-    if not config.AMAP_KEY or not origin_coord or not dest_coord:
+    if config.map_provider() != "amap" or not config.AMAP_KEY or not origin_coord or not dest_coord:
         return None
     try:
         city1 = tools._citycode(origin_coord[0], origin_coord[1])
@@ -396,7 +396,7 @@ def _leg(kind: str, mode: str, est: dict[str, Any], real: dict[str, Any] | None,
 def apply(itinerary: dict[str, Any], constraints: dict[str, Any], distance_km: float | None,
           origin_coord: tuple[float, float] | None = None,
           dest_coord: tuple[float, float] | None = None,
-          realtime: bool = True) -> dict[str, Any]:
+          realtime: bool = False) -> dict[str, Any]:
     """把去程/回程写进首末日，并裁掉首末日排满的景点。返回票价说明。"""
     days = itinerary.get("days") or []
     if not days:
@@ -458,3 +458,34 @@ def apply(itinerary: dict[str, Any], constraints: dict[str, Any], distance_km: f
     }
     itinerary["long_haul"] = info
     return info
+
+
+def feasibility_issues(itinerary: dict[str, Any], info: dict[str, Any]) -> list[str]:
+    """Flag travel modes that leave an itinerary without a usable arrival day."""
+    days = itinerary.get("days") or []
+    if not days or not info:
+        return []
+    legs = [item for day in days for item in day.get("items") or [] if item.get("long_haul")]
+    outbound = next((item for item in legs if str(item.get("name") or "").startswith("去程：")), None)
+    inbound = next((item for item in legs if str(item.get("name") or "").startswith("返程：")), None)
+    issues: list[str] = []
+    if outbound:
+        end = str(outbound.get("end") or "")
+        arrival = _minutes(end.split()[-1])
+        if end.startswith("次日") and arrival is not None:
+            arrival += 24 * 60
+        if len(days) <= 2 and arrival is not None and arrival > 18 * 60:
+            issues.append(
+                f"{info.get('label') or '所选交通'}预计首日 {end} 才到达，"
+                "两天内几乎无法游玩；建议增加一天或改选更快的交通方式"
+            )
+        if len(days) > 1 and not any(item.get("type") == "hotel" and float(item.get("cost") or 0) > 0
+                                     for item in days[0].get("items") or []):
+            issues.append("跨城到达当晚没有计入住宿费用，请补充酒店与房费后再使用这份计划")
+    if inbound and str(inbound.get("end") or "").startswith("次日"):
+        issues.append("返程预计次日才到达，已超出填写的行程天数；请增加一天或改选更快的交通方式")
+    if info.get("mode") == "self_drive" and any(
+        float(leg.get("duration_min") or 0) > 8 * 60 for leg in info.get("legs") or []
+    ):
+        issues.append("单程自驾预计超过 8 小时，当前行程未安排途中休息或过夜，请分段驾驶或增加天数")
+    return issues

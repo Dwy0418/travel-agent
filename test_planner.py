@@ -159,7 +159,9 @@ class Engine(TestCase):
 
             def handle(name, args, *a, **kw):
                 if name == "search_poi":
-                    return dict(success=True, pois=[dict(name="文化公园", lng=116.12, lat=24.29)])
+                    names = ["文化公园", "中国客家博物馆", "客家美术馆", "雁南飞茶田",
+                             "客家公园", "客家午餐", "客家酒店"]
+                    return dict(success=True, pois=[dict(name=n, lng=116.12, lat=24.29) for n in names])
                 return orig(name, args, *a, **kw)
 
             tools.execute_tool = handle
@@ -206,6 +208,43 @@ class Interface(TestCase):
             payload = run.call_args.args[1]
             self.assertEqual(payload["budget"], 4600)
             self.assertEqual(payload["origin"], payload["city"])
+
+    def test_luxury_choices_and_manual_budget(self):
+        a = self.a
+        a.selectbox(key="f_budget_style").set_value("品质奢华").run()
+        self.assertEqual(a.session_state["f_budget"], 14000)
+        a.text_input(key="f_dietary").set_value("不吃辣").run()
+        a.number_input(key="f_budget").set_value(5000).run()
+        a.selectbox(key="f_hotel_style").set_value("品质酒店").run()
+        self.assertEqual(a.session_state["f_budget"], 5000)
+        self.assertTrue(a.session_state["f_budget_custom"])
+        self.assertEqual(a.session_state["f_dietary"], "不吃辣")
+
+    def test_hotel_room_count_and_requirements_reach_plan(self):
+        a = self.a
+        a.text_input(key="f_idea").set_value("去梅州玩两天").run()
+        a.number_input(key="f_people").set_value(4).run()
+        self.assertEqual(a.session_state["f_rooms"], 2)
+        a.number_input(key="f_rooms").set_value(3).run()
+        a.text_input(key="f_hotel_requirements").set_value("电梯、禁烟、两张床").run()
+        with patch.object(config, "require_keys", return_value=[]), patch.object(
+            agent.TravelAgent, "run_two_stage", return_value={}
+        ) as run:
+            self.click("trip_go")
+            self.assertTrue(run.called)
+            payload = run.call_args.args[1]
+            self.assertEqual(payload["rooms"], 3)
+            self.assertEqual(payload["hotel_requirements"], "电梯、禁烟、两张床")
+            self.assertEqual(payload["hotel_style"], "交通方便")
+            self.assertEqual(payload["budget_style"], "均衡性价比")
+
+    def test_one_sentence_picks_luxury_without_extra_form_work(self):
+        a = self.a
+        a.text_input(key="f_idea").set_value("去梅州玩两天，不差钱，住最好的酒店").run()
+        self.assertEqual(a.session_state["f_budget_style"], "品质奢华")
+        self.assertEqual(a.session_state["f_hotel_style"], "品质酒店")
+        self.assertEqual(a.session_state["f_budget"], 14000)
+        self.assertEqual(a.session_state["f_origin"], studio.LOCAL)
 
     def test_template_edit_roundtrip(self):
         a = self.a

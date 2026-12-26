@@ -54,6 +54,7 @@ STATUS_LABELS: dict[str, str] = {
     "ok": "通过",
     "draft": "市内草稿",
     "max_iterations": "已达迭代上限",
+    "needs_adjustment": "出行条件需要调整",
     "failed": "规划失败",
 }
 
@@ -61,6 +62,7 @@ STATUS_LABELS: dict[str, str] = {
 KEY_LABELS: dict[str, str] = {
     "ZHIPU_API_KEY": "智谱接口密钥",
     "AMAP_KEY": "高德地图密钥",
+    "TENCENT_MAP_KEY 或 AMAP_KEY": "腾讯位置服务或高德地图密钥",
 }
 
 

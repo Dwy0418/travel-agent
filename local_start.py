@@ -30,8 +30,8 @@ def start():
     os.chdir(root)
     from travel_agent import config
 
-    if not config.ZHIPU_API_KEY and sys.stdin.isatty():
-        print("本次可直接连接智谱。输入不会显示或保存，直接回车可试用离线示例。")
+    if not config.llm_candidates() and sys.stdin.isatty():
+        print("本次可输入一个模型 API Key。输入不会显示或保存，直接回车可试用离线示例。")
         with warnings.catch_warnings():
             warnings.simplefilter("error", GetPassWarning)
             try:
@@ -40,9 +40,9 @@ def start():
                 key = ""
         if key:
             config.ZHIPU_API_KEY = key
-    if config.ZHIPU_API_KEY:
+    if config.llm_candidates():
         print(
-            "智谱已配置，首次生成时连接。"
+            "已配置模型，首次生成时按顺序连接。"
             + (
                 "已配置高德，将使用地图工具。"
                 if config.AMAP_KEY

@@ -1,11 +1,11 @@
 # 国内旅行规划智能体（自校验 + 自动重排）
 
-一个**会自我纠错**的国内旅行规划智能体：DeepSeek 负责决策，高德地图与 Open-Meteo 提供事实数据，
+一个**会自我纠错**的国内旅行规划智能体：智谱 GLM 负责决策，地图服务与 Open-Meteo 提供事实数据，
 **所有算术与可行性判断由 Python 代码完成**；行程生成后立刻被 6 条硬性规则校验，不通过就把问题
 以自然语言回灌给模型重排，直到通过或达到迭代上限。
 
-- 决策层：DeepSeek（OpenAI 兼容接口，`strict` 工具模式，失败自动降级）
-- 数据层：高德 Web 服务（地理编码 / POI 检索 / 路径规划，GCJ-02）+ Open-Meteo（天气）
+- 决策层：智谱 GLM（OpenAI 兼容接口）
+- 数据层：腾讯位置服务 / 高德 / 本地体验用 OpenStreetMap（地理编码、POI、路线）+ Open-Meteo（天气）
 - 校验层：纯 Python，6 条规则，零模型参与
 - 展示层：界面全中文（`travel_agent/zh_labels.py` 统一映射），日志只说人话，坐标等机器参数只进后台日志
 - 交付层：Streamlit 界面、CLI、Markdown 行程单、评测报告
@@ -18,14 +18,14 @@ travel-agent/
 │   ├── config.py      # 配置与硬性阈值（超时、重试、迭代上限、每日时长…）
 │   ├── tools.py       # 5 个工具：geocode / search_poi / get_weather / plan_route / estimate_budget
 │   ├── schemas.py     # strict 工具 Schema + pydantic 参数校验 + 行程数据模型
-│   ├── llm.py         # DeepSeek 客户端（strict 模式 + 自动降级）
+│   ├── llm.py         # 智谱 GLM 客户端
 │   ├── validator.py   # 6 条校验规则，返回自然语言问题
 │   ├── zh_labels.py   # 显示层中英映射 + 人话日志描述（界面文案唯一来源）
 │   └── agent.py       # 主循环：多轮工具调用 -> 生成 -> 校验 -> 重排 -> 交付
 ├── app.py             # Streamlit 界面（执行过程关键节点 + 技术明细折叠 + 全中文表格 + 行程单下载）
 ├── cli.py             # 命令行入口
 ├── preflight.py       # 上线前预检：Key / 接口 / strict 工具模式
-├── test_api.py        # 最小连通性测试：高德 / 天气 / DeepSeek 三个接口逐个试
+├── test_api.py        # 最小连通性测试：地图 / 天气 / 智谱模型
 ├── evaluate.py        # 20 用例评测 + 指标报告
 ├── selftest.py        # 离线自检（无需任何 Key、不联网）
 ├── 答辩素材.md        # 演示脚本 + 高频问答 + 项目结构说明（答辩用）
@@ -40,12 +40,16 @@ travel-agent/
 
 ## 快速开始
 
+网页端可直接用一句话说明目的地和想法，例如「去梅州玩两天，预算紧，带爸妈，少走路，想吃客家菜」。系统会提取消费档次、同行人和节奏；不填预算时，按人数与天数给出相应档次的参考上限。出发地默认只规划目的地市内；需要跨城交通时再选择出发城市。
+
+想更精确时，展开「按我的习惯安排」选择住宿、餐饮、市内交通、节奏，并填写忌口或一定要安排的事。明确填写的总预算优先于档次建议。行程会列出具体地点与逐段交通；没有可靠价格的门票显示「待核实」，酒店、餐饮等未报价项目显示估价，合计不能当作最终付款金额。本地 OSM 地图不提供公交线路，规划会改用可查的步行或驾车路线。
+
 ```powershell
 cd travel-agent
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-copy .env.example .env      # 然后填入 DEEPSEEK_API_KEY 与 AMAP_KEY（高德选「Web服务」类型）
+copy .env.example .env      # 填入 ZHIPU_API_KEY 和 TENCENT_MAP_KEY（或 AMAP_KEY）
 
 # 1) 先跑离线自检：不需要任何 Key
 .\.venv\Scripts\python.exe selftest.py
@@ -85,7 +89,22 @@ Streamlit Cloud 只能部署 **GitHub 仓库**里的代码，所以先把本项�
 ```toml
 DEEPSEEK_API_KEY = "sk-你的Key"
 AMAP_KEY = "你的高德Web服务Key"
+TENCENT_MAP_KEY = "你的腾讯位置服务WebService Key"
+MAP_PROVIDER = "auto"
 ```
+
+本地少量体验可设 `MAP_PROVIDER=osm`，无需地图 Key。地点来自 OpenStreetMap，驾车和步行路线来自 OSRM；公交和票价仍需核实。公共服务有访问限制，不适合直接作为多用户线上服务。数据署名：© OpenStreetMap contributors。
+
+## 智谱模型配置
+
+规划器使用智谱 GLM。网络错误、限流或服务异常时会重试，仍失败时会提示用户。
+
+```env
+ZHIPU_MODEL=glm-4.7-flash
+ZHIPU_API_KEY=你的智谱Key
+```
+
+地图支持自动回退。默认顺序是 `geoapify,osm,amap,tencent`：Geoapify 负责全球地点、酒店、餐厅和步行/驾车路线；OSM 提供全球无 Key 兜底；高德、腾讯负责国内增强数据。需要全球地点搜索时填写 `GEOAPIFY_API_KEY`，国内已有高德或腾讯 Key 仍可继续使用。
 
 想开「开始规划」后的 3D 电影级片头，再补两把高德「Web端(JS API)」凭证（控制台里另建一条服务类型）：
 
@@ -101,13 +120,13 @@ JS Key 会随页面下发到浏览器，请在高德控制台给该 Key 绑域�
 密钥读取顺序是 **环境变量（本地 `.env`）→ Streamlit Secrets（线上）→ 默认值**，
 同一份代码本地与云端都不用改。完整图文步骤与报错对照见 **[部署指南.md](部署指南.md)**。
 
-`preflight.py` 是「填完 Key 之后、跑评测之前」的那道闸：它会依次检查 Key 是否填写、
-高德地理编码 / POI（失败时把高德原始原因如 `INVALID_USER_KEY` 透出来）、Open-Meteo 天气、
-高德路径规划、DeepSeek 连通性、**strict 工具模式是否真的生效**（账号不支持时会自动降级并明确报出来）、
+`preflight.py` 是「配置完成后、跑评测之前」的预检：它会依次检查配置、
+地图地理编码 / POI、Open-Meteo 天气、
+路径规划、智谱模型连通性、
 模型是否真的会主动调用工具。任何一项不过都会给出可操作提示，退出码 0/1/2。
 
 `selftest.py` 会把 `tools.execute_tool` 替换成离线替身，并用假 LLM 驱动完整的
-「出错 -> 校验 -> 重排 -> 通过」闭环，因此可以零成本验证逻辑是否正确。当前 77 项检查覆盖：
+「出错 -> 校验 -> 重排 -> 通过」闭环，因此可以零成本验证逻辑是否正确。当前 137 项检查覆盖：
 预算公式、6 条校验规则（正反用例）、超时反馈的压缩配额（须与「游览 ≤5h / 带老人 ≤4h」取更严者）、
 配置取值顺序（环境变量 > 云端 Secrets > 默认值，缺 Secrets 不得崩）、
 行程 JSON 容错解析（含**输出被截断时不得把碎片当行程**）、
@@ -125,8 +144,8 @@ Agent 自纠错 / 迭代上限 / 同组问题连续不改善的提前止损、
         ──► 代码侧预取（并行，约 1 秒）：get_weather + 3 个关键词 search_poi
               结果写入工具缓存并整理成候选清单注入提示词（模型不必再花 1-2 轮取数）
         ──► 循环（最多 config.MAX_ITERATIONS = 10 轮）
-              ├─ DeepSeek 返回 tool_calls → 参数校验 → 执行工具 → 结果回灌
-              ├─ DeepSeek 返回文本     → parse_itinerary 解析结构化行程
+              ├─ 智谱 GLM 返回 tool_calls → 参数校验 → 执行工具 → 结果回灌
+              ├─ 智谱 GLM 返回文本     → parse_itinerary 解析结构化行程
               │                          └─ 失败：把解析错误回灌，继续下一轮
               ├─ validator.validate 6 条规则（纯代码，数字全部代码算）
               │     └─ 有问题：把问题清单以自然语言回灌，继续下一轮
@@ -149,7 +168,7 @@ Agent 自纠错 / 迭代上限 / 同组问题连续不改善的提前止损、
 
 所有工具：10 秒超时、失败重试 2 次（1s -> 2s 指数退避）、异常一律转成
 `{"success": false, "error": "..."}`，绝不让主流程崩溃。坐标参数由 pydantic 强校验：
-经度必须在 73-136、纬度必须在 3-54，否则判定「经纬度写反」直接拒绝——这是国内数据最常见的坑。
+经度必须在 -180~180、纬度必须在 -90~90（国内 GCJ-02、海外 WGS-84），否则判定「经纬度写反」直接拒绝。
 
 ## 六条校验规则
 
