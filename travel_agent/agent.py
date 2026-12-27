@@ -110,6 +110,28 @@ OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如
 - note 不超过 20 字（只在必须要说明时才写，能不写就留空）、weather_note 不超过 15 字、tips 最多 3 条（控制输出长度，出稿更快、也不会被截断）。
 - date 必须是 YYYY-MM-DD。"""
 
+# 错题本 + 标准范例：免费小模型每次都在同样的几处漏写（房费 / 餐费 / 车费 / 超时），
+# 与其让它反复重排，不如把历次评测的错误清单和一份能过校验的结构样例固化进提示词。
+LESSONS_BLOCK = """
+
+【高频错题本（历次评测失败最多的地方，交付前逐条对照，违反任何一条都会被打回重写）】
+① 每个过夜日（第 1 天到倒数第 2 天）都要有一条 type=hotel 且 cost>0 的住宿条目；最后一天不需要住宿。
+② 当天只要有 driving / transit（打车、公交、地铁、自驾、包车），当天就必须有一条 type=transport 且 cost>0 的车费条目并写明金额；只走路不用写。
+③ 每天至少一条 type=food 且 cost>0 的正餐；正餐必须是 search_poi 查到的真实店名，禁止写「待定 / 自理 / 特色餐厅 / 当地餐厅」这类占位名称。
+④ 单日「游览时长 + 交通时长 + 午休 1 小时」不超过 8 小时：交通超过 1.5 小时就少排一个景点，或把每个景点压到 1~1.5 小时。
+⑤ 后一项 start 不能早于前一项 end（入住写 "18:00"-"18:30"，不要写 18:00-18:00）。
+⑥ 带老人/小孩：单日景点 ≤2 个、12:00-14:00 要有一条 ≥45 分钟的 rest、步行合计不超上限。
+⑦ plan_route 返回的 cost_yuan 直接写进当天交通条目的 cost，别留 0。
+【标准结构范例（只示范一条过夜日怎么写全，景点/餐厅/酒店必须换成本次工具查到的真实结果）】
+{"day":1,"date":"2026-01-01","weather_note":"晴","items":[
+{"start":"09:00","end":"10:30","type":"attraction","name":"<真实景点>","lng":116.1,"lat":24.2,"cost":0,"cost_basis":"unknown","indoor":true,"open_time":"09:00-17:00","transport":"driving","walk_km":1.0,"note":""},
+{"start":"10:40","end":"11:00","type":"transport","name":"打车：<景点>→<餐厅>","lng":116.1,"lat":24.2,"cost":25,"cost_basis":"estimated","indoor":false,"open_time":"","transport":"driving","walk_km":0,"note":"按路线估算"},
+{"start":"11:00","end":"12:10","type":"food","name":"<真实餐厅>","lng":116.1,"lat":24.2,"cost":60,"cost_basis":"estimated","indoor":true,"open_time":"","transport":"walking","walk_km":0,"note":"午餐"},
+{"start":"12:10","end":"13:10","type":"rest","name":"回酒店午休","lng":116.1,"lat":24.2,"cost":0,"cost_basis":"free","indoor":true,"open_time":"","transport":"walking","walk_km":0,"note":"午休"},
+{"start":"14:00","end":"15:30","type":"attraction","name":"<真实景点>","lng":116.2,"lat":24.3,"cost":60,"cost_basis":"confirmed","indoor":false,"open_time":"08:00-18:00","transport":"driving","walk_km":1.2,"note":""},
+{"start":"17:40","end":"18:10","type":"hotel","name":"<真实酒店>","lng":116.1,"lat":24.2,"cost":300,"cost_basis":"estimated","indoor":true,"open_time":"","transport":"driving","walk_km":0,"note":"办理入住"}
+]}"""
+
 
 class AgentError(RuntimeError):
     """面向用户的、可直接展示的错误。"""
@@ -223,6 +245,8 @@ def _ensure_transport_items(itinerary: dict[str, Any], by_day: dict[int, float])
         if target is not None:
             target["cost"] = round(amount, 1)
             target["note"] = (str(target.get("note") or "") + " · 按路线估算").strip(" ·")
+            target.setdefault("cost_basis", "estimated")
+            target.setdefault("auto_fixed", True)
         else:
             stops = [
                 item
@@ -239,11 +263,13 @@ def _ensure_transport_items(itinerary: dict[str, Any], by_day: dict[int, float])
                     "lng": ref.get("lng"),
                     "lat": ref.get("lat"),
                     "cost": round(amount, 1),
+                    "cost_basis": "estimated",
                     "indoor": False,
                     "open_time": "",
                     "transport": "driving",
                     "walk_km": 0.0,
                     "note": "打车/公交按路线估算",
+                    "auto_fixed": True,
                 }
             )
         added += 1
@@ -676,8 +702,8 @@ class TravelAgent:
         missing: list[str] = []
         for day in itinerary.get("days") or []:
             for item in day.get("items") or []:
-                if item.get("type") not in ("attraction", "food", "hotel"):
-                    continue
+                if item.get("type") not in ("attraction", "food", "hotel") or item.get("auto_fixed"):
+                    continue  # 代码补的估算条目不是具体店名，不参与真实店名核对
                 name = str(item.get("name") or "").strip()
                 if name and not any(
                     name == place or name.startswith(place + " ") or name.startswith(place + "（")
@@ -685,6 +711,227 @@ class TravelAgent:
                 ) and name not in missing:
                     missing.append(name)
         return missing
+
+    def _poi_candidates(self) -> list[tuple[str, dict[str, Any]]]:
+        """收集本次运行 search_poi 查到的全部真实地点（带来源关键词），供代码兜底换点用。"""
+        out: list[tuple[str, dict[str, Any]]] = []
+        seen: set[str] = set()
+        for key, result in (self.state.get("tool_results_cache") or {}).items():
+            if not str(key).startswith("search_poi:") or not isinstance(result, dict) or not result.get("success"):
+                continue
+            try:
+                keyword = str(json.loads(str(key).split(":", 1)[1]).get("keyword") or "")
+            except (json.JSONDecodeError, IndexError):
+                keyword = ""
+            for poi in result.get("pois") or []:
+                if not isinstance(poi, dict):
+                    continue
+                name = str(poi.get("name") or "").strip()
+                if not name or name in seen or poi.get("lng") is None or poi.get("lat") is None:
+                    continue
+                seen.add(name)
+                out.append((keyword, poi))
+        return out
+
+    def _attraction_pool(self) -> list[dict[str, Any]]:
+        """本次检索到的真实景点候选（排除餐饮、住宿类地点）。"""
+        return [
+            poi for keyword, poi in self._poi_candidates()
+            if keyword not in ("美食", "酒店")
+            and not any(w in str(poi.get("type") or "") for w in ("餐饮", "住宿", "酒店", "宾馆", "旅馆", "民宿"))
+        ]
+
+    def _swap_for_weather(self, itinerary: dict[str, Any], c: dict[str, Any]) -> int:
+        """雨天排了户外 / 室内占比不够 / 带宠物排了室内时，用本次检索到的真实候选替换（不编造）。"""
+        attrs_pool = self._attraction_pool()
+        if not attrs_pool:
+            return 0
+        indoor_pool = [p for p in attrs_pool if validator.is_indoor(p)]
+        outdoor_pool = [p for p in attrs_pool if not validator.is_indoor(p)]
+        days = itinerary.get("days") or []
+        used = {
+            str(it.get("name") or "").strip()
+            for d in days for it in (d.get("items") or [])
+            if it.get("type") in ("attraction", "food", "hotel")
+        }
+        weather = {
+            str(d.get("date")): d
+            for d in ((self.state.get("prefetch") or {}).get("weather") or [])
+            if isinstance(d, dict) and d.get("date")
+        }
+        if not weather:
+            weather = validator.weather_map(itinerary, c, self._validate_router)
+
+        def swap(item: dict[str, Any], reason: str, pool: list[dict[str, Any]]) -> bool:
+            free = [p for p in pool if str(p.get("name") or "").strip() not in used]
+            if not free:
+                return False
+            ref_lng, ref_lat = float(item.get("lng") or 0), float(item.get("lat") or 0)
+            poi = min(free, key=lambda p: (float(p["lng"]) - ref_lng) ** 2 + (float(p["lat"]) - ref_lat) ** 2)
+            name = str(poi.get("name") or "").strip()
+            old = str(item.get("name") or "")
+            item["name"] = name
+            item["lng"], item["lat"] = poi.get("lng"), poi.get("lat")
+            item["indoor"] = validator.is_indoor(poi)
+            item["open_time"] = str(poi.get("open_time") or "")
+            cost = poi.get("cost")
+            if isinstance(cost, (int, float)) and cost > 0:
+                item["cost"], item["cost_basis"] = float(cost), "confirmed"
+            else:
+                item["cost"], item["cost_basis"] = 0, "unknown"
+            note = str(item.get("note") or "").strip()
+            item["note"] = (note + f" · {reason}").strip(" ·") if note else reason
+            item["swapped_from"] = old
+            used.add(name)
+            return True
+
+        swapped = 0
+        if indoor_pool:
+            for index, day in enumerate(days):
+                current = validator.day_date(day, c, index)
+                info = weather.get(current.isoformat()) if current else None
+                if not info or info.get("is_outdoor_ok") is not False:
+                    continue
+                for item in day.get("items") or []:
+                    if item.get("type") == "attraction" and not validator.is_indoor(item):
+                        if swap(item, "雨天改室内候选", indoor_pool):
+                            swapped += 1
+        if c.get("indoor") and indoor_pool:
+            attrs = [it for d in days for it in (d.get("items") or []) if it.get("type") == "attraction"]
+            indoor_count = sum(1 for it in attrs if validator.is_indoor(it))
+            for item in attrs:
+                if len(attrs) < 2 or indoor_count * 2 >= len(attrs):
+                    break
+                if not validator.is_indoor(item) and swap(item, "室内偏好改室内候选", indoor_pool):
+                    swapped += 1
+                    indoor_count += 1
+        if c.get("pet") and outdoor_pool:
+            for day in days:
+                for item in day.get("items") or []:
+                    if item.get("type") == "attraction" and validator.is_indoor(item):
+                        if swap(item, "带宠物改户外候选", outdoor_pool):
+                            swapped += 1
+        return swapped
+
+    def _replace_duplicate_attractions(self, itinerary: dict[str, Any]) -> int:
+        """同一景点跨天重复、而当天只剩这一个景点没法删时，换成检索到的其他真实候选。"""
+        pool = self._attraction_pool()
+        if not pool:
+            return 0
+        days = itinerary.get("days") or []
+        used = {
+            str(it.get("name") or "").strip()
+            for d in days for it in (d.get("items") or [])
+            if it.get("type") in ("attraction", "food", "hotel")
+        }
+        seen: set[str] = set()
+        replaced = 0
+        for day in days:
+            items = day.get("items") or []
+            attrs = [it for it in items if it.get("type") == "attraction"]
+            stops = [it for it in items if it.get("lng") is not None and it.get("lat") is not None]
+            ref_lng = sum(float(it["lng"]) for it in stops) / len(stops) if stops else 0.0
+            ref_lat = sum(float(it["lat"]) for it in stops) / len(stops) if stops else 0.0
+            for item in attrs:
+                name = str(item.get("name") or "").strip()
+                if not name:
+                    continue
+                if name not in seen:
+                    seen.add(name)
+                    continue
+                free = [p for p in pool if str(p.get("name") or "").strip() not in used]
+                if not free:
+                    continue
+                poi = min(free, key=lambda p: (float(p["lng"]) - ref_lng) ** 2 + (float(p["lat"]) - ref_lat) ** 2)
+                new_name = str(poi.get("name") or "").strip()
+                item["name"] = new_name
+                item["lng"], item["lat"] = poi.get("lng"), poi.get("lat")
+                item["indoor"] = validator.is_indoor(poi)
+                item["open_time"] = str(poi.get("open_time") or "")
+                cost = poi.get("cost")
+                if isinstance(cost, (int, float)) and cost > 0:
+                    item["cost"], item["cost_basis"] = float(cost), "confirmed"
+                else:
+                    item["cost"], item["cost_basis"] = 0, "unknown"
+                note = str(item.get("note") or "").strip()
+                tip = "重复景点改为检索到的其他候选"
+                item["note"] = (note + f" · {tip}").strip(" ·") if note else tip
+                used.add(new_name)
+                seen.add(new_name)
+                replaced += 1
+        return replaced
+
+    PLACEHOLDER_PLACE_WORDS = (
+        "待定", "待核实", "待安排", "待确认", "自行安排", "自理", "敬请",
+        "推荐餐厅", "特色餐厅", "当地餐厅", "当地特色", "美食街", "美食广场",
+        "小吃街", "灵活安排", "自由用餐", "自由觅食", "自由活动", "自由时间", "自由安排",
+    )
+
+    def _replace_placeholder_venues(self, itinerary: dict[str, Any]) -> int:
+        """景点/酒店/餐厅写成「待定」「自由活动」这类占位名时，用本次检索到的真实同类地点替换。"""
+        cands = self._poi_candidates()
+        days = itinerary.get("days") or []
+        used = {
+            str(it.get("name") or "").strip()
+            for d in days for it in (d.get("items") or [])
+            if it.get("type") in ("attraction", "food", "hotel")
+        }
+        replaced = 0
+        for day in days:
+            items = day.get("items") or []
+            stops = [it for it in items if it.get("lng") is not None and it.get("lat") is not None]
+            ref_lng = sum(float(it["lng"]) for it in stops) / len(stops) if stops else 0.0
+            ref_lat = sum(float(it["lat"]) for it in stops) / len(stops) if stops else 0.0
+            for item in items:
+                kind = str(item.get("type") or "")
+                if kind not in ("hotel", "food", "meal", "attraction"):
+                    continue
+                name = str(item.get("name") or "").strip()
+                if name and not any(word in name for word in self.PLACEHOLDER_PLACE_WORDS):
+                    continue
+                if kind == "hotel":
+                    pool = [
+                        poi for keyword, poi in cands
+                        if ("酒店" in keyword or "住宿" in keyword
+                            or any(w in str(poi.get("type") or "") for w in ("住宿", "酒店", "宾馆", "旅馆", "民宿")))
+                    ]
+                elif kind in ("food", "meal"):
+                    pool = [
+                        poi for keyword, poi in cands
+                        if ("美食" in keyword
+                            or any(w in str(poi.get("type") or "") for w in ("餐饮", "餐厅", "美食", "小吃")))
+                    ]
+                else:
+                    pool = [
+                        poi for keyword, poi in cands
+                        if keyword not in ("美食", "酒店")
+                        and not any(w in str(poi.get("type") or "") for w in ("餐饮", "住宿", "酒店", "宾馆", "旅馆", "民宿"))
+                    ]
+                free = [p for p in pool if str(p.get("name") or "").strip() not in used]
+                if not free:
+                    continue
+                poi = min(free, key=lambda p: (float(p["lng"]) - ref_lng) ** 2 + (float(p["lat"]) - ref_lat) ** 2)
+                new_name = str(poi.get("name") or "").strip()
+                item["name"] = new_name
+                item["lng"], item["lat"] = poi.get("lng"), poi.get("lat")
+                tip = {
+                    "hotel": "占位名改为检索到的真实酒店",
+                    "food": "占位名改为检索到的真实餐厅",
+                    "meal": "占位名改为检索到的真实餐厅",
+                }.get(kind, "占位名改为检索到的真实景点")
+                if kind == "attraction":
+                    item["indoor"] = validator.is_indoor(poi)
+                    item["open_time"] = str(poi.get("open_time") or "")
+                    cost = poi.get("cost")
+                    if isinstance(cost, (int, float)) and cost > 0:
+                        item["cost"], item["cost_basis"] = float(cost), "confirmed"
+                    else:
+                        item["cost"], item["cost_basis"] = 0, "unknown"
+                note = str(item.get("note") or "").strip()
+                item["note"] = (note + f" · {tip}").strip(" ·") if note else tip
+                used.add(new_name)
+                replaced += 1
+        return replaced
 
     def _place_name(self, lng: Any, lat: Any) -> str:
         try:
@@ -859,15 +1106,15 @@ class TravelAgent:
     def _leg_transport(self, itinerary: dict[str, Any]) -> tuple[float, list[str]]:
         """汇总行程内相邻停靠点之间的用车费用，返回 (总额, 明细)。
 
-        只在行程没有自带收费交通条目时启用，避免与模型的 transport 条目重复计算。
+        逐天判断：已经有收费交通条目的那天不重复算，只给漏写车费的日期补算。
         按天累计写入 state["leg_by_day"]，供兜底逻辑把车费落回对应日期的明细条目。
         """
-        for day in itinerary.get("days") or []:
-            for item in day.get("items") or []:
-                if item.get("type") == "transport" and (self._num(item.get("cost")) or 0) > 0:
-                    self.state["leg_by_day"] = {}
-                    return 0.0, []
-
+        paid_days = {
+            day_index
+            for day_index, day in enumerate(itinerary.get("days") or [])
+            for item in (day.get("items") or [])
+            if item.get("type") == "transport" and (self._num(item.get("cost")) or 0) > 0
+        }
         total = 0.0
         notes: list[str] = []
         by_day: dict[int, float] = {}
@@ -875,6 +1122,8 @@ class TravelAgent:
             tuple[int, dict[str, Any], dict[str, Any], str, tuple[Any, Any], tuple[Any, Any]]
         ] = []
         for day_index, day in enumerate(itinerary.get("days") or []):
+            if day_index in paid_days:
+                continue
             stops = [
                 item
                 for item in (day.get("items") or [])
@@ -1002,6 +1251,7 @@ class TravelAgent:
             "室内偏好时把室内景点排在前面。\n"
             f"7. 最终按下面的模板输出行程 JSON（最多 {c.get('max_attractions', config.MAX_ATTRACTIONS_PER_DAY)} 个景点/天，"
             f"每天总时长不超过 {config.DAILY_HOURS:.0f} 小时）：\n{OUTPUT_SPEC}"
+            + LESSONS_BLOCK
             + self._edit_block(c)
         )
 
@@ -1144,10 +1394,12 @@ class TravelAgent:
             )
         keywords = list(self.PREFETCH_KEYWORDS)
         if c.get("indoor"):
-            seen_kw = {kw for kw, _ in keywords}
-            keywords += [(kw, n) for kw, n in (("博物馆", 5),) if kw not in seen_kw]
-        elif c.get("slow_pace") or c.get("budget_style") == "省钱优先":
-            keywords.append(("公园", 5))
+            keywords.append(("博物馆", 5))
+        else:
+            # 雨天室内替换 / 室内占比兜底都得有真实室内候选，固定多查一组博物馆
+            keywords.append(("博物馆", 4))
+            if c.get("slow_pace") or c.get("budget_style") == "省钱优先":
+                keywords.append(("公园", 5))
         # 用户点名的景观类型直接进候选，模型才有真实可用的点位可挑
         for style in (c.get("styles") or [])[:2]:
             if all(kw != style for kw, _ in keywords):
@@ -1358,6 +1610,30 @@ class TravelAgent:
             fixed_times = validator.autofix_times(parsed)
             if fixed_times:
                 self._trace(f"代码已平移 {fixed_times} 处时间，不再让模型整份重排", "validation")
+            swaps = self._swap_for_weather(parsed, c)
+            if swaps:
+                self._trace(f"代码已按天气/室内偏好/宠物要求替换 {swaps} 个景点为检索到的候选", "validation")
+            replaced = self._replace_placeholder_venues(parsed)
+            if replaced:
+                self._trace(f"代码已把 {replaced} 个「待定」占位名换成检索到的真实店家", "validation")
+            dropped = validator.autofix_duplicates(parsed)
+            if dropped:
+                self._trace(f"代码已删除 {dropped} 个跨天重复的景点", "validation")
+            dup_swapped = self._replace_duplicate_attractions(parsed)
+            if dup_swapped:
+                self._trace(f"代码已把 {dup_swapped} 个跨天重复景点换成其他候选", "validation")
+            mode_fixed = validator.autofix_route_mode(parsed, router=self._validate_router)
+            if mode_fixed:
+                self._trace(f"代码已把 {mode_fixed} 段耗时超过 2 小时的步行/公交改为驾车", "validation")
+            trimmed = validator.autofix_dwell(parsed, c, router=self._validate_router)
+            if trimmed:
+                self._trace(
+                    f"代码已按单日 8 小时上限压缩 {trimmed} 个景点的游览时长，不再整份重排",
+                    "validation",
+                )
+            moved = validator.autofix_hours(parsed)
+            if moved:
+                self._trace(f"代码已把 {moved} 个景点的时间挪进营业时段", "validation")
 
             self.state["itinerary_draft"] = parsed
             _poi_confirmed = sum(
@@ -1376,13 +1652,36 @@ class TravelAgent:
             # 即使最终因校验未通过而停在 max_iterations，也要把最后一稿的估算车费落回明细，
             # 否则模型漏写 transport 条目时 transport 桶会一直是 0。
             self.state["leg_transport"] = (leg_cost, leg_notes)
+            # 代码兜底：模型反复漏写的车费 / 房费 / 餐费直接按档次估算补进明细，
+            # 不再整份打回让模型重写（免费小模型 10 轮也补不齐）。
+            transport_added = 0
+            if leg_cost > 0:
+                transport_added = _ensure_transport_items(parsed, self.state.get("leg_by_day") or {})
+                if transport_added:
+                    self._trace(f"代码已把路线估算车费写入 {transport_added} 天的交通条目", "validation")
+            for fix in validator.autofix_costs(parsed, c):
+                self._trace(f"代码补全：{fix}", "validation")
+            extra_fare = validator.autofix_transport(parsed)
+            if extra_fare:
+                self._trace(f"代码已为 {extra_fare} 天补上估算车费（当天有付费出行但路线没报价）", "validation")
             longhaul_cost = self._longhaul_budget(c)
             # 往返大交通已吃掉七成以上预算时，让模型为预算反复重排也压不下来，结束后如实提示超支即可
             if longhaul_cost and float(c.get("budget") or 0) and longhaul_cost >= float(c["budget"]) * 0.7:
                 longhaul_cost = 0.0
+            # 车费已经写进明细条目时就不能再当 extra_transport，否则预算会重复计算
             issues = validator.validate(parsed, c, router=self._validate_router,
-                                        extra_transport=leg_cost + longhaul_cost)
+                                        extra_transport=(0.0 if transport_added else leg_cost) + longhaul_cost)
             unverified = self._unverified_venues(parsed)
+            # 地图检索结果里没有的景点是编的（或名称对不上），当天还有别的景点就直接删掉，
+            # 免得为了一个查不到的点位把整份行程打回重写。
+            for missing_name in list(unverified):
+                for day_draft in parsed.get("days") or []:
+                    attrs = [x for x in (day_draft.get("items") or []) if x.get("type") == "attraction"]
+                    hit = next((x for x in attrs if str(x.get("name") or "").strip() == missing_name), None)
+                    if hit is not None and len(attrs) > 1:
+                        day_draft["items"].remove(hit)
+                        self._trace(f"代码已删掉检索结果里没有的景点「{missing_name}」", "validation")
+                        unverified = [x for x in unverified if x != missing_name]
             if unverified:
                 issues.append(
                     "以下地点未在地图检索结果中找到：" + "、".join(unverified[:5])
@@ -1497,7 +1796,13 @@ class TravelAgent:
         # 路线估算的点间交通费要落回明细条目，否则表里看不到、总价却多出一截。
         # 只写当天缺车费的条目；当天没有交通条目就新增一条，避免 transport 桶为 0。
         leg_cost, leg_notes = self.state.get("leg_transport") or (0.0, [])
-        if leg_cost > 0:
+        # 校验前已经由代码写进明细的，这里不再重复追加（否则同一天车费会算两遍）
+        has_paid_transport = any(
+            str(item.get("type") or "") == "transport" and (self._num(item.get("cost")) or 0) > 0
+            for day in itinerary.get("days") or []
+            for item in day.get("items") or []
+        )
+        if leg_cost > 0 and not has_paid_transport:
             by_day = self.state.get("leg_by_day") or {}
             if not by_day:
                 by_day = {0: leg_cost}

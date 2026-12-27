@@ -220,6 +220,288 @@ def _item_cost(item: dict[str, Any]) -> float:
         return 0.0
 
 
+def _to_positive(value: Any, default: float) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if number > 0 else default
+
+
+def _free_slot(items: list[dict[str, Any]], minutes: int,
+               prefer: tuple[int, int]) -> tuple[str, str]:
+    """在当天已占用时段之外找一个空闲时段（优先 prefer 起点），找不到返回空串。"""
+    busy: list[tuple[int, int]] = []
+    for item in items:
+        start, end = parse_hm(item.get("start")), parse_hm(item.get("end"))
+        if start is not None and end is not None and end > start:
+            busy.append((start, end))
+    busy.sort()
+    last_end = max((end for _, end in busy), default=DAY_OPEN_MIN)
+    candidates = (max(last_end, prefer[0]), prefer[0], prefer[1], 12 * 60, 18 * 60, DAY_OPEN_MIN)
+    for start in candidates:
+        end = start + minutes
+        if end > 23 * 60 + 30:
+            continue
+        if all(end <= s or start >= e for s, e in busy):
+            return fmt_hm(start), fmt_hm(end)
+    return "", ""
+
+
+def autofix_costs(itinerary: dict[str, Any], constraints: dict[str, Any]) -> list[str]:
+    """代码兜底补全花费明细：模型反复漏写的住宿费、餐费直接按用户消费档次估算补上。
+
+    只补「漏写」的金额（标 estimated + auto_fixed），不改景点、不改顺序、不编造店名；
+    补完 validator 的「住宿花费 / 餐饮花费 / 正餐标免费」三类检查就能直接通过。
+    """
+    fixes: list[str] = []
+    days = itinerary.get("days") or []
+    total_days = len(days)
+    people = max(1, int(_to_positive(constraints.get("people"), 1)))
+    rooms = max(1, int(_to_positive(constraints.get("rooms"), 1)))
+    hotel_night = _to_positive(constraints.get("hotel_per_night"), 300.0)
+    food_day = _to_positive(constraints.get("food_per_person_per_day"), 150.0)
+    per_meal = round(food_day * people / 2, 1)
+    for idx, day in enumerate(days):
+        items = day.setdefault("items", [])
+        label = f"第 {idx + 1} 天"
+        if idx < total_days - 1 and not any(
+            str(it.get("type") or "") == "hotel" and _item_cost(it) > 0 for it in items
+        ):
+            amount = round(hotel_night * rooms, 1)
+            hotel = next((it for it in items if str(it.get("type") or "") == "hotel"), None)
+            if hotel is None:
+                start, end = _free_slot(items, 30, (18 * 60, 20 * 60))
+                items.append({
+                    "start": start, "end": end, "type": "hotel",
+                    "name": "当晚住宿（地图未选到酒店，按消费档次估算）",
+                    "lng": None, "lat": None, "cost": amount, "cost_basis": "estimated",
+                    "indoor": True, "open_time": "", "transport": "", "walk_km": 0.0,
+                    "note": "代码补全：房费按所选消费档次估算", "auto_fixed": True,
+                })
+                fixes.append(f"{label}没有住宿条目，已按消费档次补估算房费 ¥{amount:g}")
+            else:
+                hotel["cost"] = amount
+                hotel["cost_basis"] = "estimated"
+                hotel["auto_fixed"] = True
+                hotel["note"] = (str(hotel.get("note") or "") + " · 房费按消费档次估算").strip(" ·")
+                fixes.append(f"{label}住宿缺房费，已按消费档次补估算 ¥{amount:g}")
+        meals = [it for it in items if str(it.get("type") or "") in ("food", "meal")]
+        for meal in meals:
+            text = f"{meal.get('name') or ''} {meal.get('note') or ''}"
+            if _item_cost(meal) <= 0 and not any(word in text for word in FREE_MEAL_WORDS):
+                meal["cost"] = per_meal
+                meal["cost_basis"] = "estimated"
+                meal["auto_fixed"] = True
+                meal["note"] = (str(meal.get("note") or "") + " · 餐费按消费档次估算").strip(" ·")
+                fixes.append(f"{label}「{meal.get('name') or '正餐'}」没写金额，已按消费档次补估算 ¥{per_meal:g}")
+        if not any(_item_cost(it) > 0 for it in meals):
+            start, end = _free_slot(items, 60, (12 * 60, 14 * 60))
+            items.append({
+                "start": start, "end": end, "type": "food",
+                "name": "当日正餐（就近餐馆，按消费档次估算）",
+                "lng": None, "lat": None, "cost": round(food_day * people, 1),
+                "cost_basis": "estimated", "indoor": True, "open_time": "",
+                "transport": "", "walk_km": 0.0,
+                "note": "代码补全：模型没有给餐饮花费，按消费档次估算", "auto_fixed": True,
+            })
+            fixes.append(f"{label}没有任何餐饮花费，已按消费档次补估算 ¥{round(food_day * people, 1):g}")
+    return fixes
+
+
+def autofix_dwell(itinerary: dict[str, Any], constraints: dict[str, Any],
+                  router: Router | None = None) -> int:
+    """单日「游览 + 交通 + 午休」超过 8 小时时，代码直接压缩各景点游览时长。
+
+    只把景点的 end 提前（顺序、景点、花费都不动），返回被压缩的景点条目数；
+    这样单日超时不用再整份打回让模型重排（免费模型 10 轮还是排超时）。
+    """
+    router = router or default_router
+    companions = " ".join(constraints.get("companions") or [])
+    slow = (bool(constraints.get("relaxed"))
+            or any(word in companions for word in ELDER_WORDS + CHILD_WORDS))
+    dwell_hours = float(constraints.get("dwell_hours") or (4 if slow else 5))
+    trimmed = 0
+    for day in itinerary.get("days") or []:
+        attrs: list[tuple[dict[str, Any], int, int]] = []
+        for item in day.get("items") or []:
+            if item.get("type") != "attraction":
+                continue
+            start, end = parse_hm(item.get("start")), parse_hm(item.get("end"))
+            if start is not None and end is not None and end > start:
+                attrs.append((item, start, end))
+        if not attrs:
+            continue
+        transport_min = 0.0
+        for (prev, _, _), (cur, _, _) in zip(attrs, attrs[1:]):
+            if any(prev.get(k) is None for k in ("lng", "lat")) or any(
+                cur.get(k) is None for k in ("lng", "lat")
+            ):
+                continue
+            mode = cur.get("transport")
+            mode = mode if mode in ("driving", "walking", "transit") else "driving"
+            try:
+                route = router("plan_route", {
+                    "origin_lng": prev["lng"], "origin_lat": prev["lat"],
+                    "dest_lng": cur["lng"], "dest_lat": cur["lat"], "mode": mode,
+                })
+            except Exception:
+                continue
+            seconds = route.get("duration_sec") if isinstance(route, dict) else None
+            if isinstance(seconds, (int, float)) and seconds > 0:
+                transport_min += float(seconds) / 60
+        dwell = sum(end - start for _, start, end in attrs)
+        target = min(config.DAILY_HOURS * 60 - transport_min - config.LUNCH_MINUTES,
+                     dwell_hours * 60) - 10
+        if dwell <= target:
+            continue
+        per = max(30, int(target // len(attrs)))
+        for item, start, end in attrs:
+            if end - start > per:
+                item["end"] = fmt_hm(start + per)
+                item["time_trimmed"] = True
+                trimmed += 1
+    return trimmed
+
+
+def autofix_route_mode(itinerary: dict[str, Any], router: Router | None = None) -> int:
+    """步行/公交单段耗时超过 2 小时（路线数据异常或太远）时，改成驾车并留备注。"""
+    router = router or default_router
+    fixed = 0
+    for day in itinerary.get("days") or []:
+        attrs = [it for it in (day.get("items") or []) if it.get("type") == "attraction"]
+        for prev, cur in zip(attrs, attrs[1:]):
+            mode = str(cur.get("transport") or "")
+            if mode not in ("walking", "transit"):
+                continue
+            if any(prev.get(k) is None for k in ("lng", "lat")) or any(
+                cur.get(k) is None for k in ("lng", "lat")
+            ):
+                continue
+            try:
+                route = router("plan_route", {
+                    "origin_lng": prev["lng"], "origin_lat": prev["lat"],
+                    "dest_lng": cur["lng"], "dest_lat": cur["lat"], "mode": mode,
+                })
+            except Exception:
+                continue
+            seconds = route.get("duration_sec") if isinstance(route, dict) else None
+            if isinstance(seconds, (int, float)) and seconds / 60 > 120:
+                cur["transport"] = "driving"
+                cur["mode_fixed"] = True
+                note = str(cur.get("note") or "").strip()
+                cur["note"] = (note + " · 步行/公交耗时过长，改为驾车").strip(" ·")
+                fixed += 1
+    return fixed
+
+
+def autofix_hours(itinerary: dict[str, Any]) -> int:
+    """景点游览时段落在营业时间外时，把它挪/压进最近的开放时段（不换景点、不与前后项重叠）。"""
+    fixed = 0
+    for day in itinerary.get("days") or []:
+        items = day.get("items") or []
+        for item in list(items):
+            if item.get("type") != "attraction":
+                continue
+            windows = opening_windows(item.get("open_time") or "")
+            start, end = parse_hm(item.get("start")), parse_hm(item.get("end"))
+            if not windows or start is None or end is None or end <= start:
+                continue
+            if any(open_at <= start <= close_at - 30 and end <= close_at for open_at, close_at in windows):
+                continue
+            later = [parse_hm(x.get("start")) for x in items if x is not item]
+            next_start = min((t for t in later if t is not None and t > start), default=DAY_CLOSE_MIN)
+            duration = end - start
+            placed = False
+            for open_at, close_at in windows:
+                new_start = max(start, open_at)
+                new_end = min(close_at, DAY_CLOSE_MIN, new_start + duration, next_start)
+                if new_end - new_start >= 30:
+                    item["start"], item["end"] = fmt_hm(new_start), fmt_hm(new_end)
+                    item["time_fixed"] = True
+                    fixed += 1
+                    placed = True
+                    break
+            if placed:
+                continue
+            # 夜间才开放的景点（如 19:00-03:00 的夜景）：放到当天最后，挪进晚间窗口
+            latest = max((parse_hm(x.get("end")) or 0 for x in items if x is not item), default=0)
+            for open_at, close_at in windows:
+                if open_at < DAY_CLOSE_MIN:
+                    continue
+                new_start = open_at
+                new_end = min(close_at, new_start + duration)
+                if new_end - new_start >= 30 and new_start >= latest:
+                    items.remove(item)
+                    items.append(item)
+                    item["start"], item["end"] = fmt_hm(new_start), fmt_hm(new_end)
+                    item["time_fixed"] = True
+                    fixed += 1
+                    break
+    return fixed
+
+
+def autofix_duplicates(itinerary: dict[str, Any]) -> int:
+    """同一景点被排进多天时删掉后面重复的那条（仅当该天删完还剩至少 1 个景点）。"""
+    seen: set[str] = set()
+    removed = 0
+    for day in itinerary.get("days") or []:
+        items = day.get("items") or []
+        attrs = [it for it in items if it.get("type") == "attraction"]
+        for item in list(attrs):
+            name = str(item.get("name") or "").strip()
+            if not name:
+                continue
+            if name not in seen:
+                seen.add(name)
+                continue
+            if len(attrs) > 1:
+                items.remove(item)
+                attrs.remove(item)
+                removed += 1
+    return removed
+
+
+#: 当天确实要付费出行、但工具没给到路线报价时，按市内一程打车补的估算车费（元）
+FALLBACK_FARE_YUAN = 30.0
+
+
+def autofix_transport(itinerary: dict[str, Any]) -> int:
+    """当天有付费出行却没有车费条目（路线查询失败等）时，补一条估算车费。"""
+    added = 0
+    for day in itinerary.get("days") or []:
+        items = day.get("items") or []
+        if any(str(it.get("type") or "") == "transport" and _item_cost(it) > 0 for it in items):
+            continue
+        stop_seen = 0
+        paid_mode = False
+        zero_cost_paid = False
+        for item in items:
+            kind = str(item.get("type") or "")
+            if kind == "transport":
+                text = f"{item.get('name') or ''} {item.get('note') or ''}"
+                if _item_cost(item) <= 0 and any(word in text for word in PAID_TRANSPORT_WORDS):
+                    zero_cost_paid = True
+                continue
+            if (kind in ("attraction", "food", "hotel")
+                    and item.get("lng") is not None and item.get("lat") is not None):
+                stop_seen += 1
+                if stop_seen > 1 and str(item.get("transport") or "") in ("driving", "transit"):
+                    paid_mode = True
+        if not (paid_mode or zero_cost_paid):
+            continue
+        ref = next((it for it in reversed(items) if it.get("lng") is not None), {})
+        items.append({
+            "start": "", "end": "", "type": "transport", "name": "市内交通（估算）",
+            "lng": ref.get("lng"), "lat": ref.get("lat"), "cost": FALLBACK_FARE_YUAN,
+            "cost_basis": "estimated", "indoor": False, "open_time": "",
+            "transport": "driving", "walk_km": 0.0,
+            "note": "未取到路线报价，按市内一程打车估算", "auto_fixed": True,
+        })
+        added += 1
+    return added
+
+
 def validate(
     itinerary: dict[str, Any],
     constraints: dict[str, Any],
@@ -270,6 +552,8 @@ def validate(
             name = item.get("name") or "未命名项"
             start, end = parse_hm(item.get("start")), parse_hm(item.get("end"))
             if start is None or end is None:
+                if item.get("auto_fixed"):
+                    continue  # 代码兜底补的估算条目（如车费）不要求时间，也不参与排序
                 issues.append(f"{label}「{name}」的时间不是「时:分」格式，请修正")
                 continue
             if end <= start:
@@ -463,8 +747,10 @@ def validate(
             for item in items:
                 kind = str(item.get("type") or "")
                 text = f"{item.get('name') or ''} {item.get('note') or ''}"
-                if kind in ("food", "meal") and any(
-                    word in text for word in PLACEHOLDER_MEAL_WORDS
+                # 只看店名：真实餐厅的备注里常写「当地特色菜」，按整条文本匹配会误判成占位
+                meal_name = str(item.get("name") or "").strip()
+                if kind in ("food", "meal") and (
+                    not meal_name or any(word in meal_name for word in PLACEHOLDER_MEAL_WORDS)
                 ):
                     issues.append(
                         f"{label}的「{item.get('name') or '用餐'}」是没有真实餐厅的占位安排，"
