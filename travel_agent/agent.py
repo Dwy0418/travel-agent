@@ -10,14 +10,14 @@ import time
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from . import config, llm, long_haul, natural, profile, schemas, tools, validator, zh_labels
+from . import config, hotels, llm, long_haul, natural, pricing, profile, schemas, tools, validator, zh_labels
 from .store import prefs as _prefs
 
 #: 技术明细（原始参数、坐标、耗时）只进后台日志文件，不上屏。
 _detail_logger = logging.getLogger("travel_agent.detail")
 
 
-SYSTEM_PROMPT = """你是专业的国内旅行规划师，严格遵守以下规则：
+SYSTEM_PROMPT = """你是专业的旅行规划师，严格遵守以下规则：
 1. 景点、天气和路程必须调用工具获取，禁止编造；工具没有返回的价格只能明确标为估算或待核实。
 2. 严格按照用户的约束规划：天数、预算、同行人、特殊需求（如避雨、少走路、老人同行等）。
 3. 规划时按天拆分，每天不超过3个主要景点，景点间路程+游览时间总和不超过当日可用时长（默认8小时，早9到晚6）。
@@ -42,9 +42,7 @@ SYSTEM_PROMPT = """你是专业的国内旅行规划师，严格遵守以下规�
 13. 凡是打车 / 网约车 / 自驾 / 包车 / 地铁 / 公交等付费方式产生的车费，必须单列一条 type=transport
     的条目并写 cost（取 plan_route 返回的 cost_yuan）；景点条目的 transport 字段只表示「怎么到达」，
     不能代替交通条目。只有全程步行或免费接驳时，才允许没有 transport 条目。
-14. 付费项目不得用 0 敷衍：打车费根据路线估算，正餐和住宿按用户选择的消费档次估算并注明估算，
-    门票有可靠票价时才标为已确认。只有确实免费的项目才填 0 并标明免费；
-    安排了打车、正餐、收费景点却写 0 / 免费，会被校验打回重写。
+14. 正餐、住宿、门票由程序查价，未取得价格时填 cost=0 和 cost_basis=unknown，禁止编造金额。
 15. 仅在明确跨城出游时，首日与末日要给大交通留时间：首日只排到达后的半天（最多 2 个景点、游览不超过 3 小时），
     末日只排返程前的半天（最多 2 个景点），返程后不再排景点；中间日正常安排。
     跨城去程/回程条目由代码统一生成并标注「估算」，你不要自行添加跨城大交通，也不要编造机票/高铁票价。
@@ -80,8 +78,8 @@ OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如
           "name": "雁南飞茶田",
           "lng": 116.407,
           "lat": 24.276,
-          "cost": 60,
-          "cost_basis": "estimated",
+          "cost": 0,
+          "cost_basis": "unknown",
           "indoor": false,
           "open_time": "08:00-18:00",
           "transport": "driving",
@@ -97,7 +95,7 @@ OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如
 - type 只能是 attraction / food / hotel / transport / rest；只有 attraction 参与可行性校验。
 - lng / lat 必须是 geocode 或 search_poi 返回的真实坐标（GCJ-02），经度在前；禁止编造。
 - cost_basis 只能是 confirmed / estimated / unknown / free。POI 未返回票价时，景点 cost 填 0、cost_basis 填 unknown，不得称免费；
-  餐饮和住宿有具体店名但无报价时按用户消费档次估价，cost_basis 填 estimated；确有免费依据才填 free。
+  餐饮和住宿由程序按店名核价，未查到时填 unknown；确有免费依据才填 free。
 - open_time 取 POI 的 open_time（未返回填空字符串，不要编造）。
 - indoor：博物馆/展馆/纪念馆等室内为 true，公园/山地/街区/茶田等户外为 false。
 - 每天时间在 09:00-18:00 之间，最多 3 个 attraction（结构化约束给出更低上限时以约束为准），相邻景点之间必须留出交通时间（按 plan_route 结果留足，宁可多留 10-15 分钟）。
@@ -115,9 +113,9 @@ OUTPUT_SPEC = """最终回复只允许包含一个 ```json 代码块，结构如
 LESSONS_BLOCK = """
 
 【高频错题本（历次评测失败最多的地方，交付前逐条对照，违反任何一条都会被打回重写）】
-① 每个过夜日（第 1 天到倒数第 2 天）都要有一条 type=hotel 且 cost>0 的住宿条目；最后一天不需要住宿。
+① 每个过夜日（第 1 天到倒数第 2 天）都要有一条 type=hotel 的住宿条目；最后一天不需要住宿。
 ② 当天只要有 driving / transit（打车、公交、地铁、自驾、包车），当天就必须有一条 type=transport 且 cost>0 的车费条目并写明金额；只走路不用写。
-③ 每天至少一条 type=food 且 cost>0 的正餐；正餐必须是 search_poi 查到的真实店名，禁止写「待定 / 自理 / 特色餐厅 / 当地餐厅」这类占位名称。
+③ 每天至少一条 type=food 的正餐；正餐必须是 search_poi 查到的真实店名，禁止写「待定 / 自理 / 特色餐厅 / 当地餐厅」这类占位名称。
 ④ 单日「游览时长 + 交通时长 + 午休 1 小时」不超过 8 小时：交通超过 1.5 小时就少排一个景点，或把每个景点压到 1~1.5 小时。
 ⑤ 后一项 start 不能早于前一项 end（入住写 "18:00"-"18:30"，不要写 18:00-18:00）。
 ⑥ 带老人/小孩：单日景点 ≤2 个、12:00-14:00 要有一条 ≥45 分钟的 rest、步行合计不超上限。
@@ -126,10 +124,10 @@ LESSONS_BLOCK = """
 {"day":1,"date":"2026-01-01","weather_note":"晴","items":[
 {"start":"09:00","end":"10:30","type":"attraction","name":"<真实景点>","lng":116.1,"lat":24.2,"cost":0,"cost_basis":"unknown","indoor":true,"open_time":"09:00-17:00","transport":"driving","walk_km":1.0,"note":""},
 {"start":"10:40","end":"11:00","type":"transport","name":"打车：<景点>→<餐厅>","lng":116.1,"lat":24.2,"cost":25,"cost_basis":"estimated","indoor":false,"open_time":"","transport":"driving","walk_km":0,"note":"按路线估算"},
-{"start":"11:00","end":"12:10","type":"food","name":"<真实餐厅>","lng":116.1,"lat":24.2,"cost":60,"cost_basis":"estimated","indoor":true,"open_time":"","transport":"walking","walk_km":0,"note":"午餐"},
+{"start":"11:00","end":"12:10","type":"food","name":"<真实餐厅>","lng":116.1,"lat":24.2,"cost":0,"cost_basis":"unknown","indoor":true,"open_time":"","transport":"walking","walk_km":0,"note":"午餐"},
 {"start":"12:10","end":"13:10","type":"rest","name":"回酒店午休","lng":116.1,"lat":24.2,"cost":0,"cost_basis":"free","indoor":true,"open_time":"","transport":"walking","walk_km":0,"note":"午休"},
-{"start":"14:00","end":"15:30","type":"attraction","name":"<真实景点>","lng":116.2,"lat":24.3,"cost":60,"cost_basis":"confirmed","indoor":false,"open_time":"08:00-18:00","transport":"driving","walk_km":1.2,"note":""},
-{"start":"17:40","end":"18:10","type":"hotel","name":"<真实酒店>","lng":116.1,"lat":24.2,"cost":300,"cost_basis":"estimated","indoor":true,"open_time":"","transport":"driving","walk_km":0,"note":"办理入住"}
+{"start":"14:00","end":"15:30","type":"attraction","name":"<真实景点>","lng":116.2,"lat":24.3,"cost":0,"cost_basis":"unknown","indoor":false,"open_time":"08:00-18:00","transport":"driving","walk_km":1.2,"note":""},
+{"start":"17:40","end":"18:10","type":"hotel","name":"<真实酒店>","lng":116.1,"lat":24.2,"cost":0,"cost_basis":"unknown","indoor":true,"open_time":"","transport":"driving","walk_km":0,"note":"办理入住"}
 ]}"""
 
 
@@ -268,7 +266,7 @@ def _ensure_transport_items(itinerary: dict[str, Any], by_day: dict[int, float])
                     "open_time": "",
                     "transport": "driving",
                     "walk_km": 0.0,
-                    "note": "打车/公交按路线估算",
+                    "note": "市内接驳按路线估算",
                     "auto_fixed": True,
                 }
             )
@@ -372,8 +370,8 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         "preferences": preferences,
         "start_date": start.isoformat(),
         "daily_hours": config.DAILY_HOURS,
-        "food_per_person_per_day": float(raw.get("food_per_person_per_day") or profile.FOOD_PER_PERSON_DAY[selected["budget_style"]]),
-        "hotel_per_night": float(raw.get("hotel_per_night") or profile.HOTEL_PER_ROOM_NIGHT[selected["budget_style"]]),
+        "food_per_person_per_day": tools._to_float(raw.get("food_per_person_per_day")),
+        "hotel_per_night": tools._to_float(raw.get("hotel_per_night")),
         **selected,
         "budget_custom": bool(raw.get("budget_custom") or nat["budget"] or nat["per_person"]),
         "budget_conflict": bool(
@@ -504,7 +502,7 @@ def constraint_lines(c: dict[str, Any]) -> str:
         lines.append(f"- 想看的景观类型：{'、'.join(c['styles'])}")
     if c.get("dietary"):
         lines.append(f"- 饮食要求：{c['dietary']}；餐厅菜单无法从地点搜索核实时，必须标注待确认并提供可替换选择")
-    lines.append(f"- 住宿费用按 {c['rooms']} 间房合计，不得只写一间房价；未查到房价时按消费档次估算并标明")
+    lines.append(f"- 住宿需要 {c['rooms']} 间房，程序按入住日期查询，缺价时请勿猜测")
     if c.get("origin") and not _same_city_name(c.get("origin"), c.get("city")):
         lines.append(
             f"- 跨城出行共需 {max(0, int(c['days']) - 1)} 晚住宿：每一晚（含到达当晚、即使傍晚才到）都要写一条 hotel 条目并计房费，返程日不需要住宿，首晚不得漏写"
@@ -536,7 +534,7 @@ def constraint_lines(c: dict[str, Any]) -> str:
     if config.is_overseas(str(c.get("city") or "")):
         lines.append(
             "- 海外目的地：景点/餐饮/酒店名称一律照抄地图返回的原名（可能是日文、泰文、英文等），不要自行翻译或编造；"
-            "费用按当地货币或人民币估算并标 estimated，汇率拿不准就注明需核实。"
+            "待查的价格一律标 unknown，程序负责查询和换算。"
         )
     if c.get("return_time"):
         buffer = c.get("station_buffer")
@@ -667,6 +665,8 @@ class TravelAgent:
                 kind = str(item.get("type") or "")
                 if kind not in ("attraction", "food", "hotel", "transport"):
                     continue
+                if item.get("priced_by_agent"):
+                    continue
                 cost = _item_cost(item)
                 def same_place(poi: dict[str, Any]) -> bool:
                     if not poi.get("name") or str(poi["name"]) not in str(item.get("name") or ""):
@@ -697,39 +697,37 @@ class TravelAgent:
             for poi in result.get("pois") or []
             if isinstance(poi, dict) and poi.get("name")
         }
-        if not known:
-            return []
         missing: list[str] = []
         for day in itinerary.get("days") or []:
             for item in day.get("items") or []:
-                if item.get("type") not in ("attraction", "food", "hotel") or item.get("auto_fixed"):
-                    continue  # 代码补的估算条目不是具体店名，不参与真实店名核对
+                if item.get("type") not in ("attraction", "food", "meal", "hotel"):
+                    continue
                 name = str(item.get("name") or "").strip()
-                if name and not any(
+                if not any(
                     name == place or name.startswith(place + " ") or name.startswith(place + "（")
                     for place in known
                 ) and name not in missing:
-                    missing.append(name)
+                    missing.append(name or "未命名地点")
         return missing
 
     def _poi_candidates(self) -> list[tuple[str, dict[str, Any]]]:
         """收集本次运行 search_poi 查到的全部真实地点（带来源关键词），供代码兜底换点用。"""
         out: list[tuple[str, dict[str, Any]]] = []
-        seen: set[str] = set()
-        for key, result in (self.state.get("tool_results_cache") or {}).items():
+        seen: set[tuple[str, str]] = set()
+        for key, result in list((self.state.get("tool_results_cache") or {}).items()):
             if not str(key).startswith("search_poi:") or not isinstance(result, dict) or not result.get("success"):
                 continue
             try:
                 keyword = str(json.loads(str(key).split(":", 1)[1]).get("keyword") or "")
-            except (json.JSONDecodeError, IndexError):
+            except (json.JSONDecodeError, IndexError, AttributeError):
                 keyword = ""
             for poi in result.get("pois") or []:
                 if not isinstance(poi, dict):
                     continue
                 name = str(poi.get("name") or "").strip()
-                if not name or name in seen or poi.get("lng") is None or poi.get("lat") is None:
+                if not name or (keyword, name) in seen or poi.get("lng") is None or poi.get("lat") is None:
                     continue
-                seen.add(name)
+                seen.add((keyword, name))
                 out.append((keyword, poi))
         return out
 
@@ -738,7 +736,8 @@ class TravelAgent:
         return [
             poi for keyword, poi in self._poi_candidates()
             if keyword not in ("美食", "酒店")
-            and not any(w in str(poi.get("type") or "") for w in ("餐饮", "住宿", "酒店", "宾馆", "旅馆", "民宿"))
+            and not any(w in str(poi.get("type") or "").lower() for w in
+                        ("餐饮", "住宿", "酒店", "宾馆", "旅馆", "民宿", "catering", "restaurant", "accommodation", "hotel"))
         ]
 
     def _swap_for_weather(self, itinerary: dict[str, Any], c: dict[str, Any]) -> int:
@@ -763,6 +762,8 @@ class TravelAgent:
             weather = validator.weather_map(itinerary, c, self._validate_router)
 
         def swap(item: dict[str, Any], reason: str, pool: list[dict[str, Any]]) -> bool:
+            if validator.required_place(item, c):
+                return False
             free = [p for p in pool if str(p.get("name") or "").strip() not in used]
             if not free:
                 return False
@@ -779,8 +780,10 @@ class TravelAgent:
                 item["cost"], item["cost_basis"] = float(cost), "confirmed"
             else:
                 item["cost"], item["cost_basis"] = 0, "unknown"
-            note = str(item.get("note") or "").strip()
-            item["note"] = (note + f" · {reason}").strip(" ·") if note else reason
+            item["note"] = reason
+            item["address"] = poi.get("address") or ""
+            item["walk_km"] = config.WALK_KM_PER_ATTRACTION
+            item["needs_booking"] = False
             item["swapped_from"] = old
             used.add(name)
             return True
@@ -853,85 +856,138 @@ class TravelAgent:
                     item["cost"], item["cost_basis"] = float(cost), "confirmed"
                 else:
                     item["cost"], item["cost_basis"] = 0, "unknown"
-                note = str(item.get("note") or "").strip()
-                tip = "重复景点改为检索到的其他候选"
-                item["note"] = (note + f" · {tip}").strip(" ·") if note else tip
+                item["note"] = "重复景点改为检索到的其他候选"
+                item["address"] = poi.get("address") or ""
+                item["walk_km"] = config.WALK_KM_PER_ATTRACTION
                 used.add(new_name)
                 seen.add(new_name)
                 replaced += 1
         return replaced
 
-    PLACEHOLDER_PLACE_WORDS = (
-        "待定", "待核实", "待安排", "待确认", "自行安排", "自理", "敬请",
-        "推荐餐厅", "特色餐厅", "当地餐厅", "当地特色", "美食街", "美食广场",
-        "小吃街", "灵活安排", "自由用餐", "自由觅食", "自由活动", "自由时间", "自由安排",
-    )
-
-    def _replace_placeholder_venues(self, itinerary: dict[str, Any]) -> int:
-        """景点/酒店/餐厅写成「待定」「自由活动」这类占位名时，用本次检索到的真实同类地点替换。"""
-        cands = self._poi_candidates()
+    def _select_venues(self, itinerary: dict[str, Any], c: dict[str, Any]) -> list[str]:
+        """按地图类别核验店名和坐标，缺项时按邻近站点和偏好选择真实店家。"""
+        pools = {"food": [], "hotel": [], "attraction": self._attraction_pool()}
+        for keyword, poi in self._poi_candidates():
+            category = str(poi.get("type") or "").lower()
+            if any(t in category for t in ("酒店", "住宿", "宾馆", "民宿", "hotel", "accommodation", "hostel")):
+                pools["hotel"].append(poi)
+            elif any(t in category for t in ("餐饮", "餐厅", "美食", "小吃", "restaurant", "catering")):
+                if not any(t in category for t in ("咖啡", "奶茶", "cafe", "bar", "茶饮")):
+                    pools["food"].append(poi)
+            elif not category and keyword in ("酒店", "美食"):
+                pools["hotel" if keyword == "酒店" else "food"].append(poi)
         days = itinerary.get("days") or []
-        used = {
-            str(it.get("name") or "").strip()
-            for d in days for it in (d.get("items") or [])
-            if it.get("type") in ("attraction", "food", "hotel")
-        }
-        replaced = 0
-        for day in days:
-            items = day.get("items") or []
-            stops = [it for it in items if it.get("lng") is not None and it.get("lat") is not None]
-            ref_lng = sum(float(it["lng"]) for it in stops) / len(stops) if stops else 0.0
-            ref_lat = sum(float(it["lat"]) for it in stops) / len(stops) if stops else 0.0
+        issues = []
+        used = set()
+        hotel = None
+        for index, day in enumerate(days):
+            items = day.setdefault("items", [])
+            if c.get("edit_day") and index + 1 != c["edit_day"]:
+                continue
+            for kind, start, end in (("food", "12:00", "13:00"), ("food", "18:00", "19:00"),
+                                     ("hotel", "19:30", "20:00")):
+                if kind == "hotel" and index == len(days) - 1:
+                    continue
+                if kind == "food" and not c.get("complete_meals") and start == "18:00":
+                    continue
+                if kind == "food" and index == len(days) - 1 and c.get("return_time"):
+                    if validator.parse_hm(c["return_time"]) <= validator.parse_hm(end):
+                        continue
+                matches = [it for it in items if it.get("type") == kind and
+                           (kind == "hotel" or ((validator.parse_hm(it.get("start")) or 0) >= 960) == (start == "18:00"))]
+                if matches:
+                    continue
+                if kind == "food":
+                    rest = next((it for it in items if it.get("type") == "rest" and
+                                 "午餐" in str(it.get("name")) and start == "12:00"), None)
+                    if rest:
+                        rest.update(type="food", name="", cost=0)
+                        continue
+                start, end = validator._free_slot(items, 30 if kind == "hotel" else 60,
+                                                  (validator.parse_hm(start), validator.parse_hm(start) + 60))
+                if not start:
+                    issues.append(f"第{index + 1}天没有可用的{kind}时段")
+                    continue
+                items.append(dict(type=kind, start=start, end=end, name="", cost=0))
+            items.sort(key=lambda it: validator.parse_hm(it.get("start")) or 1440)
             for item in items:
-                kind = str(item.get("type") or "")
-                if kind not in ("hotel", "food", "meal", "attraction"):
+                kind = item.get("type")
+                if kind not in pools:
                     continue
                 name = str(item.get("name") or "").strip()
-                if name and not any(word in name for word in self.PLACEHOLDER_PLACE_WORDS):
+                pool = pools[kind]
+                if kind in ("food", "attraction") and not validator.required_place(item, c):
+                    current = validator.day_date(day, c, index)
+                    pool = [p for p in pool if current.weekday() not in validator.closed_weekdays(p.get("open_time") or "")]
+                match = next((p for p in pool if name == p["name"] or name.startswith(p["name"] + "（")
+                              or name.startswith(p["name"] + " ")), None)
+                if kind == "attraction" and not match:
+                    if validator.required_place(item, c):
+                        continue
+                    pool = [p for p in pool if p["name"] not in used and
+                            (not c.get("indoor") or validator.is_indoor(p))]
+                if kind == "hotel" and hotel and not validator.required_place(item, c):
+                    match = hotel
+                if kind == "food" and match and match["name"] in used:
+                    match = None
+                if not match:
+                    candidates = [p for p in pool if p["name"] not in used] or pool
+                    if kind == "food":
+                        begin, finish = validator.parse_hm(item.get("start")), validator.parse_hm(item.get("end"))
+                        current = validator.day_date(day, c, index)
+                        def serving(p):
+                            hours = p.get("open_time") or ""
+                            windows = validator.opening_windows(hours)
+                            return (not current or current.weekday() not in validator.closed_weekdays(hours)) and (
+                                not windows or (begin is not None and finish is not None
+                                                and any(a <= begin and finish <= b for a, b in windows)))
+                        candidates = [p for p in candidates if serving(p)]
+                    if not candidates:
+                        issues.append(f"第{index + 1}天缺少可核实的{'酒店' if kind == 'hotel' else '餐厅' if kind == 'food' else '景点'}")
+                        continue
+                    neighbors = [it for it in items if it.get("type") == "attraction" and
+                                 it.get("lng") is not None and it.get("lat") is not None]
+                    ref = min(neighbors, key=lambda it: abs((validator.parse_hm(it.get("start")) or 0)
+                              - (validator.parse_hm(item.get("start")) or 0)), default=c)
+                    def rank(p):
+                        text = str(p["name"]) + str(p.get("type") or "") + str(p.get("cuisine") or "")
+                        preferences = c.get("foods", []) if kind == "food" else []
+                        if kind == "hotel":
+                            preferences = {"品质酒店": ("国际", "万豪", "希尔顿", "Marriott", "Hilton", "Grand"),
+                                           "省钱实用": ("经济", "快捷", "青年", "hostel", "旅馆"),
+                                           "特色民宿": ("民宿", "客栈", "guest_house")}.get(c.get("hotel_style"), ())
+                        distance = tools.haversine_m(ref["lng"], ref["lat"], p["lng"], p["lat"]) if ref.get("lng") is not None else 0
+                        source = (p.get("hotel_key") if kind == "hotel" else
+                                  (p.get("menu") or p.get("website") or p.get("cost")) if kind == "food" else None)
+                        return (not any(w in text for w in preferences), not bool(p.get("address")),
+                                distance + (0 if source else 800))
+                    if kind == "hotel" and not c.get("hotel_requirements") and c.get("hotel_style") in ("交通方便", "省钱实用"):
+                        match = pricing.compare_hotels(candidates, ref, c, self.state.setdefault("price_cache", {}))
+                    if not match:
+                        match = min(candidates, key=rank)
+                changed = name != match["name"]
+                item.update(name=match["name"], lng=match["lng"], lat=match["lat"],
+                            address=match.get("address") or "", open_time=match.get("open_time") or "")
+                item["coordinate_system"] = "WGS-84" if config.is_overseas(c.get("city", "")) else "GCJ-02"
+                used.add(match["name"])
+                if kind == "attraction":
+                    if changed or item.get("indoor") is None:
+                        item.update(note="根据地图候选调整" if changed else "", walk_km=config.WALK_KM_PER_ATTRACTION,
+                                    indoor=validator.is_indoor(match), cost=match.get("cost") or 0,
+                                    cost_basis="confirmed" if match.get("cost") else "unknown", needs_booking=False)
                     continue
                 if kind == "hotel":
-                    pool = [
-                        poi for keyword, poi in cands
-                        if ("酒店" in keyword or "住宿" in keyword
-                            or any(w in str(poi.get("type") or "") for w in ("住宿", "酒店", "宾馆", "旅馆", "民宿")))
-                    ]
-                elif kind in ("food", "meal"):
-                    pool = [
-                        poi for keyword, poi in cands
-                        if ("美食" in keyword
-                            or any(w in str(poi.get("type") or "") for w in ("餐饮", "餐厅", "美食", "小吃")))
-                    ]
-                else:
-                    pool = [
-                        poi for keyword, poi in cands
-                        if keyword not in ("美食", "酒店")
-                        and not any(w in str(poi.get("type") or "") for w in ("餐饮", "住宿", "酒店", "宾馆", "旅馆", "民宿"))
-                    ]
-                free = [p for p in pool if str(p.get("name") or "").strip() not in used]
-                if not free:
-                    continue
-                poi = min(free, key=lambda p: (float(p["lng"]) - ref_lng) ** 2 + (float(p["lat"]) - ref_lat) ** 2)
-                new_name = str(poi.get("name") or "").strip()
-                item["name"] = new_name
-                item["lng"], item["lat"] = poi.get("lng"), poi.get("lat")
-                tip = {
-                    "hotel": "占位名改为检索到的真实酒店",
-                    "food": "占位名改为检索到的真实餐厅",
-                    "meal": "占位名改为检索到的真实餐厅",
-                }.get(kind, "占位名改为检索到的真实景点")
-                if kind == "attraction":
-                    item["indoor"] = validator.is_indoor(poi)
-                    item["open_time"] = str(poi.get("open_time") or "")
-                    cost = poi.get("cost")
-                    if isinstance(cost, (int, float)) and cost > 0:
-                        item["cost"], item["cost_basis"] = float(cost), "confirmed"
-                    else:
-                        item["cost"], item["cost_basis"] = 0, "unknown"
-                note = str(item.get("note") or "").strip()
-                item["note"] = (note + f" · {tip}").strip(" ·") if note else tip
-                used.add(new_name)
-                replaced += 1
-        return replaced
+                    hotel = match
+                if changed or not _item_cost(item):
+                    item["cost"] = 0
+                    item["note"] = "办理入住" if kind == "hotel" else ("午餐" if validator.parse_hm(item["start"]) < 960 else "晚餐")
+                if kind == "food" and match.get("cuisine"):
+                    item["cuisine"] = match["cuisine"]
+                item["cost_basis"] = "estimated"
+                item["indoor"] = True
+                item["walk_km"] = 0
+                item.setdefault("transport", "driving")
+        return issues
 
     def _hotel_pool(self) -> list[dict[str, Any]]:
         """本次检索到的真实酒店候选（带坐标，可直接换点）。"""
@@ -1081,12 +1137,17 @@ class TravelAgent:
             return result
 
         if name == "plan_route":
-            # 海外行程坐标是 WGS-84，路线只能走 OSM，不能把坐标交给高德
+            # 海外行程坐标是 WGS-84，只交给全球路线服务
             valid = dict(valid)
             valid["overseas"] = config.is_overseas(self._city())
+            if not valid["overseas"] and valid["mode"] != "transit":
+                providers = {r.get("map_provider") for r in list(self.state.get("tool_results_cache", {}).values())
+                             if r.get("pois") and r.get("success") and r.get("map_provider")}
+                if providers == {"geoapify"}:
+                    valid["prefer_geoapify"] = True
         cache: dict[str, Any] = self.state.setdefault("tool_results_cache", {})
         cache_key = f"{name}:{json.dumps(valid, sort_keys=True, ensure_ascii=False)}"
-        if name != "estimate_budget" and cache_key in cache:
+        if name != "estimate_budget" and cache_key in cache and (name != "plan_route" or cache[cache_key].get("success")):
             # 缓存命中不逐条打印，每轮汇总一句（见 _flush_cache_summary）
             with self._lock:
                 self.state["cache_hits"] = self.state.get("cache_hits", 0) + 1
@@ -1203,8 +1264,6 @@ class TravelAgent:
             tuple[int, dict[str, Any], dict[str, Any], str, tuple[Any, Any], tuple[Any, Any]]
         ] = []
         for day_index, day in enumerate(itinerary.get("days") or []):
-            if day_index in paid_days:
-                continue
             stops = [
                 item
                 for item in (day.get("items") or [])
@@ -1215,8 +1274,8 @@ class TravelAgent:
             for prev, cur in zip(stops, stops[1:]):
                 mode = cur.get("transport")
                 mode = mode if mode in ("driving", "walking", "transit") else "driving"
-                if mode == "walking":
-                    continue
+                if config.is_overseas(self._city()) and mode == "transit":
+                    mode = cur["transport"] = "driving"
                 origin = (self._num(prev.get("lng")), self._num(prev.get("lat")))
                 dest = (self._num(cur.get("lng")), self._num(cur.get("lat")))
                 pairs.append((day_index, prev, cur, mode, origin, dest))
@@ -1225,7 +1284,7 @@ class TravelAgent:
             self._cached_route(mode, origin, dest)
             for _, _, _, mode, origin, dest in pairs
         ]
-        missing = [(idx, pair) for idx, pair in enumerate(pairs) if routes[idx] is None][:10]
+        missing = [(idx, pair) for idx, pair in enumerate(pairs) if not (routes[idx] or {}).get("success")]
         if missing:
             def fetch(item: tuple[int, tuple[Any, ...]]) -> tuple[int, dict[str, Any]]:
                 idx, (_, _, _, mode, origin, dest) = item
@@ -1245,8 +1304,19 @@ class TravelAgent:
                 for idx, route in pool.map(fetch, missing):
                     routes[idx] = route
 
-        for (day_index, prev, cur, _mode, _origin, _dest), route in zip(pairs, routes):
+        self.state["route_issues"] = []
+        for (day_index, prev, cur, mode, _origin, _dest), route in zip(pairs, routes):
             if not route or not route.get("success"):
+                self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」路线未核实")
+                continue
+            minutes = max(1, round(float(route.get("duration_sec") or 0) / 60))
+            cur["route_minutes"] = minutes
+            cur["route"] = {"from": prev["name"], "mode": mode, "minutes": minutes,
+                            "distance_m": route.get("distance_m"), "provider": route.get("map_provider")}
+            end, start = validator.parse_hm(prev.get("end")), validator.parse_hm(cur.get("start"))
+            if end is not None and start is not None and start - end < minutes:
+                self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，交通时间不足")
+            if day_index in paid_days:
                 continue
             cost = self._num(route.get("cost_yuan")) or 0.0
             if cost <= 0:
@@ -1278,7 +1348,7 @@ class TravelAgent:
             prefetch_part = (
                 "【已预取数据（代码在本轮对话开始前已调用工具查好，均为真实数据）】\n"
                 f"{prefetched}\n"
-                "以上天气与景点候选无需重复查询；仍需你调用 plan_route 查询所选景点之间的真实路程与耗时。\n\n"
+                "以上候选无需重复查询。先输出行程，程序会逐段核实路线和费用。\n\n"
             )
         return (
             "【用户需求（大致想法原文）】\n"
@@ -1320,8 +1390,7 @@ class TravelAgent:
             f"{constraint_lines(c)}{coords}\n\n"
             f"{prefetch_part}"
             "【工作方式】\n"
-            "1. 第一轮就并行发出所有需要的工具调用：相邻景点逐段的 plan_route（当天相邻景点每段都要查，不要漏），"
-            "不要一个工具一轮慢慢试。\n"
+            "1. 直接按候选名单生成行程 JSON。仅缺少必去地点时补查，程序负责路线、住宿和用餐补全。\n"
             "2. 景点从上面的候选清单里挑（坐标、票价、营业时间直接抄，不要编造）；候选不够时才补充 search_poi。\n"
             "3. 信息足够就立即输出最终 JSON，不要为了“再看看”多调工具；校验轮次越少越好。\n"
             "4. 所有景点名称、坐标、票价、营业时间都必须来自工具或预取结果，禁止编造。\n"
@@ -1358,7 +1427,10 @@ class TravelAgent:
 
     def _call_llm(self, messages: list[dict[str, Any]]) -> dict[str, Any]:
         try:
-            message, usage = self._chat(messages, tools=schemas.TOOLS)
+            if self.state.get("prefetched_plan"):
+                message, usage = self._chat(messages, json_mode=True)
+            else:
+                message, usage = self._chat(messages, tools=schemas.TOOLS)
         except llm.LLMError as exc:
             raise AgentError(str(exc)) from exc
         if usage:
@@ -1416,7 +1488,7 @@ class TravelAgent:
     # ------------------------------------------------------------------ #
     # 代码侧预取：进模型前把天气与景点候选查好（省掉 1-2 轮纯取数往返）
     # ------------------------------------------------------------------ #
-    PREFETCH_KEYWORDS = (("景点", 8), ("美食", 6), ("酒店", 4))
+    PREFETCH_KEYWORDS = (("景点", 8), ("美食", 10), ("酒店", 8))
 
     def _prefetch_results(
         self, tasks: list[tuple[str, dict[str, Any]]]
@@ -1437,7 +1509,11 @@ class TravelAgent:
         workers = min(4, len(prepared))
         done: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(tools.execute_tool, name, valid) for name, valid, _ in prepared]
+            c = self.state.get("user_constraints") or {}
+            center = (c["lng"], c["lat"]) if c.get("lng") is not None and c.get("lat") is not None else None
+            futures = [pool.submit(tools.execute_tool, name, dict(valid, center=center)
+                                   if name == "search_poi" and center else valid)
+                       for name, valid, _ in prepared]
             for (name, valid, key), future in zip(prepared, futures):
                 try:
                     result = future.result()
@@ -1474,13 +1550,9 @@ class TravelAgent:
                 )
             )
         keywords = list(self.PREFETCH_KEYWORDS)
-        if c.get("indoor"):
-            keywords.append(("博物馆", 5))
-        else:
-            # 雨天室内替换 / 室内占比兜底都得有真实室内候选，固定多查一组博物馆
-            keywords.append(("博物馆", 4))
-            if c.get("slow_pace") or c.get("budget_style") == "省钱优先":
-                keywords.append(("公园", 5))
+        keywords.append(("博物馆", 8))
+        if not c.get("indoor") and (c.get("slow_pace") or c.get("budget_style") == "省钱优先"):
+            keywords.append(("公园", 5))
         # 用户点名的景观类型直接进候选，模型才有真实可用的点位可挑
         for style in (c.get("styles") or [])[:2]:
             if all(kw != style for kw, _ in keywords):
@@ -1500,7 +1572,15 @@ class TravelAgent:
             if name == "get_weather":
                 weather = result.get("days") or []
             elif name == "search_poi":
-                pois[str(args.get("keyword"))] = (result.get("pois") or [])[:6]
+                pois[str(args.get("keyword"))] = (result.get("pois") or [])[:10]
+        if c["days"] > 1 and c.get("lng") is not None and c.get("lat") is not None:
+            existing = pois.get("酒店", [])
+            extra = hotels.catalog(c["city"], (c["lng"], c["lat"]), existing)
+            if extra:
+                catalog = {"success": True, "pois": extra, "price_source": "Xotelo"}
+                self.state["tool_results_cache"]['search_poi:{"keyword":"酒店","source":"Xotelo"}'] = catalog
+                self._remember_places(catalog)
+                pois["酒店"] = sorted(existing + extra, key=lambda p: not p.get("hotel_key"))
         self.state["prefetch"] = {"weather": weather, "pois": pois}
         if self.state.get("weather_unavailable"):
             self._trace(
@@ -1550,17 +1630,23 @@ class TravelAgent:
 
         pois = data.get("pois") or {}
         if pois:
-            lines.append("景点候选（search_poi 真实返回；GCJ-02 坐标，经度在前；已标注室内/户外）：")
+            lines.append(f"地图候选（{c.get('coordinate_system') or 'GCJ-02'} 坐标，经度在前）：")
             for keyword, items in pois.items():
                 lines.append(f"「{keyword}」：")
                 for poi in items:
-                    cost = poi.get("cost")
-                    cost_text = f"{cost:.0f} 元" if isinstance(cost, (int, float)) else "票价未知"
+                    cost_text = "地图标注免费" if poi.get("fee") == "no" else "票价待查"
+                    if keyword in ("酒店", "美食"):
+                        hint = "可按日查房价" if poi.get("hotel_key") else ""
+                        if keyword == "美食" and (poi.get("menu") or poi.get("website")):
+                            hint = "有官网"
+                        lines.append(f"  · {poi.get('name')} | {poi.get('address') or ''} | {hint}")
+                        continue
                     lines.append(
                         f"  · {poi.get('name')} | lng={poi.get('lng')}, lat={poi.get('lat')} | "
                         f"{cost_text} | {poi.get('open_time') or '营业时间未知'} | "
                         f"{'室内' if validator.is_indoor(poi) else '户外'}"
                     )
+            lines.append("在用户偏好和距离相近时，优先选可按日查房价的酒店与有官网的餐厅。价格由程序查询，不猜金额。")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
@@ -1612,6 +1698,16 @@ class TravelAgent:
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": self._user_prompt(c["request"], c)},
         ]
+        if c.get("complete_meals") and not c.get("edit_day") and self._attraction_pool():
+            self.state["prefetched_plan"] = True
+            messages = [
+                {"role": "system", "content": "你是旅行规划师，只返回JSON。只从下面的地图候选中选景点，原名照抄，严禁杜撰。"
+                 "程序会补齐住宿、午晚餐、坐标、价格、路线。只填写景点和用户特别指定的店家。"
+                 "每天安排1至2个景点，上午09:30-11:00，下午14:30-16:00，留出午餐和晚餐的交通时间。"
+                 "尽量附近游览，雨天选室内，遵守必去要求和避雷，景点不重复。"
+                 "示例格式：{\"days\":[{\"day\":1,\"items\":[{\"type\":\"attraction\",\"name\":\"候选原名\",\"start\":\"09:30\",\"end\":\"11:00\",\"transport\":\"driving\"}]}]}"},
+                {"role": "user", "content": f"{c['city']}，{c['days']}天，{c['request']}\n{constraint_lines(c)}\n{self._prefetch_block(c)}"},
+            ]
         itinerary: dict[str, Any] | None = None
         issues: list[str] = []
         iterations = 0
@@ -1624,7 +1720,14 @@ class TravelAgent:
             iterations = round_no
             self.round_no = round_no
             self._check_cancelled()
-            message = self._call_llm(messages)
+            try:
+                message = self._call_llm(messages)
+            except AgentError:
+                if not self.state.get("prefetched_plan") or c.get("must_do") or not config.ZHIPU_API_KEY:
+                    raise
+                self._trace("模型暂时不可用，使用本次地图检索结果规划并执行完整校验", "validation")
+                self.state["map_only_plan"] = True
+                message = {"content": json.dumps({"days": self._fallback_outline(c)}, ensure_ascii=False)}
             tool_calls = message.get("tool_calls") or []
 
             if tool_calls:
@@ -1688,16 +1791,31 @@ class TravelAgent:
 
             # 时间重叠 / 结束早于开始这类纯时间问题，代码直接平移解决，
             # 免得为了挪几十分钟让模型把整份行程重写一遍（一次多等 8-12 秒）。
+            if self.state.get("prefetched_plan"):
+                parsed["city"] = c["city"]
+                for index, day in enumerate(parsed["days"]):
+                    day["day"] = index + 1
+                    day["date"] = (date.fromisoformat(c["start_date"]) + timedelta(days=index)).isoformat()
+                    day["weather_note"] = self._outline_weather(day["date"])
+                    if (not c.get("origin") or _same_city_name(c["origin"], c["city"])) and not c.get("return_time") and not c.get("arrive_time"):
+                        # 模型负责挑选景点，固定预留正餐和接驳间隔，避免缺餐或无时间转场。
+                        attrs = [i for i in day["items"] if i["type"] == "attraction"]
+                        attrs.sort(key=lambda i: not validator.required_place(i, c))
+                        day["items"] = attrs[:2]
+                        if len(day["items"]) < 2 and len(self._attraction_pool()) >= 2 * c["days"]:
+                            day["items"].append(dict(type="attraction", name="", cost=0))
+                        for item, (start, end) in zip(day["items"], (("09:30", "11:00"), ("14:30", "16:00"))):
+                            item.update(start=start, end=end, transport="driving", indoor=None)
+                        if c.get("slow_pace"):
+                            day["items"].append(dict(name="午间休息", type="rest", start="13:00", end="13:45", cost=0))
             fixed_times = validator.autofix_times(parsed)
             if fixed_times:
                 self._trace(f"代码已平移 {fixed_times} 处时间，不再让模型整份重排", "validation")
+            venue_issues = self._select_venues(parsed, c)
             swaps = self._swap_for_weather(parsed, c)
             if swaps:
                 self._trace(f"代码已按天气/室内偏好/宠物要求替换 {swaps} 个景点为检索到的候选", "validation")
-            replaced = self._replace_placeholder_venues(parsed)
-            if replaced:
-                self._trace(f"代码已把 {replaced} 个「待定」占位名换成检索到的真实店家", "validation")
-            dropped = validator.autofix_duplicates(parsed)
+            dropped = validator.autofix_duplicates(parsed, c)
             if dropped:
                 self._trace(f"代码已删除 {dropped} 个跨天重复的景点", "validation")
             dup_swapped = self._replace_duplicate_attractions(parsed)
@@ -1724,6 +1842,8 @@ class TravelAgent:
                 self._trace(f"代码已就近换酒店：{notice}", "validation")
                 parsed["tips"] = list(parsed.get("tips") or []) + [notice]
 
+            for day in parsed["days"]:
+                day["items"].sort(key=lambda i: validator.parse_hm(i.get("start")) or 1440)
             self.state["itinerary_draft"] = parsed
             _poi_confirmed = sum(
                 1
@@ -1741,36 +1861,30 @@ class TravelAgent:
             # 即使最终因校验未通过而停在 max_iterations，也要把最后一稿的估算车费落回明细，
             # 否则模型漏写 transport 条目时 transport 桶会一直是 0。
             self.state["leg_transport"] = (leg_cost, leg_notes)
-            # 代码兜底：模型反复漏写的车费 / 房费 / 餐费直接按档次估算补进明细，
-            # 不再整份打回让模型重写（免费小模型 10 轮也补不齐）。
+            # 交通明细按路线汇总；酒店、餐厅和景点由独立价格查询处理。
             transport_added = 0
             if leg_cost > 0:
                 transport_added = _ensure_transport_items(parsed, self.state.get("leg_by_day") or {})
                 if transport_added:
-                    self._trace(f"代码已把路线估算车费写入 {transport_added} 天的交通条目", "validation")
-            for fix in validator.autofix_costs(parsed, c):
-                self._trace(f"代码补全：{fix}", "validation")
+                    self._trace(f"已整理 {transport_added} 天的交通条目", "validation")
+            pricing.apply(parsed, c, self._poi_candidates(), self.state.setdefault("price_cache", {}))
             extra_fare = validator.autofix_transport(parsed)
             if extra_fare:
                 self._trace(f"代码已为 {extra_fare} 天补上估算车费（当天有付费出行但路线没报价）", "validation")
+            if config.is_overseas(c["city"]):
+                for _, _, item in tools.iter_cost_items(parsed):
+                    if item.get("type") == "transport" and item.get("transport") != "walking":
+                        item.update(cost=None, cost_basis="unknown", price_pending=True,
+                                    note="已查路线，未取得当地车费")
+                leg_cost, leg_notes = 0.0, []
+                self.state["leg_transport"] = (leg_cost, leg_notes)
             longhaul_cost = self._longhaul_budget(c)
-            # 往返大交通已吃掉七成以上预算时，让模型为预算反复重排也压不下来，结束后如实提示超支即可
-            if longhaul_cost and float(c.get("budget") or 0) and longhaul_cost >= float(c["budget"]) * 0.7:
-                longhaul_cost = 0.0
             # 车费已经写进明细条目时就不能再当 extra_transport，否则预算会重复计算
             issues = validator.validate(parsed, c, router=self._validate_router,
                                         extra_transport=(0.0 if transport_added else leg_cost) + longhaul_cost)
+            issues.extend(venue_issues)
+            issues.extend(self.state.get("route_issues", []))
             unverified = self._unverified_venues(parsed)
-            # 地图检索结果里没有的景点是编的（或名称对不上），当天还有别的景点就直接删掉，
-            # 免得为了一个查不到的点位把整份行程打回重写。
-            for missing_name in list(unverified):
-                for day_draft in parsed.get("days") or []:
-                    attrs = [x for x in (day_draft.get("items") or []) if x.get("type") == "attraction"]
-                    hit = next((x for x in attrs if str(x.get("name") or "").strip() == missing_name), None)
-                    if hit is not None and len(attrs) > 1:
-                        day_draft["items"].remove(hit)
-                        self._trace(f"代码已删掉检索结果里没有的景点「{missing_name}」", "validation")
-                        unverified = [x for x in unverified if x != missing_name]
             if unverified:
                 issues.append(
                     "以下地点未在地图检索结果中找到：" + "、".join(unverified[:5])
@@ -1796,6 +1910,8 @@ class TravelAgent:
                     same_streak += 1
                 else:
                     issue_signature, same_streak = signature, 0
+                if self.state.get("map_only_plan"):
+                    break
                 if same_streak >= 2:
                     self._trace(
                         f"{self._rp()}同一组问题已连续 {same_streak + 1} 轮未改善，"
@@ -1904,7 +2020,7 @@ class TravelAgent:
         cap = float(c.get("budget") or 0)
         budget = tools.apply_cap(budget, cap)
         if budget.get("over") and status in ("ok", "needs_adjustment"):
-            note = (f"含往返大交通后总预算约 {budget['total']:.0f} 元，超过设定的 {cap:.0f} 元"
+            note = (f"行程预计合计 {budget['total']:.0f} 元，超过设定的 {cap:.0f} 元"
                     f"（超 {budget['over_by']:.0f} 元）；可改更省钱的交通方式或住宿，或提高预算")
             if note not in issues:
                 issues.append(note)
@@ -1916,7 +2032,7 @@ class TravelAgent:
         cache_hits = self.state.get("cache_hits", 0)
         self._trace(
             f"【完成】状态：{zh_labels.status(status)}｜迭代 {iterations} 次｜工具调用 {tool_calls} 次｜"
-            f"耗时 {elapsed} 秒｜总预算 {budget.get('total')} 元",
+            f"耗时 {elapsed} 秒｜已计入小计 {budget.get('total')} 元",
             "done",
             iterations=iterations,
             tool_calls=tool_calls,
@@ -1935,6 +2051,9 @@ class TravelAgent:
             "trace": self.state["trace_log"],
             "usage": self.state.get("usage", {}),
         }
+        result["map_only_plan"] = bool(self.state.get("map_only_plan"))
+        result["map_sources"] = sorted({v["map_provider"] for v in self.state["tool_results_cache"].values()
+                                        if v.get("success") and v.get("map_provider")})
         result["markdown"] = render_markdown(result)
         return result
 
@@ -2001,7 +2120,7 @@ class TravelAgent:
             low, high = row.get("min_temp"), row.get("max_temp")
             if low is None or high is None:
                 return ""
-            tail = "有雨，带伞" if row.get("is_rainy") else "适合户外"
+            tail = {True: "适合户外", False: "优先室内"}.get(row.get("is_outdoor_ok"), "天气待核实")
             return f"{float(low):.0f}~{float(high):.0f}℃，{tail}"
         return ""
 
@@ -2117,7 +2236,7 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"节奏 {c.get('pace', '适中')}"
     )
     lines.append(
-        f"- 总预算：**{budget.get('total', 0)} 元**（用户上限 {float(c.get('budget') or 0):.0f} 元）"
+        f"- {'已计价小计' if budget.get('unknown_items') else '预计合计'}：**{budget.get('total', 0)} 元**（用户上限 {float(c.get('budget') or 0):.0f} 元）"
     )
     lines.append(
         f"- 生成状态：{zh_labels.status(result.get('status'))}　迭代：{result.get('iterations')} 轮　"
@@ -2129,12 +2248,12 @@ def render_markdown(result: dict[str, Any]) -> str:
     lines += ["## 预算明细", "", "| 项目 | 金额（元） |", "| --- | --- |"]
     for key, value in parts.items():
         lines.append(f"| {zh_labels.budget_item(key)} | {value} |")
-    lines += [f"| **合计** | **{budget.get('total', 0)}** |", ""]
+    lines += [f"| **{'小计' if budget.get('unknown_items') else '合计'}** | **{budget.get('total', 0)}** |", ""]
     if budget.get("unknown_items"):
         names = "、".join(str(name) for name in budget["unknown_items"][:6])
-        lines += [f"> 已列出的合计仅含有价格的项目。{names} 等费用待核实，最终花费可能增加。", ""]
+        lines += [f"> {names} 等 {len(budget['unknown_items'])} 项未取得价格，未计入小计，无法确认总费用是否在预算内。", ""]
     if budget.get("estimated_items"):
-        lines += ["> 酒店、餐饮和部分交通价格为估算，预订或出发前请核对实时价格。", ""]
+        lines += ["> 查询到的参考价已计入小计，实际消费以预订和现场价格为准。", ""]
     if budget.get("route_note"):
         lines += [f"> {budget['route_note']}", ""]
 
@@ -2148,9 +2267,23 @@ def render_markdown(result: dict[str, Any]) -> str:
         ]
         for item in day.get("items") or []:
             note = item.get("note") or ""
+            if item.get("route"):
+                leg = item["route"]
+                note = f"从{leg['from']}出发约{leg['minutes']}分钟 · {note}"
+            if item.get("address"):
+                note = f"{item['address']}　{note}".strip()
             if item.get("open_time"):
                 note = f"营业 {item['open_time']}　{note}".strip()
+            if item.get("price_url"):
+                title = "酒店详情" if item.get("type") == "hotel" else "价格来源"
+                note += f" · [{title}]({item['price_url']})"
+            if item.get("venue_url"):
+                note += f" · [查看官网]({item['venue_url']})"
+            if item.get("menu_url"):
+                note += f" · [店家菜单]({item['menu_url']})"
             price = "待核实" if str(item.get("cost_basis") or "").lower() == "unknown" and _item_cost(item) <= 0 else item.get("cost", 0)
+            if item.get("cost_basis") == "free":
+                price = "免费"
             lines.append(
                 "| {time} | {type} | {name} | {transport} | {cost} | {note} |".format(
                     time=f"{item.get('start', '')}-{item.get('end', '')}",
@@ -2196,7 +2329,7 @@ def render_markdown(result: dict[str, Any]) -> str:
         "",
         ("市内草稿由智谱建议地点，未查询地图或天气。" if result.get("draft") else
          "离线样例，未查询地图或天气。" if result.get("example") else
-         f"数据来源：{config.LLM_LABEL}（决策）· {dict(geoapify='Geoapify', tencent='腾讯位置服务', osm='OpenStreetMap', amap='高德地图')['osm' if config.is_overseas(str((result.get('constraints') or {}).get('city') or '')) else config.map_provider()]}（地理编码 / 地点检索 / 路径规划）· "
+         f"数据来源：{'地图候选自动排程' if result.get('map_only_plan') else config.LLM_LABEL}（决策）· {' / '.join(dict(geoapify='Geoapify', tencent='腾讯位置服务', osm='OpenStreetMap', amap='高德地图').get(name, name) for name in (result.get('map_sources') or [config.map_provider()]))}（地理编码 / 地点检索 / 路径规划）· "
          "Open-Meteo（天气）· 预算与耗时由代码计算。"),
     ]
     return "\n".join(lines)

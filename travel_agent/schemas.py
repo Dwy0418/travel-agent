@@ -121,19 +121,17 @@ TOOLS: list[dict[str, Any]] = [
                     "rooms": {"type": "integer", "description": "房间数，按 2 人 1 间估算，例如 1"},
                     "food_per_person_per_day": {
                         "type": "number",
-                        "description": "人均每日餐饮预算，默认 150；用户要求省钱时可调低",
+                        "description": "只可填用户指定的人均每日餐饮预算，未指定则省略",
                     },
                     "hotel_per_night": {
                         "type": "number",
-                        "description": "每间每晚住宿预算，默认 200",
+                        "description": "只可填用户指定的每间每晚住宿预算，未指定则省略",
                     },
                 },
                 "required": [
                     "days",
                     "people",
                     "rooms",
-                    "food_per_person_per_day",
-                    "hotel_per_night",
                 ],
                 "additionalProperties": False,
             },
@@ -210,8 +208,8 @@ class BudgetArgs(BaseModel):
     days: int = Field(1, ge=1, le=10)
     people: int = Field(1, ge=1, le=20)
     rooms: int = Field(1, ge=1, le=10)
-    food_per_person_per_day: float = Field(150.0, ge=0, le=5000)
-    hotel_per_night: float = Field(200.0, ge=0, le=10000)
+    food_per_person_per_day: float | None = Field(None, ge=0, le=5000)
+    hotel_per_night: float | None = Field(None, ge=0, le=10000)
 
 
 ARG_MODELS: dict[str, type[BaseModel]] = {

@@ -25,18 +25,6 @@ SUGGESTED_PER_PERSON_DAY = {
     "舒适优先": 1500,
     "品质奢华": 3500,
 }
-FOOD_PER_PERSON_DAY = {
-    "省钱优先": 70,
-    "均衡性价比": 150,
-    "舒适优先": 300,
-    "品质奢华": 600,
-}
-HOTEL_PER_ROOM_NIGHT = {
-    "省钱优先": 150,
-    "均衡性价比": 300,
-    "舒适优先": 650,
-    "品质奢华": 1600,
-}
 
 
 def suggested_budget(style: str, people: int, days: int) -> int:

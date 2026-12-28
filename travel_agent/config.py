@@ -61,7 +61,7 @@ TENCENT_MAP_KEY = _cfg("TENCENT_MAP_KEY")
 MAP_PROVIDER = _cfg("MAP_PROVIDER", "auto").lower()
 MAP_PROVIDER_ORDER = tuple(
     item.strip().lower() for item in _cfg(
-        "MAP_PROVIDER_ORDER", "amap,tencent,osm,geoapify"
+        "MAP_PROVIDER_ORDER", "amap,tencent,geoapify,osm"
     ).split(",") if item.strip()
 )
 # 海外城市：中文名 → 全球地图认得的英文检索词（高德会把「东京」匹配成国内同名村镇，海外不能走高德）
@@ -94,7 +94,7 @@ AMAP_JS_SECURITY = _cfg("AMAP_JS_SECURITY")
 LLM_LABEL = "智谱 GLM"
 ZHIPU_API_KEY = _cfg("ZHIPU_API_KEY")
 ZHIPU_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
-ZHIPU_MODEL = _cfg("ZHIPU_MODEL", "glm-5.3")
+ZHIPU_MODEL = _cfg("ZHIPU_MODEL", "glm-4-flash")
 ZHIPU_REASONING = _cfg("ZHIPU_REASONING", "low").lower()
 if ZHIPU_REASONING not in ("low", "high", "max"):
     ZHIPU_REASONING = "low"
@@ -120,8 +120,6 @@ MAX_ITERATIONS = 10        # 迭代上限，禁止死循环
 DAILY_HOURS = 8.0          # 早 9 到晚 6
 LUNCH_MINUTES = 60
 DEFAULT_DWELL_HOURS = 2.0  # 每景点默认游览 2 小时
-FOOD_PER_PERSON_PER_DAY = 150.0
-HOTEL_PER_NIGHT = 200.0
 WALK_KM_PER_ATTRACTION = 1.5
 RAIN_PROB_THRESHOLD = 30   # 降水概率 >= 30% 视为不宜户外
 MAX_ATTRACTIONS_PER_DAY = 3
@@ -157,7 +155,7 @@ def map_candidates(name: str = "", overseas: bool = False) -> list[str]:
         ready = (MAP_PROVIDER == "osm" or (MAP_PROVIDER == "geoapify" and GEOAPIFY_API_KEY)
                  or (MAP_PROVIDER == "amap" and AMAP_KEY) or (MAP_PROVIDER == "tencent" and TENCENT_MAP_KEY))
         return [MAP_PROVIDER] if ready else []
-    order = ("osm", "geoapify") if (overseas or is_overseas(name)) else MAP_PROVIDER_ORDER
+    order = ("geoapify", "osm") if (overseas or is_overseas(name)) else MAP_PROVIDER_ORDER
     result = [n for n in order
               if n == "osm" or (n == "geoapify" and GEOAPIFY_API_KEY)
               or (n == "amap" and AMAP_KEY) or (n == "tencent" and TENCENT_MAP_KEY)]

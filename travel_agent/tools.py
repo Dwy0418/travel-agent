@@ -21,6 +21,7 @@ from . import geo_map
 AMAP_GEOCODE = "https://restapi.amap.com/v3/geocode/geo"
 AMAP_REGEO = "https://restapi.amap.com/v3/geocode/regeo"
 AMAP_POI_TEXT = "https://restapi.amap.com/v3/place/text"
+AMAP_BUSINESS = "https://restapi.amap.com/v5/place/text"
 ROUTE_URLS = {
     "driving": "https://restapi.amap.com/v5/direction/driving",
     "walking": "https://restapi.amap.com/v5/direction/walking",
@@ -113,14 +114,17 @@ def geocode(place_name: str) -> dict[str, Any]:
     errors = []
     for provider in config.map_candidates(place_name):
         if provider == "geoapify":
-            result = geo_map.geocode(place_name, config.GEOAPIFY_API_KEY, _get_json)
+            result = geo_map.geocode(config.overseas_query(place_name) or place_name, config.GEOAPIFY_API_KEY, _get_json)
+            if result.get("success") and not config.is_overseas(place_name):
+                result["lng"], result["lat"] = osm_map.wgs_to_gcj(result["lng"], result["lat"])
+                result["coordinate_system"] = "GCJ-02"
         elif provider == "osm":
             result = osm_map.geocode(place_name)
         elif provider == "tencent":
             result = tencent_map.geocode(place_name, config.TENCENT_MAP_KEY, _get_json)
         else:
             try:
-                data = _get_json(AMAP_GEOCODE, {"key": config.AMAP_KEY, "address": place_name})
+                data = _get_json(AMAP_GEOCODE, {"key": config.AMAP_KEY, "address": place_name}, retries=0)
                 geocodes = data.get("geocodes") or []
                 if data.get("status") != "1" or not geocodes:
                     result = {"success": False, "error": f"高德地名解析失败：{_text(data.get('info')) or '无结果'}"}
@@ -144,12 +148,18 @@ def geocode(place_name: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # 2.2 search_poi
 # --------------------------------------------------------------------------- #
-def search_poi(city: str, keyword: str, count: int = 5) -> dict[str, Any]:
+def search_poi(city: str, keyword: str, count: int = 5, center=None) -> dict[str, Any]:
     """按关键词搜城市内景点/餐饮/住宿，国内先高德/腾讯、海外先全球服务。"""
     errors = []
     for provider in config.map_candidates(city):
         if provider == "geoapify":
-            result = geo_map.search_poi(city, keyword, count, config.GEOAPIFY_API_KEY, _get_json)
+            overseas = config.is_overseas(city)
+            point = center if overseas or not center else osm_map.gcj_to_wgs(*center)
+            result = geo_map.search_poi(config.overseas_query(city) or city, keyword, count,
+                                        config.GEOAPIFY_API_KEY, _get_json, point)
+            if not overseas:
+                for poi in result.get("pois", []):
+                    poi["lng"], poi["lat"] = osm_map.wgs_to_gcj(poi["lng"], poi["lat"])
         elif provider == "osm":
             result = osm_map.search_poi(city, keyword, count)
         elif provider == "tencent":
@@ -157,15 +167,20 @@ def search_poi(city: str, keyword: str, count: int = 5) -> dict[str, Any]:
         else:
             try:
                 count = max(1, min(int(count or 5), 10))
-                data = _get_json(AMAP_POI_TEXT, {"key": config.AMAP_KEY, "keywords": keyword,
-                    "city": city, "citylimit": "true", "offset": count, "page": 1, "extensions": "all"})
+                params = {"key": config.AMAP_KEY, "keywords": keyword, "city": city,
+                          "citylimit": "true", "offset": count, "page": 1, "extensions": "all"}
+                if keyword in ("美食", "酒店"):
+                    params["types"] = "050000" if keyword == "美食" else "100000"
+                data = _get_json(AMAP_POI_TEXT, params, retries=0)
                 pois = []
                 for raw in (data.get("pois") or [])[:count]:
                     location = _text(raw.get("location")).split(",")
-                    if len(location) != 2:
+                    if len(location) != 2 or (raw.get("cityname") and raw["cityname"].rstrip("市") != city.rstrip("市")):
                         continue
                     biz = raw.get("biz_ext") if isinstance(raw.get("biz_ext"), dict) else {}
                     pois.append({"name": _text(raw.get("name")), "address": _text(raw.get("address")),
+                        "website": _text(raw.get("website")), "name_en": _text(raw.get("ename")),
+                        "price_source": "高德地点搜索" if keyword == "美食" else "",
                         "lng": round(float(location[0]), 6), "lat": round(float(location[1]), 6),
                         "tel": _text(raw.get("tel")), "open_time": _text(biz.get("open_time")),
                         "cost": _to_float(biz.get("cost")), "type": _text(raw.get("type")),
@@ -327,15 +342,29 @@ def plan_route(
     dest_lat: float,
     mode: str = "driving",
     overseas: bool = False,
+    prefer_geoapify: bool = False,
 ) -> dict[str, Any]:
-    """路线规划对外入口：拿到结果后先做单段体检，异常值按失败处理并清空耗时与车费。"""
-    result = _plan_route(origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas)
-    if result.get("success"):
-        reason = _route_anomaly(str(result.get("mode") or mode), result.get("distance_m"),
-                                result.get("duration_sec"))
+    """Worldwide route with provider fallback; transit stays unknown when unsupported.
+
+    海外使用 WGS-84，国内使用 GCJ-02。每次请求独立选择服务。
+    """
+    candidates = config.map_candidates(overseas=overseas)
+    if prefer_geoapify and "geoapify" in candidates:
+        candidates.remove("geoapify")
+        candidates.insert(0, "geoapify")
+    last = {"success": False, "mode": mode, "error": "没有可用地图服务"}
+    for provider in candidates:
+        if overseas and provider in ("amap", "tencent"):
+            continue
+        last = _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas)
+        if not last.get("success"):
+            continue
+        reason = _route_anomaly(str(last.get("mode") or mode), last.get("distance_m"), last.get("duration_sec"))
         if reason:
-            return {
-                **result,
+            # 跨城/定位错误造成的离谱时长：按失败处理，清空耗时与车费，避免污染单日总耗时和预算
+            last = {
+                **last,
+                "map_provider": provider,
                 "success": False,
                 "invalid": True,
                 "error": f"路线数据异常（{reason}），已按失败处理，不计入单日耗时与车费",
@@ -343,45 +372,24 @@ def plan_route(
                 "duration_sec": None,
                 "cost_yuan": None,
             }
-    return result
-
-
-def _plan_route(
-    origin_lng: float,
-    origin_lat: float,
-    dest_lng: float,
-    dest_lat: float,
-    mode: str = "driving",
-    overseas: bool = False,
-) -> dict[str, Any]:
-    """Worldwide route with provider fallback; transit stays unknown when unsupported.
-
-    overseas=True 时坐标是 WGS-84 且只走全球服务（OSM），不把高德/腾讯的国内结果混进来。
-    """
-    if config.MAP_PROVIDER not in ("geoapify", "amap", "tencent", "osm"):
-        original = config.MAP_PROVIDER
-        last = {"success": False, "mode": mode, "error": "没有可用地图服务"}
-        try:
-            for provider in config.map_candidates(overseas=bool(overseas)):
-                if overseas and provider in ("amap", "tencent"):
-                    continue
-                config.MAP_PROVIDER = provider
-                last = plan_route(origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas)
-                if last.get("success"):
-                    last["map_provider"] = provider
-                    return last
-        finally:
-            config.MAP_PROVIDER = original
+            continue
+        last["map_provider"] = provider
         return last
+    return last
+
+
+def _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas):
     mode = mode if mode in ROUTE_URLS else "driving"
     straight = haversine_m(origin_lng, origin_lat, dest_lng, dest_lat)
     degraded_distance = straight * 1.3
     degraded_duration = degraded_distance / (SPEED_KMH[mode] * 1000 / 3600) + (900 if mode == "transit" else 0)
-    if config.map_provider() == "geoapify":
-        return {"success": False, "mode": mode, "error": "Geoapify 不提供路线规划，已按直线距离估算",
-                "distance_m": round(degraded_distance), "duration_sec": round(degraded_duration),
-                "cost_yuan": _route_cost(mode, degraded_distance, {}), "estimated": True}
-    if config.map_provider() == "osm":
+    if provider == "geoapify":
+        if not overseas:
+            origin_lng, origin_lat = osm_map.gcj_to_wgs(origin_lng, origin_lat)
+            dest_lng, dest_lat = osm_map.gcj_to_wgs(dest_lng, dest_lat)
+        return geo_map.plan_route(origin_lng, origin_lat, dest_lng, dest_lat, mode,
+                                  config.GEOAPIFY_API_KEY, _get_json)
+    if provider == "osm":
         if mode == "transit":
             return {"success": False, "mode": mode,
                     "error": "OpenStreetMap 公共路线服务不提供公交规划",
@@ -396,7 +404,7 @@ def _plan_route(
                 "duration_sec": round(degraded_duration),
                 "cost_yuan": _route_cost(mode, degraded_distance, {}),
                 "estimated": True}
-    if config.map_provider() == "tencent":
+    if provider == "tencent":
         result = (tencent_map.plan_route(origin_lng, origin_lat, dest_lng, dest_lat,
                                          mode, config.TENCENT_MAP_KEY, _get_json)
                   if config.TENCENT_MAP_KEY else
@@ -433,7 +441,7 @@ def _plan_route(
             params["city2"] = _citycode(dest_lng, dest_lat)
             if not params["city1"] or not params["city2"]:
                 raise ToolError("公交规划缺少城市信息")
-        data = _get_json(ROUTE_URLS[mode], params)
+        data = _get_json(ROUTE_URLS[mode], params, retries=0)
         if data.get("status") != "1":
             raise ToolError(_text(data.get("info")) or "路径规划失败")
         first = _pick_path(data, mode)
@@ -528,7 +536,7 @@ def summarize_cost(itinerary: dict[str, Any]) -> dict[str, Any]:
         bucket = _COST_BUCKETS.get(kind, "other")
         sums[bucket] = round(sums[bucket] + cost, 1)
         count += 1
-        if unsure:
+        if unsure or item.get("price_pending"):
             verify_items.append(name)
         elif basis in ("estimated", "估价", "估算") or any(
             word in note for word in ("经济标准", "估算", "参考价")
@@ -568,27 +576,24 @@ def estimate_budget(
     food_per_person_per_day: float | None = None,
     hotel_per_night: float | None = None,
 ) -> dict[str, Any]:
-    """明细逐项累加；只有某类条目完全缺失时才用日单价兜底，并显式标注 estimated。
-
-    兜底值只在规划中途给模型参考，最终结果一律用 summarize_cost()，不会被日单价覆盖。
-    """
+    """按明细累加，缺项只允许使用调用方明确给出的预算标准。"""
     try:
         itinerary = itinerary or {}
         people = max(1, int(people or 1))
         day_list = itinerary.get("days") or []
         days = int(days or len(day_list) or 1)
         rooms = int(rooms or math.ceil(people / 2))
-        food_rate = _to_float(food_per_person_per_day, config.FOOD_PER_PERSON_PER_DAY) or 150.0
-        hotel_rate = _to_float(hotel_per_night, config.HOTEL_PER_NIGHT) or 200.0
+        food_rate = _to_float(food_per_person_per_day)
+        hotel_rate = _to_float(hotel_per_night)
 
         summary = summarize_cost(itinerary)
         breakdown = dict(summary["breakdown"])
         fallback: list[str] = []
-        if "food" not in breakdown:
+        if food_rate and food_rate > 0 and not any(it.get("type") in ("food", "meal") for _, _, it in iter_cost_items(itinerary)):
             breakdown["food"] = round(food_rate * people * days, 1)
             fallback.append("food")
         nights = max(days - 1, 0)
-        if "hotel" not in breakdown and nights > 0:
+        if hotel_rate and hotel_rate > 0 and nights > 0 and not any(it.get("type") == "hotel" for _, _, it in iter_cost_items(itinerary)):
             breakdown["hotel"] = round(hotel_rate * rooms * nights, 1)
             fallback.append("hotel")
         return {

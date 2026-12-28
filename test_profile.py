@@ -8,6 +8,41 @@ from selftest import GOOD_PLAN, START
 
 
 class ProfileTests(unittest.TestCase):
+    def test_estimated_cost_never_verifies_venue(self):
+        planner = agent.TravelAgent()
+        plan = {"days": [{"items": [{"type": "hotel", "name": "虚构酒店", "auto_fixed": True},
+                                     {"type": "food", "name": "虚构饭店", "auto_fixed": True}]}]}
+        validator.autofix_costs(plan, {"people": 2})
+        self.assertEqual(planner._unverified_venues(plan), ["虚构酒店", "虚构饭店"])
+
+    def test_weather_preserves_required_stop_and_updates_replacement(self):
+        planner = agent.TravelAgent()
+        planner.state = {"tool_results_cache": {'search_poi:{"keyword":"博物馆"}': {
+            "success": True, "pois": [{"name": "城市博物馆", "lng": 113, "lat": 22, "address": "新地址"}]}},
+            "prefetch": {"weather": [{"date": "2026-12-28", "is_outdoor_ok": False}]}}
+        items = [{"name": name, "type": "attraction", "note": "游览" + name, "address": "旧地址"}
+                 for name in ("必去公园", "普通公园")]
+        planner._swap_for_weather({"days": [{"date": "2026-12-28", "items": items}]}, {"must_do": "必去公园"})
+        self.assertEqual(items[0]["name"], "必去公园")
+        self.assertEqual(items[1]["address"], "新地址")
+        self.assertNotIn("普通公园", items[1]["note"])
+
+    def test_missing_meals_and_hotel_use_real_candidates(self):
+        planner = agent.TravelAgent()
+        planner.state = {"tool_results_cache": {
+            'search_poi:{"keyword":"酒店"}': {"success": True, "pois": [
+                {"name": "海湾酒店", "lng": 113, "lat": 22, "type": "hotel", "address": "海湾路"}]},
+            'search_poi:{"keyword":"美食"}': {"success": True, "pois": [
+                {"name": name, "lng": 113, "lat": 22, "type": "restaurant", "address": "街道"}
+                for name in ("东店", "南店", "西店", "北店")]}}}
+        plan = {"days": [{"items": [{"type": "food", "name": "海湾酒店", "start": "12:00", "end": "13:00"}]}, {"items": []}]}
+        self.assertEqual(planner._select_venues(plan, {"complete_meals": True}), [])
+        self.assertEqual(planner._unverified_venues(plan), [])
+        items = [it for day in plan["days"] for it in day["items"]]
+        self.assertEqual({it["name"] for it in items if it["type"] == "food"}, {"东店", "南店", "西店", "北店"})
+        self.assertEqual([it["name"] for it in items if it["type"] == "hotel"], ["海湾酒店"])
+        self.assertTrue(all(it["address"] for it in items))
+
     def test_natural_economy_and_luxury(self):
         economy = agent.build_constraints({"city": "梅州市", "days": 2, "people": 2,
                                            "request": "经济拮据，想省钱，吃饭简单一点"})
@@ -16,7 +51,8 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(economy["budget_style"], "省钱优先")
         self.assertEqual(luxury["budget_style"], "品质奢华")
         self.assertLess(economy["budget"], luxury["budget"])
-        self.assertLess(economy["hotel_per_night"], luxury["hotel_per_night"])
+        self.assertIsNone(economy["hotel_per_night"])
+        self.assertIsNone(luxury["hotel_per_night"])
         self.assertEqual(luxury["hotel_style"], "品质酒店")
 
     def test_explicit_cap_wins_and_conflict_is_visible(self):

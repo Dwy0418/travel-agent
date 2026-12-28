@@ -160,7 +160,12 @@ def _search_poi(city: str, keyword: str, count: int) -> dict[str, Any]:
     center = _geocode(city)
     lat, lng = center["wgs_lat"], center["wgs_lng"]
     selector = _selector(keyword)
-    query = (f'[out:json][timeout:15];nwr(around:12000,{lat:.6f},{lng:.6f})'
+    # 边境城市必须限定行政区，不能把邻近城市的地点混进候选。
+    area = ""
+    if city.endswith("市") and re.fullmatch(r"[\u4e00-\u9fff]+市", city):
+        area = f'area["boundary"="administrative"]["name"="{city}"]->.city;'
+    scope = "(area.city)" if area else ""
+    query = (f'[out:json][timeout:15];{area}nwr{scope}(around:12000,{lat:.6f},{lng:.6f})'
              f'["name"]{selector};out center 40;')
     with _overpass_lock:
         if time.monotonic() < _overpass_unavailable_until:
@@ -188,9 +193,16 @@ def _search_poi(city: str, keyword: str, count: int) -> dict[str, Any]:
             continue
         map_lng, map_lat = (wgs_to_gcj(wgs_lng, wgs_lat)
                             if center.get("coordinate_system") == "GCJ-02" else (wgs_lng, wgs_lat))
-        pois.append({"name": name, "address": str(tags.get("addr:full") or ""),
+        address = tags.get("addr:full") or " ".join(str(tags.get(k) or "") for k in ("addr:street", "addr:housenumber")).strip()
+        pois.append({"name": name, "address": address,
                      "lng": round(map_lng, 6), "lat": round(map_lat, 6),
                      "tel": str(tags.get("phone") or ""), "open_time": "", "cost": None,
+                     "fee": str(tags.get("fee") or ""),
+                     "charge": str(tags.get("charge") or ""), "price_source": "OpenStreetMap",
+                     "menu": str(tags.get("website:menu") or tags.get("contact:menu") or ""),
+                     "website": str(tags.get("website") or tags.get("contact:website") or ""),
+                     "wikidata": str(tags.get("wikidata") or ""),
+                     "name_en": str(tags.get("name:en") or ""),
                      "type": str(tags.get("tourism") or tags.get("amenity") or tags.get("leisure") or ""),
                      "photos": []})
         if len(pois) >= count:

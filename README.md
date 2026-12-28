@@ -75,23 +75,23 @@ copy .env.example .env      # 填入 ZHIPU_API_KEY 和 TENCENT_MAP_KEY（或 AMA
 
 ## 在线部署（Streamlit Community Cloud）
 
-Streamlit Cloud 只能部署 **GitHub 仓库**里的代码，所以先把本项目推到一个独立仓库，再在网页上点几下：
-
-```powershell
-.\deploy.ps1                    # 交互式：粘贴一次 GitHub Token -> 自动建仓 + 提交 + 推送
-# 或手动：git init -b main; git add -A; git commit -m "部署"; git push -u origin main
-```
-
-代码已推送到 **<https://github.com/Dwy0418/travel-agent>**（`main` 分支），
-再打开 <https://share.streamlit.io> → **Create app** → 仓库选 `Dwy0418/travel-agent`、
-分支 `main`、主文件 `app.py` → 在 **Settings → Secrets** 粘贴：
+当前应用从 [GitHub 仓库](https://github.com/Dwy0418/travel-agent) 的 `main` 分支运行 `app.py`。
+在 [Streamlit Community Cloud](https://share.streamlit.io/) 中打开应用的 Settings → Secrets，保留已有的其他配置，更新以下顶层字段。
 
 ```toml
-DEEPSEEK_API_KEY = "sk-你的Key"
-AMAP_KEY = "你的高德Web服务Key"
-TENCENT_MAP_KEY = "你的腾讯位置服务WebService Key"
+ZHIPU_API_KEY = "你的智谱 Key"
+ZHIPU_MODEL = "glm-4-flash"
+AMAP_KEY = "你的高德 Web 服务 Key"
+GEOAPIFY_API_KEY = "你的 Geoapify Key"
 MAP_PROVIDER = "auto"
+MAP_PROVIDER_ORDER = "amap,tencent,geoapify,osm"
 ```
+
+## 行程报价
+
+- 酒店使用 [Xotelo](https://xotelo.com/) 的公开目录和房价接口，无需申请密钥。根据目的地标识和坐标选择酒店，按每晚入住日期、成人数、房间数查人民币房价。房价随库存变化，税费、儿童价和多晚连续入住条件以预订平台结算为准。部分城市没有可用的目录标识，热门酒店列表也不覆盖所有门店。
+- 餐厅和景点优先读取地图关联的官网、菜单及票价页。只识别标明人均或每位的餐费、成人票和明确对公众免费的入场信息。无明确官网报价时可以采用同店地图人均、明确标价或免费标记，明细会显示出处。外币参考价按 Frankfurter 发布的汇率折算。
+- 新报价不从预算档次推算。无法核实的金额保留为待查，列表和导出按已知金额计算小计。
 
 本地少量体验可设 `MAP_PROVIDER=osm`，无需地图 Key。地点来自 OpenStreetMap，驾车和步行路线来自 OSRM；公交和票价仍需核实。公共服务有访问限制，不适合直接作为多用户线上服务。数据署名：© OpenStreetMap contributors。
 
@@ -100,11 +100,11 @@ MAP_PROVIDER = "auto"
 规划器使用智谱 GLM。网络错误、限流或服务异常时会重试，仍失败时会提示用户。
 
 ```env
-ZHIPU_MODEL=glm-4.7-flash
+ZHIPU_MODEL=glm-4-flash
 ZHIPU_API_KEY=你的智谱Key
 ```
 
-地图支持自动回退。默认顺序是 `geoapify,osm,amap,tencent`：Geoapify 负责全球地点、酒店、餐厅和步行/驾车路线；OSM 提供全球无 Key 兜底；高德、腾讯负责国内增强数据。需要全球地点搜索时填写 `GEOAPIFY_API_KEY`，国内已有高德或腾讯 Key 仍可继续使用。
+国内地图默认顺序为 `amap,tencent,geoapify,osm`。海外优先使用 Geoapify 搜索地点、酒店、餐厅和步行/驾车路线，OSM 备用。填写 `GEOAPIFY_API_KEY` 启用 Geoapify。
 
 想开「开始规划」后的 3D 电影级片头，再补两把高德「Web端(JS API)」凭证（控制台里另建一条服务类型）：
 
@@ -209,15 +209,13 @@ Agent 自纠错 / 迭代上限 / 同组问题连续不改善的提前止损、
 - 天气只覆盖未来 16 天，出发日期更远时天气校验会自动跳过（不会瞎猜）。
 - 高德 POI 的 `open_time` / 票价并不总是返回，缺失时营业时间与票价校验按「未知即不判错」处理。
 - `plan_route` 失败时使用直线距离 × 1.3 的估算值，行程会照常生成但精度下降（响应里 `estimated=true`）。
-- strict 工具模式依赖 DeepSeek beta 端点；若账号不支持，`llm.py` 会自动降级为非 strict 并重试。
 - 行程 JSON 输出上限由 `MAX_OUTPUT_TOKENS`（默认 4096）控制；若仍被截断，Agent 会检测
   `finish_reason=length` 并要求模型精简 `note` 后重发，而不是把截断碎片当成合法行程。
 - 「平均迭代次数」统计的是 LLM 往返轮数，其中包含纯工具调用轮（一轮可并行多个工具），
   因此 3 天以上行程天然偏高；真实的重排次数见报告中的「触发重排」列与 Trace。
   代码侧预取已经把「查天气 + 搜景点」这两轮从模型手里拿走，剩下的纯工具轮基本只有
   `plan_route` 批量查路（无法预取：要等模型挑完景点才知道查哪几段）。
-- 端到端耗时 ≈ 30s 里约 90% 是 DeepSeek 生成整份行程 JSON 的时间（多天行程单次输出 2-3k token），
-  工具请求只占约 2-4s；因此耗时主要由模型输出速度决定，不是工程瓶颈。
+- 实际耗时受模型响应、地图路线和商家官网影响。
 - 同一组校验问题连续 3 轮完全没改善时，Agent 会提前止损（避免空转到 10 轮上限、白耗
   token 与时间），此时终态仍是 `max_iterations`，问题清单照常保留给用户。
 - 校验能保证「数据真实 + 时间预算可行 + 偏好合规」，但景点的文化解读、口味好坏等主观质量不做保证。
