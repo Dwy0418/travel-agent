@@ -921,6 +921,45 @@ class TravelAgent:
                             swapped += 1
         return swapped
 
+    def _indoor_shortfall(self, itinerary: dict[str, Any], c: dict[str, Any]) -> str | None:
+        """室内偏好在本次候选池里根本满足不了时，返回给用户看的说明。
+
+        只有「池子里的室内点位确实不够补」才返回；池子够、只是模型没排时返回 None，
+        让校验照常打回重排。用途是避免模型对一条物理上做不到的约束空转到迭代上限
+        （实测 E01：博物馆整组候选丢失后，4 个景点凑不出 2 个室内，10 轮也过不了）。
+        """
+        if not c.get("indoor"):
+            return None
+        attrs = [
+            item
+            for day in itinerary.get("days") or []
+            for item in (day.get("items") or [])
+            if item.get("type") == "attraction"
+        ]
+        if len(attrs) < 2:
+            return None
+        need = (len(attrs) + 1) // 2  # 与 validator 的「室内至少占一半」同口径
+        indoor_count = sum(1 for item in attrs if validator.is_indoor(item))
+        if indoor_count >= need:
+            return None
+        indoor_pool = [poi for poi in self._attraction_pool() if validator.is_indoor(poi)]
+        if not indoor_pool:
+            return None  # 一个室内候选都没有：多半是检索失败，仍让模型自己再搜
+        used = {
+            str(item.get("name") or "").strip()
+            for day in itinerary.get("days") or []
+            for item in (day.get("items") or [])
+            if item.get("type") in ("attraction", "food", "hotel")
+        }
+        spare = [poi for poi in indoor_pool if str(poi.get("name") or "").strip() not in used]
+        if len(spare) >= need - indoor_count:
+            return None  # 还有足够室内候选可换，交给换点/模型继续处理
+        names = list(dict.fromkeys(str(poi.get("name") or "").strip() for poi in indoor_pool))
+        return (
+            f"本次只核实到 {len(names)} 个室内点位（{'、'.join(names[:3])}），"
+            f"不足以凑满 {len(attrs)} 个景点里的一半室内，其余按当地可核实的户外点位安排。"
+        )
+
     def _replace_duplicate_attractions(self, itinerary: dict[str, Any]) -> int:
         """同一景点跨天重复、而当天只剩这一个景点没法删时，换成检索到的其他真实候选。"""
         pool = self._attraction_pool()
@@ -1535,9 +1574,12 @@ class TravelAgent:
     PREFETCH_KEEP = 8
 
     def _prefetch_results(
-        self, tasks: list[tuple[str, dict[str, Any]]]
+        self, tasks: list[tuple[str, dict[str, Any]]], workers: int | None = None
     ) -> list[tuple[str, dict[str, Any], dict[str, Any]]]:
-        """并行执行预取任务，结果写入工具缓存（模型后续重复调用直接命中，不再发请求）。"""
+        """并行执行预取任务，结果写入工具缓存（模型后续重复调用直接命中，不再发请求）。
+
+        workers 默认最多 4 个并发；补查时传 1 串行执行，避开地图接口的并发限流。
+        """
         prepared: list[tuple[str, dict[str, Any], str]] = []
         for name, raw in tasks:
             valid, err = schemas.validate_args(name, raw)
@@ -1550,7 +1592,7 @@ class TravelAgent:
             return []
 
         cache: dict[str, Any] = self.state.setdefault("tool_results_cache", {})
-        workers = min(4, len(prepared))
+        workers = min(workers or 4, len(prepared))
         done: list[tuple[str, dict[str, Any], dict[str, Any]]] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             futures = [pool.submit(tools.execute_tool, name, valid) for name, valid, _ in prepared]
@@ -1608,15 +1650,35 @@ class TravelAgent:
         started = time.time()
         weather: list[dict[str, Any]] = []
         pois: dict[str, list[dict[str, Any]]] = {}
-        for name, args, result in self._prefetch_results(tasks):
+
+        def collect(name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
+            nonlocal weather
             if not result.get("success"):
                 if name == "get_weather":
                     self.state["weather_unavailable"] = True
-                continue
+                return
             if name == "get_weather":
                 weather = result.get("days") or []
             elif name == "search_poi":
                 pois[str(args.get("keyword"))] = (result.get("pois") or [])[: self.PREFETCH_KEEP]
+
+        for name, args, result in self._prefetch_results(tasks):
+            collect(name, args, result)
+        # 并发预取偶尔被地图接口限流 / 超时（实测 E01 的「博物馆」整组丢失，
+        # 室内占比从此无候选可用、模型空转到迭代上限）：关键候选缺失时串行补查一次。
+        retry = [
+            ("search_poi", {"city": c["city"], "keyword": kw, "count": n})
+            for kw, n in keywords
+            if kw not in ("美食", "酒店") and not pois.get(kw)
+        ]
+        if retry:
+            self._trace(
+                f"{self._rp()}关键候选缺失，串行补查 {len(retry)} 组",
+                "prepare",
+                detail="、".join(str(args.get("keyword")) for _, args in retry),
+            )
+            for name, args, result in self._prefetch_results(retry, workers=1):
+                collect(name, args, result)
         self.state["prefetch"] = {"weather": weather, "pois": pois}
         if self.state.get("weather_unavailable"):
             self._trace(
@@ -1876,6 +1938,16 @@ class TravelAgent:
             # 车费已经写进明细条目时就不能再当 extra_transport，否则预算会重复计算
             issues = validator.validate(parsed, c, router=self._validate_router,
                                         extra_transport=(0.0 if transport_added else leg_cost) + longhaul_cost)
+            # 室内候选确实不够时，这条约束无论模型怎么改都过不了：豁免重排，改为明确告知用户，
+            # 否则会一路空转到迭代上限（E01 的 max_iterations 就是这么来的）。
+            indoor_note = self._indoor_shortfall(parsed, c)
+            if indoor_note:
+                before = len(issues)
+                issues = [issue for issue in issues if "室内为主" not in issue]
+                if len(issues) < before:
+                    self._trace(f"代码判定室内候选不足，不再为这条约束重排：{indoor_note}", "validation")
+                if indoor_note not in (parsed.get("tips") or []):
+                    parsed["tips"] = list(parsed.get("tips") or []) + [indoor_note]
             unverified = self._unverified_venues(parsed)
             # 地图检索结果里没有的景点是编的（或名称对不上），当天还有别的景点就直接删掉，
             # 免得为了一个查不到的点位把整份行程打回重写。

@@ -319,6 +319,77 @@ class RouteRanking(unittest.TestCase):
         self.assertEqual(plan["days"][0]["items"][1]["name"], "远郊酒店")
 
 
+class PrefetchRetry(unittest.TestCase):
+    """预取失败时串行补查：E01 的「室内占比」死循环就是博物馆整组候选丢失造成的。"""
+
+    def test_missing_keyword_group_is_retried(self):
+        engine = agent.TravelAgent(chat=lambda *a, **k: ({}, {}))
+        engine.state = {"tool_results_cache": {}, "trace_log": [], "place_names": {}}
+        attempts = {"博物馆": 0}
+
+        def fake_execute(name, args, draft=None):
+            if name == "get_weather":
+                return {"success": True, "days": []}
+            keyword = str(args.get("keyword") or "")
+            if keyword == "博物馆":
+                attempts["博物馆"] += 1
+                if attempts["博物馆"] == 1:
+                    return {"success": False, "error": "接口限流"}
+                return {"success": True, "pois": [
+                    {"name": "中国客家博物馆", "lng": 116.12, "lat": 24.29},
+                    {"name": "梅州市华侨博物馆", "lng": 116.13, "lat": 24.28},
+                ]}
+            return {"success": True, "pois": [{"name": f"{keyword}候选", "lng": 116.12, "lat": 24.29}]}
+
+        cons = {
+            "city": "梅州市", "lng": 116.12, "lat": 24.29, "days": 2,
+            "start_date": "2026-12-30", "indoor": True,
+        }
+        with patch.object(tools, "execute_tool", fake_execute):
+            engine._prefetch(cons)
+        pois = engine.state["prefetch"]["pois"]
+        self.assertEqual(len(pois.get("博物馆") or []), 2)
+        self.assertTrue(
+            any("补查" in str(entry.get("line")) for entry in engine.state["trace_log"]),
+            [entry.get("line") for entry in engine.state["trace_log"]],
+        )
+
+
+class IndoorShortfall(unittest.TestCase):
+    """室内候选不够时不再把行程打回重排，而是明确告知用户。"""
+
+    def _engine(self, extra_indoor: int):
+        pois = [{"name": "中国客家博物馆", "lng": 116.12, "lat": 24.29, "type": "风景名胜;博物馆"}]
+        pois += [
+            {"name": f"梅州市华侨博物馆{index}", "lng": 116.13 + index / 100, "lat": 24.28}
+            for index in range(extra_indoor)
+        ]
+        engine = agent.TravelAgent(chat=lambda *a, **k: ({}, {}))
+        engine.state = {
+            "tool_results_cache": {_poi_key("博物馆", 6): {"success": True, "pois": pois}},
+            "trace_log": [],
+            "place_names": {},
+        }
+        return engine
+
+    def _plan(self):
+        return _plan([
+            _day(1, [_item("中国客家博物馆"), _item("嘉应古城")]),
+            _day(2, [_item("剑英公园"), _item("梅州千佛塔")]),
+        ])
+
+    def test_short_list_explained_not_replanned(self):
+        note = self._engine(0)._indoor_shortfall(self._plan(), {"indoor": True})
+        self.assertIsNotNone(note)
+        self.assertIn("室内点位", note)
+
+    def test_enough_spare_candidates_still_replanned(self):
+        self.assertIsNone(self._engine(1)._indoor_shortfall(self._plan(), {"indoor": True}))
+
+    def test_without_indoor_preference_no_note(self):
+        self.assertIsNone(self._engine(0)._indoor_shortfall(self._plan(), {}))
+
+
 class CodeChangeReport(unittest.TestCase):
     """collect_code_changes：结果页要能说清哪些条目被换、哪些金额是估算。"""
 
