@@ -933,6 +933,87 @@ class TravelAgent:
                 replaced += 1
         return replaced
 
+    def _hotel_pool(self) -> list[dict[str, Any]]:
+        """本次检索到的真实酒店候选（带坐标，可直接换点）。"""
+        return [
+            poi for keyword, poi in self._poi_candidates()
+            if keyword == "酒店"
+            or any(w in str(poi.get("type") or "") for w in ("住宿", "酒店", "宾馆", "旅馆", "民宿"))
+        ]
+
+    def _swap_far_hotel(self, itinerary: dict[str, Any], c: dict[str, Any]) -> list[str]:
+        """最后一个景点到当晚住宿超过 25 公里时，就近换成检索到的真实酒店。
+
+        只改当晚这一条住宿（不动景点、不动顺序），换店后金额清零交给报价/估算环节重算；
+        返回给用户看的提示，空列表表示没有需要兜底的晚上。
+        """
+        pool = self._hotel_pool()
+        if not pool:
+            return []
+        days = itinerary.get("days") or []
+        notices: list[str] = []
+        used = {
+            str(it.get("name") or "").strip()
+            for day in days for it in (day.get("items") or [])
+            if it.get("type") == "hotel"
+        }
+        for index, day in enumerate(days):
+            if index >= len(days) - 1:
+                continue
+            items = day.get("items") or []
+            hotel = next((it for it in reversed(items)
+                          if it.get("type") == "hotel"
+                          and it.get("lng") is not None and it.get("lat") is not None), None)
+            last_attr = next((it for it in reversed(items)
+                              if it.get("type") == "attraction"
+                              and it.get("lng") is not None and it.get("lat") is not None), None)
+            if hotel is None or last_attr is None:
+                continue
+            far = tools.haversine_m(
+                float(last_attr["lng"]), float(last_attr["lat"]),
+                float(hotel["lng"]), float(hotel["lat"]),
+            ) / 1000.0
+            if far <= validator.DAILY_CLOSING_MAX_KM:
+                continue
+            candidates = [
+                p for p in pool
+                if p.get("lng") is not None and p.get("lat") is not None
+                and str(p.get("name") or "").strip() not in used
+            ] or pool
+            nearest = min(
+                candidates,
+                key=lambda p: tools.haversine_m(
+                    float(last_attr["lng"]), float(last_attr["lat"]),
+                    float(p["lng"]), float(p["lat"]),
+                ),
+            )
+            near = tools.haversine_m(
+                float(last_attr["lng"]), float(last_attr["lat"]),
+                float(nearest["lng"]), float(nearest["lat"]),
+            ) / 1000.0
+            if near >= far - 1:
+                continue
+            old = str(hotel.get("name") or "住宿").strip()
+            name = str(nearest.get("name") or "").strip()
+            if not name:
+                continue
+            hotel.update(
+                name=name,
+                lng=nearest.get("lng"),
+                lat=nearest.get("lat"),
+                address=str(nearest.get("address") or ""),
+                open_time=str(nearest.get("open_time") or ""),
+                swapped_from=old,
+            )
+            hotel["cost"], hotel["cost_basis"] = 0, "unknown"
+            tip = f"末站到店 {far:.0f} 公里过远，就近换到「{name}」（约 {near:.1f} 公里）"
+            note = str(hotel.get("note") or "").strip()
+            hotel["note"] = f"{note} · {tip}".strip(" ·") if note else tip
+            used.discard(old)
+            used.add(name)
+            notices.append(f"第 {index + 1} 天{tip}")
+        return notices
+
     def _place_name(self, lng: Any, lat: Any) -> str:
         try:
             key = (round(float(lng), 4), round(float(lat), 4))
@@ -1622,6 +1703,10 @@ class TravelAgent:
             dup_swapped = self._replace_duplicate_attractions(parsed)
             if dup_swapped:
                 self._trace(f"代码已把 {dup_swapped} 个跨天重复景点换成其他候选", "validation")
+            # 单日「园内步行」是硬上限：带老人/小孩时由代码直接钳制，并把提示写进小贴士
+            for notice in validator.autofix_walk_limit(parsed, c):
+                self._trace(f"代码已钳制步行量：{notice}", "validation")
+                parsed["tips"] = list(parsed.get("tips") or []) + [notice]
             mode_fixed = validator.autofix_route_mode(parsed, router=self._validate_router)
             if mode_fixed:
                 self._trace(f"代码已把 {mode_fixed} 段耗时超过 2 小时的步行/公交改为驾车", "validation")
@@ -1634,6 +1719,10 @@ class TravelAgent:
             moved = validator.autofix_hours(parsed)
             if moved:
                 self._trace(f"代码已把 {moved} 个景点的时间挪进营业时段", "validation")
+            # 末站到当晚住宿太远（夜里折返）时，就近换一家检索到的真实酒店
+            for notice in self._swap_far_hotel(parsed, c):
+                self._trace(f"代码已就近换酒店：{notice}", "validation")
+                parsed["tips"] = list(parsed.get("tips") or []) + [notice]
 
             self.state["itinerary_draft"] = parsed
             _poi_confirmed = sum(

@@ -344,6 +344,138 @@ def test_companion_rule() -> None:
     check("校验-同行人：老人同行步行距离超限", has_issue(issues, "步行距离"), "；".join(issues)[:120])
 
 
+def test_walk_limit_autofix() -> None:
+    """带老人时单日园内步行超 5 公里必须由代码钳制，而不是只写进备注。"""
+    def park_plan(walk: float, names: list[str]) -> dict[str, Any]:
+        plan = itinerary([day(1, D2, [item(name, "09:00", "10:30") for name in names])])
+        for index, entry in enumerate(plan["days"][0]["items"]):
+            entry["start"], entry["end"] = f"{9 + index:02d}:00", f"{9 + index:02d}:30"
+            entry["walk_km"] = walk
+        return plan
+
+    plan = park_plan(2.2, ["景点1", "景点2", "景点3", "景点4"])
+    cons = constraints(days=1, budget=100000)
+    notices = validator.autofix_walk_limit(plan, cons)
+    left = plan["days"][0]["items"]
+    total = round(sum(it["walk_km"] for it in left), 1)
+    check(
+        "同行人：园内步行超限时由代码钳制到 5 公里内",
+        bool(notices) and total <= config.ELDER_WALK_KM_LIMIT,
+        f"walk={total} notices={notices}",
+    )
+    check(
+        "同行人：钳制后仍有景点可玩并给出文字提示",
+        len(left) >= 1 and any("园内步行" in notice for notice in notices),
+        f"items={len(left)} notices={notices}",
+    )
+    check(
+        "同行人：钳制后校验不再报步行超限",
+        not has_issue(issues_of(plan, cons), "步行距离"),
+        "；".join(issues_of(plan, cons))[:140],
+    )
+
+    # 必去景点不能被钳制掉：只删非必去的那几个
+    pinned = park_plan(2.5, ["普通甲", "必去景点", "普通乙"])
+    cons_pinned = {**constraints(days=1, budget=100000), "must_do": "必去景点"}
+    validator.autofix_walk_limit(pinned, cons_pinned)
+    names_left = [it["name"] for it in pinned["days"][0]["items"]]
+    check("同行人：钳制时保留用户必去的景点", names_left == ["普通甲", "必去景点"], str(names_left))
+
+    # 单个景点自己就超过 5 公里：按上限折算，并写清折算原因
+    solo = park_plan(6.4, ["超长园区"])
+    solo_notices = validator.autofix_walk_limit(solo, cons)
+    solo_item = solo["days"][0]["items"][0]
+    check(
+        "同行人：单景点超限时折算到上限并写明原因",
+        solo_item["walk_km"] <= config.ELDER_WALK_KM_LIMIT
+        and "折算" in str(solo_item.get("note") or "")
+        and bool(solo_notices),
+        f"walk={solo_item['walk_km']} note={solo_item.get('note')}",
+    )
+
+
+def test_hotel_closing_autofix() -> None:
+    """末站到当晚住宿超过 25 公里时，就近换成检索到的真实酒店。"""
+    hotel_poi = {"name": "近端酒店", "lng": 116.42, "lat": 24.28, "type": "hotel", "address": "近端路 1 号"}
+    key = "search_poi:" + json.dumps({"city": "梅州市", "keyword": "酒店", "count": 4},
+                                    sort_keys=True, ensure_ascii=False)
+    engine = agent.TravelAgent(trace_callback=lambda entry: None, chat=lambda *a, **k: ({}, {}))
+    engine.state = {"tool_results_cache": {key: {"success": True, "pois": [hotel_poi]}}, "trace_log": []}
+    engine.round_no = 1
+
+    plan = itinerary(
+        [
+            day(1, START, [item("远郊景区", "09:00", "11:00"), item("远郊酒店", "19:30", "20:00", 300, kind="hotel")]),
+            day(2, D2, [item("城区景点", "09:00", "11:00")]),
+        ]
+    )
+    far_hotel = plan["days"][0]["items"][1]
+    far_hotel.update(lng=116.95, lat=24.295)  # 与末站相距约 80 公里
+    notices = engine._swap_far_hotel(plan, {"city": "梅州市"})
+    hotel = plan["days"][0]["items"][1]
+    distance = tools.haversine_m(116.407, 24.276, hotel["lng"], hotel["lat"]) / 1000
+    check(
+        "住宿兜底：末站超 25 公里时就近换酒店",
+        hotel["name"] == "近端酒店" and distance <= validator.DAILY_CLOSING_MAX_KM and bool(notices),
+        f"name={hotel['name']} km={distance:.1f} notices={notices}",
+    )
+    check(
+        "住宿兜底：换店后价格清零等待重新报价",
+        hotel.get("cost") == 0 and hotel.get("cost_basis") == "unknown" and hotel.get("swapped_from") == "远郊酒店",
+        str({k: hotel.get(k) for k in ("cost", "cost_basis", "swapped_from")}),
+    )
+
+    # 已经在 25 公里内的晚上不动
+    nearby = itinerary(
+        [
+            day(1, START, [item("城区景点", "09:00", "11:00"), item("城区酒店", "19:30", "20:00", 300, kind="hotel")]),
+            day(2, D2, [item("城区景点二", "09:00", "11:00")]),
+        ]
+    )
+    check(
+        "住宿兜底：25 公里内不换店",
+        not engine._swap_far_hotel(nearby, {"city": "梅州市"}),
+        str([it["name"] for it in nearby["days"][0]["items"]]),
+    )
+
+
+def test_route_anomaly_filter() -> None:
+    """单段驾车 515 分钟这类跨城异常值按失败处理，不计入耗时与车费。"""
+    real_provider = config.MAP_PROVIDER
+    real_route = tools.osm_map.plan_route
+    config.MAP_PROVIDER = "osm"
+    try:
+        tools.osm_map.plan_route = lambda *a, **k: {
+            "success": True, "mode": "driving", "distance_m": 62000,
+            "duration_sec": 515 * 60, "cost_yuan": 980.0,
+        }
+        broken = tools.plan_route(116.12, 24.29, 116.95, 24.30, "driving")
+        tools.osm_map.plan_route = lambda *a, **k: {
+            "success": True, "mode": "driving", "distance_m": 12000,
+            "duration_sec": 1500, "cost_yuan": 36.0,
+        }
+        normal = tools.plan_route(116.12, 24.29, 116.18, 24.30, "driving")
+    finally:
+        config.MAP_PROVIDER = real_provider
+        tools.osm_map.plan_route = real_route
+
+    check(
+        "路线体检：单段 515 分钟按失败处理",
+        broken["success"] is False and broken.get("invalid") is True and "异常" in str(broken.get("error")),
+        str(broken)[:160],
+    )
+    check(
+        "路线体检：异常段不带耗时与车费（不污染单日总耗时和预算）",
+        broken.get("duration_sec") is None and broken.get("cost_yuan") is None,
+        str(broken)[:160],
+    )
+    check(
+        "路线体检：正常车程照旧放行",
+        normal["success"] is True and normal["duration_sec"] == 1500 and normal["cost_yuan"] == 36.0,
+        str(normal)[:160],
+    )
+
+
 def test_duplicate_rule() -> None:
     plan = itinerary(
         [
@@ -1245,6 +1377,9 @@ def main() -> int:
         test_budget_rule,
         test_opening_rule,
         test_companion_rule,
+        test_walk_limit_autofix,
+        test_hotel_closing_autofix,
+        test_route_anomaly_filter,
         test_duplicate_rule,
         test_plan_level,
         test_parsing,

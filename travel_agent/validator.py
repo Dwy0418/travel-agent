@@ -462,6 +462,69 @@ def autofix_duplicates(itinerary: dict[str, Any]) -> int:
     return removed
 
 
+def _park_walk_km(item: dict[str, Any]) -> float:
+    """景点条目自报的「园内步行」公里数；没写就按每景点默认值估。"""
+    value = item.get("walk_km")
+    return config.WALK_KM_PER_ATTRACTION if value is None else max(0.0, _to_positive(value, 0.0))
+
+
+def autofix_walk_limit(itinerary: dict[str, Any], constraints: dict[str, Any]) -> list[str]:
+    """带老人/小孩/慢节奏时，把单日「园内步行」合计由代码钳到上限内，并返回提示。
+
+    上限是硬约束，不能只写在备注里让模型自己收敛：
+    1. 先按游览顺序从后往前删掉步行量大的非必去景点，至少留 1 个；
+    2. 剩下的单个景点仍超限时，按上限折算各景点的园内步行公里数（估算值），
+       并在条目备注里写明「只走精华段」，让用户看得见这不是原始申报值。
+    返回给用户看的提示；空列表表示当天本来就没超限。
+    """
+    companions = " ".join(constraints.get("companions") or [])
+    if not (constraints.get("relaxed") or any(w in companions for w in ELDER_WORDS + CHILD_WORDS)):
+        return []
+    limit = config.ELDER_WALK_KM_LIMIT
+    must_do = str(constraints.get("must_do") or "")
+    notices: list[str] = []
+    for index, day in enumerate(itinerary.get("days") or []):
+        items = day.get("items") or []
+        attrs = [it for it in items if it.get("type") == "attraction"]
+        walk = {id(it): _park_walk_km(it) for it in attrs}
+        total = sum(walk.values())
+        if total <= limit:
+            continue
+        before = total
+        removed: list[str] = []
+        for item in reversed(attrs[1:]):
+            if total <= limit:
+                break
+            name = str(item.get("name") or "").strip()
+            if item.get("reserved") or (name and name in must_do):
+                continue
+            items.remove(item)
+            attrs.remove(item)
+            total -= walk.pop(id(item), 0.0)
+            removed.append(name or "景点")
+        scaled = False
+        if total > limit and attrs:
+            factor = limit / total
+            for item in attrs:
+                item["walk_km"] = round(max(0.1, walk[id(item)] * factor), 1)
+            excess = round(sum(_park_walk_km(it) for it in attrs) - limit, 1)
+            if excess > 0:
+                heaviest = max(attrs, key=_park_walk_km)
+                heaviest["walk_km"] = round(max(0.1, _park_walk_km(heaviest) - excess), 1)
+            scaled = True
+            for item in attrs:
+                note = str(item.get("note") or "").strip()
+                hint = f"园内步行按 {limit:.0f} 公里上限折算，只走精华段"
+                item["note"] = f"{note} · {hint}".strip(" ·") if hint not in note else note
+        parts = [f"第 {index + 1} 天园内步行 {before:.1f} 公里超过同行人 {limit:.0f} 公里上限"]
+        if removed:
+            parts.append(f"已去掉步行量大的「{'」与「'.join(removed)}」")
+        if scaled:
+            parts.append("其余景点按上限折算园内步行，建议只走精华段、多用摆渡车")
+        notices.append("；".join(parts))
+    return notices
+
+
 #: 当天确实要付费出行、但工具没给到路线报价时，按市内一程打车补的估算车费（元）
 FALLBACK_FARE_YUAN = 30.0
 

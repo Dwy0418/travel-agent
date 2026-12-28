@@ -290,7 +290,63 @@ def _path_duration(path: dict[str, Any]) -> float | None:
     return _to_float(cost.get("duration"))
 
 
+#: 单段路线体检阈值：超出的时长/里程是跨城或定位错误造成的异常值，不能计入当天耗时与车费
+ROUTE_MAX_KM = 150.0
+ROUTE_MAX_MINUTES = {"driving": 180.0, "walking": 480.0, "transit": 300.0}
+ROUTE_SPEED_RANGE = {"driving": (4.0, 130.0), "walking": (0.8, 8.0), "transit": (3.0, 90.0)}
+#: 太短的段速度受路口/堵车影响，没有参考意义，不做速度判定
+ROUTE_SPEED_CHECK_KM = 5.0
+
+
+def _route_anomaly(mode: str, distance_m: Any, duration_sec: Any) -> str:
+    """单段路线体检：返回异常原因，空串表示数据可用。
+
+    高德偶尔把跨城点位（或定位错的地点）算成一段市内车程，例如单段驾车 515 分钟。
+    这类值一旦进预算，单日耗时会瞬间爆表、车费也会翻几倍，必须按失败处理。
+    """
+    distance, duration = _to_float(distance_m), _to_float(duration_sec)
+    if distance is None or duration is None or distance <= 0 or duration <= 0:
+        return ""  # 缺数据不在这里判死，由上层按「未核实」处理
+    km, minutes = distance / 1000.0, duration / 60.0
+    if km > ROUTE_MAX_KM:
+        return f"单段 {km:.0f} 公里，已超出市内行程范围（疑似跨城或定位错误）"
+    if minutes > ROUTE_MAX_MINUTES.get(mode, 240.0):
+        return f"单段 {minutes:.0f} 分钟，远超正常车程（疑似跨城或定位错误）"
+    if km >= ROUTE_SPEED_CHECK_KM:
+        low, high = ROUTE_SPEED_RANGE.get(mode, (0.0, 200.0))
+        speed = km / (minutes / 60.0)
+        if speed < low or speed > high:
+            return f"{km:.1f} 公里却要 {minutes:.0f} 分钟（均速 {speed:.1f} 公里/小时）"
+    return ""
+
+
 def plan_route(
+    origin_lng: float,
+    origin_lat: float,
+    dest_lng: float,
+    dest_lat: float,
+    mode: str = "driving",
+    overseas: bool = False,
+) -> dict[str, Any]:
+    """路线规划对外入口：拿到结果后先做单段体检，异常值按失败处理并清空耗时与车费。"""
+    result = _plan_route(origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas)
+    if result.get("success"):
+        reason = _route_anomaly(str(result.get("mode") or mode), result.get("distance_m"),
+                                result.get("duration_sec"))
+        if reason:
+            return {
+                **result,
+                "success": False,
+                "invalid": True,
+                "error": f"路线数据异常（{reason}），已按失败处理，不计入单日耗时与车费",
+                "distance_m": None,
+                "duration_sec": None,
+                "cost_yuan": None,
+            }
+    return result
+
+
+def _plan_route(
     origin_lng: float,
     origin_lat: float,
     dest_lng: float,
