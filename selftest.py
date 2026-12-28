@@ -850,6 +850,12 @@ def test_ui_apptest() -> None:
         "itinerary": GOOD_PLAN,
         "budget": tools.apply_cap(tools.summarize_cost(GOOD_PLAN), float(cons["budget"])),
         "trace": [{"kind": "decision", "line": "【第 1 轮】模型决策：调用 1 个工具（地点检索）"}],
+        # 结果页必须如实标出「程序兜底改了什么」：换掉的条目与估算金额分开说
+        "code_changes": {
+            "replaced": ["第 1 天「替换后的景点」替换了「原景点」"],
+            "adjusted": ["第 1 天「压缩过的景点」：停留时长被压缩"],
+            "estimated": ["第 1 天「客家餐馆」¥150（估算）"],
+        },
     }
     result["markdown"] = agent.render_markdown(result)
 
@@ -903,6 +909,14 @@ def test_ui_apptest() -> None:
         and "Trace" not in md
         and "结构化数据" not in md,
         str([button.label for button in result_app.download_button]),
+    )
+    visible = md + " " + " ".join(str(one.value) for one in result_app.caption)
+    check(
+        "界面：结果页说明哪些条目被代码替换、哪些金额是估算",
+        any("程序兜底说明" in str(box.label) for box in result_app.expander)
+        and "被程序替换的条目" in visible
+        and "估算金额" in visible,
+        " ".join(str(box.label) for box in result_app.expander),
     )
 
 

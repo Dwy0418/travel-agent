@@ -9196,6 +9196,31 @@ def render_ai_bubble(itinerary: dict[str, Any], c: dict[str, Any]) -> None:
     )
 
 
+def render_code_changes(changes: dict[str, Any]) -> None:
+    """把「程序兜底改了什么」摊开讲：哪些条目被替换、哪些金额只是估算。"""
+    replaced = list((changes or {}).get("replaced") or [])
+    adjusted = list((changes or {}).get("adjusted") or [])
+    estimated = list((changes or {}).get("estimated") or [])
+    if not (replaced or adjusted or estimated):
+        return
+    total = len(replaced) + len(adjusted) + len(estimated)
+    with st.expander(f"程序兜底说明：{total} 处自动调整（可展开核对）", expanded=False):
+        if replaced:
+            st.markdown("**被程序替换的条目**（换点 / 换酒店 / 占位名换成真实店家）")
+            for line in replaced:
+                st.caption("· " + str(line))
+        if adjusted:
+            st.markdown("**被程序调整的条目**（时间、停留时长、交通方式）")
+            for line in adjusted:
+                st.caption("· " + str(line))
+        if estimated:
+            st.markdown("**估算金额**（按消费档次或路线估算，非实时报价）")
+            for line in estimated[:20]:
+                st.caption("· " + str(line))
+            if len(estimated) > 20:
+                st.caption(f"另有 {len(estimated) - 20} 项估算金额，见每日详情。")
+
+
 def render_tips(tips: list[str]) -> None:
     """注意事项 -> 带 Emoji 的柔和圆角卡片，语气像私人导游。"""
     if not tips:
@@ -9289,7 +9314,11 @@ def _table_rows(days: list[dict[str, Any]]) -> str:
             except (TypeError, ValueError):
                 cost = 0.0
             unknown_price = str(item.get("cost_basis") or "").lower() == "unknown"
-            cost_txt = f"¥{cost:g}" if cost else ("待核实" if unknown_price or item.get("draft_price") else "免费")
+            estimated_price = str(item.get("cost_basis") or "").lower() == "estimated"
+            if cost and estimated_price:
+                cost_txt = f"¥{cost:g}（估）"
+            else:
+                cost_txt = f"¥{cost:g}" if cost else ("待核实" if unknown_price or item.get("draft_price") else "免费")
             note = str(item.get("note") or "").strip()
             parts.append(
                 "<tr>"
@@ -9810,6 +9839,7 @@ def show_result(result: dict[str, Any]) -> None:
             st.session_state["_econ_notice"] = int(changed)
             st.rerun()
 
+    render_code_changes(result.get("code_changes") or {})
     render_tips(itinerary.get("tips") or [])
     # 使用标准竖向滚动，不劫持移动端滑动和浏览器返回手势。
 

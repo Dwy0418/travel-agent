@@ -276,6 +276,39 @@ def _ensure_transport_items(itinerary: dict[str, Any], by_day: dict[int, float])
     return added
 
 
+def collect_code_changes(itinerary: dict[str, Any]) -> dict[str, list[str]]:
+    """抓出「被代码改过」的条目清单，供结果页如实告诉用户改了什么。
+
+    返回三组人话描述：
+    - replaced：条目本身被替换（换点 / 换酒店 / 占位名换成真实店家）
+    - adjusted：时间、停留时长、交通方式被代码挪过
+    - estimated：金额是估算的（cost_basis=estimated），不是实时报价
+    """
+    replaced: list[str] = []
+    adjusted: list[str] = []
+    estimated: list[str] = []
+    for index, day in enumerate(itinerary.get("days") or []):
+        label = f"第 {index + 1} 天"
+        for item in day.get("items") or []:
+            name = str(item.get("name") or "").strip() or "未命名条目"
+            old = str(item.get("swapped_from") or "").strip()
+            if old:
+                replaced.append(f"{label}「{name}」替换了「{old}」")
+            reasons = [
+                text for flag, text in (
+                    ("auto_fixed", "金额为程序估算"),
+                    ("time_trimmed", "停留时长被压缩"),
+                    ("time_fixed", "时间被挪进营业时段"),
+                    ("mode_fixed", "交通方式改为驾车"),
+                ) if item.get(flag)
+            ]
+            if reasons:
+                adjusted.append(f"{label}「{name}」：{'、'.join(reasons)}")
+            if str(item.get("cost_basis") or "").lower() == "estimated":
+                estimated.append(f"{label}「{name}」¥{_item_cost(item):g}（估算）")
+    return {"replaced": replaced, "adjusted": adjusted, "estimated": estimated}
+
+
 def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     """把界面/命令行输入整理成结构化用户约束（含默认值）。
 
@@ -741,6 +774,78 @@ class TravelAgent:
             and not any(w in str(poi.get("type") or "") for w in ("餐饮", "住宿", "酒店", "宾馆", "旅馆", "民宿"))
         ]
 
+    #: 换点排序先按直线距离截前几个候选再查真实路线，避免为一个换点打出一串路线请求
+    ROUTE_RANK_LIMIT = 3
+    #: 每次规划最多为「换点排序」新查多少段路线；超出就按直线距离退化，不让排序拖慢出稿
+    ROUTE_RANK_BUDGET = 12
+
+    def _route_minutes(
+        self, origin: tuple[Any, Any], dest: tuple[Any, Any], mode: str = "driving"
+    ) -> float | None:
+        """两点之间的真实路线耗时（分钟），用于换点排序。
+
+        先命中工具缓存（同一段路只请求一次），没有再调 plan_route；查不到返回 None，
+        调用方按直线距离退化——路线接口抖动不能让换点卡住或报错。
+        """
+        if any(self._num(value) is None for value in (*origin, *dest)):
+            return None
+        if float(origin[0]) == 0 or float(origin[1]) == 0 or float(dest[0]) == 0 or float(dest[1]) == 0:
+            # 0 坐标是「没有坐标」的占位值，拿去查路线只会得到跨洲的离谱耗时
+            return None
+        pair = ((float(origin[0]), float(origin[1])), (float(dest[0]), float(dest[1])))
+        route = self._cached_route(mode, pair[0], pair[1])
+        if route is None:
+            if int(self.state.get("route_rank_calls") or 0) >= self.ROUTE_RANK_BUDGET:
+                return None
+            self.state["route_rank_calls"] = int(self.state.get("route_rank_calls") or 0) + 1
+            try:
+                route = self._validate_router(
+                    "plan_route",
+                    {
+                        "origin_lng": pair[0][0],
+                        "origin_lat": pair[0][1],
+                        "dest_lng": pair[1][0],
+                        "dest_lat": pair[1][1],
+                        "mode": mode,
+                    },
+                )
+            except Exception:  # noqa: BLE001 - 路线失败按直线距离兜底
+                return None
+        if not isinstance(route, dict) or not route.get("success"):
+            return None
+        seconds = self._num(route.get("duration_sec"))
+        if seconds is None or seconds <= 0:
+            return None
+        return float(seconds) / 60.0
+
+    def _pick_by_route(
+        self, ref: tuple[Any, Any], candidates: list[dict[str, Any]], mode: str = "driving"
+    ) -> dict[str, Any] | None:
+        """按「到参考点的真实路线耗时」挑最近的候选点（不再只看直线距离）。
+
+        先用直线距离截前 ROUTE_RANK_LIMIT 个（路线请求量与候选池大小脱钩），
+        再查真实路线排序；路线查不到的候选按直线距离排在后面。
+        """
+        usable = [p for p in candidates if p.get("lng") is not None and p.get("lat") is not None]
+        if not usable:
+            return None
+        ref_ok = all(self._num(value) not in (None, 0) for value in ref)
+        if not ref_ok:
+            # 没有有效参考点（坐标缺失 / 0 占位）就不排序，按候选池顺序取第一个
+            return usable[0]
+
+        def straight(poi: dict[str, Any]) -> float:
+            return tools.haversine_m(float(ref[0]), float(ref[1]), float(poi["lng"]), float(poi["lat"]))
+
+        best: dict[str, Any] | None = None
+        best_key: tuple[float, float] | None = None
+        for poi in sorted(usable, key=straight)[: max(1, self.ROUTE_RANK_LIMIT)]:
+            minutes = self._route_minutes(ref, (poi["lng"], poi["lat"]), mode)
+            key = (0.0, minutes) if minutes is not None else (1.0, straight(poi) / 1000.0)
+            if best_key is None or key < best_key:
+                best, best_key = poi, key
+        return best
+
     def _swap_for_weather(self, itinerary: dict[str, Any], c: dict[str, Any]) -> int:
         """雨天排了户外 / 室内占比不够 / 带宠物排了室内时，用本次检索到的真实候选替换（不编造）。"""
         attrs_pool = self._attraction_pool()
@@ -766,9 +871,12 @@ class TravelAgent:
             free = [p for p in pool if str(p.get("name") or "").strip() not in used]
             if not free:
                 return False
-            ref_lng, ref_lat = float(item.get("lng") or 0), float(item.get("lat") or 0)
-            poi = min(free, key=lambda p: (float(p["lng"]) - ref_lng) ** 2 + (float(p["lat"]) - ref_lat) ** 2)
+            poi = self._pick_by_route((item.get("lng"), item.get("lat")), free)
+            if poi is None:
+                return False
             name = str(poi.get("name") or "").strip()
+            if not name:
+                return False
             old = str(item.get("name") or "")
             item["name"] = name
             item["lng"], item["lat"] = poi.get("lng"), poi.get("lat")
@@ -842,7 +950,9 @@ class TravelAgent:
                 free = [p for p in pool if str(p.get("name") or "").strip() not in used]
                 if not free:
                     continue
-                poi = min(free, key=lambda p: (float(p["lng"]) - ref_lng) ** 2 + (float(p["lat"]) - ref_lat) ** 2)
+                poi = self._pick_by_route((ref_lng, ref_lat), free)
+                if poi is None:
+                    continue
                 new_name = str(poi.get("name") or "").strip()
                 item["name"] = new_name
                 item["lng"], item["lat"] = poi.get("lng"), poi.get("lat")
@@ -910,7 +1020,9 @@ class TravelAgent:
                 free = [p for p in pool if str(p.get("name") or "").strip() not in used]
                 if not free:
                     continue
-                poi = min(free, key=lambda p: (float(p["lng"]) - ref_lng) ** 2 + (float(p["lat"]) - ref_lat) ** 2)
+                poi = self._pick_by_route((ref_lng, ref_lat), free)
+                if poi is None:
+                    continue
                 new_name = str(poi.get("name") or "").strip()
                 item["name"] = new_name
                 item["lng"], item["lat"] = poi.get("lng"), poi.get("lat")
@@ -980,18 +1092,19 @@ class TravelAgent:
                 if p.get("lng") is not None and p.get("lat") is not None
                 and str(p.get("name") or "").strip() not in used
             ] or pool
-            nearest = min(
-                candidates,
-                key=lambda p: tools.haversine_m(
-                    float(last_attr["lng"]), float(last_attr["lat"]),
-                    float(p["lng"]), float(p["lat"]),
-                ),
-            )
+            ref = (last_attr["lng"], last_attr["lat"])
+            nearest = self._pick_by_route(ref, candidates)
+            if nearest is None:
+                continue
             near = tools.haversine_m(
                 float(last_attr["lng"]), float(last_attr["lat"]),
                 float(nearest["lng"]), float(nearest["lat"]),
             ) / 1000.0
-            if near >= far - 1:
+            # 真实路线耗时明显更短才换：直线近了但绕路更久的情况不值得让用户搬酒店
+            near_min = self._route_minutes(ref, (nearest["lng"], nearest["lat"]))
+            far_min = self._route_minutes(ref, (hotel["lng"], hotel["lat"]))
+            quicker = near_min is not None and far_min is not None and near_min < far_min - 2
+            if not quicker and near >= far - 1:
                 continue
             old = str(hotel.get("name") or "住宿").strip()
             name = str(nearest.get("name") or "").strip()
@@ -1006,7 +1119,8 @@ class TravelAgent:
                 swapped_from=old,
             )
             hotel["cost"], hotel["cost_basis"] = 0, "unknown"
-            tip = f"末站到店 {far:.0f} 公里过远，就近换到「{name}」（约 {near:.1f} 公里）"
+            travel = f"、车程约 {far_min:.0f} 分钟" if far_min is not None else ""
+            tip = f"末站到店 {far:.0f} 公里过远{travel}，就近换到「{name}」（约 {near:.1f} 公里）"
             note = str(hotel.get("note") or "").strip()
             hotel["note"] = f"{note} · {tip}".strip(" ·") if note else tip
             used.discard(old)
@@ -1416,7 +1530,9 @@ class TravelAgent:
     # ------------------------------------------------------------------ #
     # 代码侧预取：进模型前把天气与景点候选查好（省掉 1-2 轮纯取数往返）
     # ------------------------------------------------------------------ #
-    PREFETCH_KEYWORDS = (("景点", 8), ("美食", 6), ("酒店", 4))
+    PREFETCH_KEYWORDS = (("景点", 8), ("美食", 8), ("酒店", 6))
+    #: 每个关键词最多带进提示词的候选条数（与预取配额同步，别在这里又砍回 6 条）
+    PREFETCH_KEEP = 8
 
     def _prefetch_results(
         self, tasks: list[tuple[str, dict[str, Any]]]
@@ -1478,7 +1594,7 @@ class TravelAgent:
             keywords.append(("博物馆", 5))
         else:
             # 雨天室内替换 / 室内占比兜底都得有真实室内候选，固定多查一组博物馆
-            keywords.append(("博物馆", 4))
+            keywords.append(("博物馆", 6))
             if c.get("slow_pace") or c.get("budget_style") == "省钱优先":
                 keywords.append(("公园", 5))
         # 用户点名的景观类型直接进候选，模型才有真实可用的点位可挑
@@ -1500,7 +1616,7 @@ class TravelAgent:
             if name == "get_weather":
                 weather = result.get("days") or []
             elif name == "search_poi":
-                pois[str(args.get("keyword"))] = (result.get("pois") or [])[:6]
+                pois[str(args.get("keyword"))] = (result.get("pois") or [])[: self.PREFETCH_KEEP]
         self.state["prefetch"] = {"weather": weather, "pois": pois}
         if self.state.get("weather_unavailable"):
             self._trace(
@@ -1832,6 +1948,7 @@ class TravelAgent:
         # 实拍图只从真实 POI 缓存里取，按地点名精确匹配；没有就留空
         self._attach_poi_photos(itinerary)
         self._annotate_cost_basis(itinerary)
+        code_changes = collect_code_changes(itinerary)
         if self.state.get("weather_unavailable"):
             for day in itinerary.get("days", []):
                 day["weather_note"] = "天气待核实"
@@ -1933,6 +2050,7 @@ class TravelAgent:
             "cache_hits": cache_hits,
             "elapsed": elapsed,
             "trace": self.state["trace_log"],
+            "code_changes": code_changes,
             "usage": self.state.get("usage", {}),
         }
         result["markdown"] = render_markdown(result)

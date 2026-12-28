@@ -114,7 +114,7 @@ LLM_RETRIES = 2
 MAX_OUTPUT_TOKENS = int(_cfg("MAX_OUTPUT_TOKENS", "8192"))
 
 # ---- 硬性流程规则 ----
-MAX_ITERATIONS = 10        # 迭代上限，禁止死循环
+MAX_ITERATIONS = 6         # 迭代上限，禁止死循环；兜底已能收尾，多跑的轮次只耗时不出稿
 
 # ---- 业务默认值（可被用户约束覆盖）----
 DAILY_HOURS = 8.0          # 早 9 到晚 6

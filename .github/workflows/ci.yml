@@ -1,0 +1,32 @@
+name: CI
+
+# 只跑离线可用的单测与自检：不读 .env、不碰真实地图/模型接口。
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      # 显式走 OSM：CI 里没有高德/腾讯密钥，也不该在流水线里打真实接口
+      MAP_PROVIDER: osm
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 单元测试
+        run: python -m unittest discover -p "test_*.py" -v
+
+      - name: 自检脚本
+        run: python selftest.py
