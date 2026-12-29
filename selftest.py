@@ -1382,6 +1382,47 @@ def test_config_secrets() -> None:
             sys.modules["streamlit"] = st_module
 
 
+def test_digest() -> None:
+    """小红书干货：页面解析 / 目的地过滤 / 抓不到时的结构化降级。"""
+    from tempfile import mkdtemp
+
+    from travel_agent import digest
+
+    html = (
+        "<script>window.__INITIAL_STATE__={\"note\":{\"noteDetailMap\":{\"n1\":{\"note\":"
+        "{\"title\":\"成都 3 天攻略\",\"desc\":\"第一天宽窄巷子\",\"imageList\":[{\"urlDefault\":\"https://img/1.jpg\"}],"
+        "\"user\":{\"nickname\":\"博主\"},\"interactInfo\":{\"likedCount\":\"1.2w\"},\"type\":\"normal\","
+        "\"pwaAddDesktopPrompt\":undefined,\"pendingNoteIds\":new Set([])}}}}}</script>"
+    )
+    state = digest._parse_state(html)
+    note = state["note"]["noteDetailMap"]["n1"]["note"] if state else {}
+    check("干货：笔记页 __INITIAL_STATE__ 可解析", note.get("title") == "成都 3 天攻略", str(state)[:80])
+    check("干货：点赞 1.2w 转成 12000", digest._to_int("1.2w") == 12000)
+    check("干货：点赞 1.2万 转成 12000", digest._to_int("1.2万") == 12000)
+
+    tokens = digest._city_tokens("成都市")
+    check("干货：成都市能拆出短地名", "成都" in tokens and digest._search_keyword("成都市") == "成都", str(tokens))
+    good = {"title": "成都 3 天 2 夜攻略", "desc": "路线与美食" * 20, "images": ["https://img/1.jpg"], "likes": 300}
+    bad = {"title": "西安 4 日游", "desc": "从成都出发去西安", "images": ["https://img/1.jpg"], "likes": 999}
+    check("干货：标题含目的地才算匹配", digest._score(good, tokens) >= 0)
+    check("干货：标题不含目的地直接淘汰", digest._score(bad, tokens) < 0)
+
+    # 搜索为空/被拦截时必须返回结构化状态，不能抛异常
+    original_dir = digest.CACHE_DIR
+    original_search = digest._search_note_ids
+    digest.CACHE_DIR = Path(mkdtemp())
+    try:
+        digest._search_note_ids = lambda session, queries: ([], {"requests": 2, "captcha": 1, "sources": []})
+        result = digest.fetch_digest("测试城", force=True)
+        check("干货：搜索被拦截时返回 blocked 而不是异常", result.get("status") == "blocked", str(result)[:80])
+        digest._search_note_ids = lambda session, queries: ([], {"requests": 2, "captcha": 0, "sources": []})
+        result = digest.fetch_digest("测试城", force=True)
+        check("干货：无结果时返回 empty 并带提示", result.get("status") == "empty" and bool(result.get("message")))
+    finally:
+        digest.CACHE_DIR = original_dir
+        digest._search_note_ids = original_search
+
+
 def main() -> int:
     install_fakes()
     tests = (
@@ -1412,6 +1453,7 @@ def main() -> int:
         test_agent_max_iterations,
         test_ui_apptest,
         test_config_secrets,
+        test_digest,
     )
     for test in tests:
         try:

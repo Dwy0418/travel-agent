@@ -21,3 +21,6 @@ tools/*
 .specstory/
 .vscode/
 *.zip
+
+# 小红书干货：抓下来的笔记图与缓存，只留本地
+xhs_cache/

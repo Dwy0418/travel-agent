@@ -23,7 +23,7 @@ from urllib.parse import quote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, digest, draft, agent, config, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -4254,6 +4254,24 @@ div[data-testid="stDownloadButton"] > button:focus-visible {
 .qy-note { font-size: 12.5px; color: #33475B; margin: 5px 0 0 0; line-height: 1.6; }
 .qy-foot { margin-top: 7px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 /* ---------- /穷游式行程卡 ---------- */
+/* ---------- 小红书干货卡 ---------- */
+div[class*="st-key-xhs_card_"] [data-testid="stImage"] img {
+    border-radius: 12px;
+}
+.xhs-link {
+    display: block;
+    text-align: center;
+    margin: 8px 0 2px;
+    padding: 8px 10px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #0F8A72 !important;
+    text-decoration: none !important;
+    background: rgba(0, 169, 143, 0.08);
+    border: 1px solid rgba(0, 169, 143, 0.35);
+    border-radius: 10px;
+}
+.xhs-link:hover { background: rgba(0, 169, 143, 0.16); }
 __BG_LAYER_CSS__
 </style>
 """
@@ -9694,6 +9712,135 @@ def _render_export_hub(result, c, days):
             st.caption('这份行程里的地点还没有坐标，暂时画不出路线图。')
 
 
+# ---------------------------------------------------------------------------
+# 小红书干货：真实博主笔记 + 原图，点击后才抓，拖慢不了行程首屏
+# ---------------------------------------------------------------------------
+_DIGEST_LIMIT = 3
+
+
+def _digest_image(path: str) -> None:
+    """本地缓存图直接按文件渲染；新版用 width，老版退 use_container_width。"""
+    if not Path(str(path)).exists():
+        st.caption("配图缓存已失效，可点「重新抓取」重新下载。")
+        return
+    try:
+        st.image(path, width="stretch")
+    except TypeError:
+        st.image(path, use_container_width=True)
+
+
+def _digest_link(label: str, url: str) -> None:
+    """原笔记外链：用统一样式的 <a>，避免 link_button 的默认对比度问题。"""
+    st.markdown(
+        f"<a class='xhs-link' href='{escape(url, quote=True)}' target='_blank' "
+        f"rel='noopener noreferrer'>{escape(label)}</a>",
+        unsafe_allow_html=True,
+    )
+
+
+def _digest_status_line(data: dict[str, Any]) -> None:
+    stats = data.get("stats") or {}
+    parts = [
+        f"来源：{data.get('source') or '小红书'}",
+        f"候选 {int(stats.get('candidates') or 0)} 篇",
+        f"入选 {len(data.get('items') or [])} 篇",
+        f"耗时 {stats.get('elapsed') or 0}s",
+    ]
+    if stats.get("stale"):
+        parts.append("旧缓存")
+    elif stats.get("cached"):
+        parts.append("缓存命中")
+    st.caption("｜".join(parts) + f"｜抓取于 {data.get('fetched_at') or '-'}")
+
+
+def _digest_card(item: dict[str, Any]) -> None:
+    with st.container(border=True, key=f"xhs_card_{item.get('id')}"):
+        images = item.get("images") or []
+        cover = item.get("cover") or (images[0] if images else None)
+        if cover:
+            _digest_image(cover)
+        st.markdown(f"**{escape(str(item.get('title') or ''))}**")
+        st.caption(
+            f"@{escape(str(item.get('author') or '小红书博主'))}"
+            f" · ❤️ {int(item.get('likes') or 0):,}"
+            f" · 共 {int(item.get('image_count') or len(images))} 图"
+            f"（本地缓存 {len(images)} 张）"
+        )
+        excerpt = str(item.get("excerpt") or "").strip()
+        if excerpt:
+            st.write(excerpt)
+        _digest_link("打开原笔记 ↗", str(item.get("url") or ""))
+
+
+def _render_digest_body(city: str) -> None:
+    key = f"_xhs_digest::{city}"
+    data = st.session_state.get(key)
+    if not data:
+        cols = st.columns([3, 1])
+        with cols[0]:
+            st.caption(
+                "内容来自小红书公开笔记（非 AI 生成）：抓取博主正文摘要 + 原笔记配图。"
+                "点按钮才抓，不影响行程首屏加载。"
+            )
+        with cols[1]:
+            if full_width_button("📥 加载干货", key=f"xhs_load::{city}"):
+                with st.spinner("正在搜索小红书笔记并下载配图…"):
+                    st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT)
+                st.rerun()
+        return
+
+    status = data.get("status")
+    message = str(data.get("message") or "")
+    if status == "ok":
+        _digest_status_line(data)
+    elif status == "blocked":
+        st.warning(
+            f"{message}\n\n降级方案：① 过几分钟再点「重新抓取」；"
+            "② 在进程环境设置 XHS_COOKIE（只在内存里用，不写仓库/不落盘）后重试。"
+        )
+    elif status == "empty":
+        st.info(f"{message}\n\n这次不展示空板块，可以稍后重试或换个城市写法。")
+    else:
+        st.warning(f"{message} 可稍后点「重新抓取」。")
+
+    items = data.get("items") or []
+    stats = data.get("stats") or {}
+    if status == "ok" and len(items) < 2 and int(stats.get("candidates") or 0) >= 5:
+        st.info("本次候选笔记里只有这一篇同时满足「目的地 + 攻略/避坑 + 带图」，不硬凑；可点「重新抓取」再试。")
+    if items:
+        columns = st.columns(2)
+        for index, item in enumerate(items):
+            with columns[index % 2]:
+                _digest_card(item)
+        st.caption(
+            "内容与图片版权归原作者，仅做摘要展示；配图已下载到本地 xhs_cache/ 目录后按文件引用，"
+            "不直接外链图床。"
+        )
+
+    if full_width_button("🔄 重新抓取", key=f"xhs_refresh::{city}"):
+        with st.spinner("正在重新抓取小红书笔记…"):
+            st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT, force=True)
+        st.rerun()
+
+
+def _digest_fragment(city: str) -> None:
+    _render_digest_body(city)
+
+
+if hasattr(st, "fragment"):
+    # 只重跑这一块：点「加载干货」不会把整页行程重新渲染一遍
+    _digest_fragment = st.fragment(_digest_fragment)
+
+
+def render_digest_block(result: dict[str, Any]) -> None:
+    """结果页「小红书干货」：只在用户点按钮时才发网络请求。"""
+    city = str((result.get("constraints") or {}).get("city") or "").strip()
+    if not city:
+        return
+    st.subheader("📕 小红书干货")
+    _digest_fragment(city)
+
+
 def show_result(result: dict[str, Any]) -> None:
     c = result["constraints"]
     itinerary = result["itinerary"]
@@ -9819,6 +9966,7 @@ def show_result(result: dict[str, Any]) -> None:
     with st.expander("按天查看费用和备注"):
         render_itinerary_table(days)
     _render_export_hub(result,c,days)
+    render_digest_block(result)
 
     if days:
         st.subheader("每日详情")
