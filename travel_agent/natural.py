@@ -56,6 +56,24 @@ _HARD_RULES = [
 _FOOD_WORDS = ("烤鸭", "火锅", "烧烤", "螺蛳粉", "小吃", "早茶", "海鲜", "牛肉面", "羊肉泡馍", "小笼包")
 _STYLE_WORDS = ("园林", "博物馆", "古镇", "寺庙", "胡同", "夜景", "海边", "雪山", "草原")
 
+#: 单字 / 短关键词会嵌在别的名词里（「熊猫基地」的猫、「热狗」的狗、「娃娃菜」的娃），
+#: 直接 in 判断会把「宠物友好」「带小孩」这类硬需求凭空注入。匹配前先按等长空格剔除，
+#: 索引保持不变，_negated 的「前 4 个字是否定词」判断依然成立。
+_FALSE_FRIENDS = {
+    "猫": ("熊猫", "猫咖", "猫耳朵", "猫耳面"),
+    "狗": ("热狗", "狗不理", "狗肉", "狗牯脑", "狗尾巴草"),
+    "娃": ("娃娃菜", "洋娃娃", "娃娃机"),
+}
+
+
+def _defuse(text: str) -> str:
+    """把容易误伤的关键词替换成等长空格，避免「熊猫」被判成带宠物。"""
+    out = text
+    for words in _FALSE_FRIENDS.values():
+        for word in words:
+            out = out.replace(word, " " * len(word))
+    return out
+
 _PEOPLE_VAGUE = (
     "一家人", "全家", "一家子", "一家老小", "几口人", "几个人", "几个朋友",
     "朋友几个", "我们一家", "带家人", "带上家人", "家人一起", "带老人",
@@ -195,7 +213,7 @@ def _picked(raw: str, rules) -> list[str]:
 
 
 def extract_companions(text: str) -> list[str]:
-    raw = str(text or "")
+    raw = _defuse(str(text or ""))
     out: list[str] = []
     for keys, label, _ in _COMPANION_RULES:
         if any(k in raw for k in keys) and label not in out:
@@ -204,11 +222,11 @@ def extract_companions(text: str) -> list[str]:
 
 
 def extract_preferences(text: str) -> list[str]:
-    return _picked(str(text or ""), _PREF_RULES)
+    return _picked(_defuse(str(text or "")), _PREF_RULES)
 
 
 def extract_avoid(text: str) -> list[str]:
-    raw = str(text or "")
+    raw = _defuse(str(text or ""))
     out: list[str] = []
     for keys, label in _AVOID_RULES:
         if any(k in raw for k in keys) and label not in out:
@@ -217,7 +235,7 @@ def extract_avoid(text: str) -> list[str]:
 
 
 def extract_hard(text: str) -> list[str]:
-    raw = str(text or "")
+    raw = _defuse(str(text or ""))
     out: list[str] = []
     for keys, label in _HARD_RULES:
         if any(k in raw for k in keys) and label not in out:
