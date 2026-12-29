@@ -139,7 +139,14 @@ def is_indoor(item: dict[str, Any]) -> bool:
     if item.get("indoor") is False:
         return False
     name = f"{item.get('name', '')}{item.get('note', '')}"
+    if any(term in str(item.get("type", "")).lower() for term in ("museum", "gallery", "theatre")):
+        return True
     return any(word in name for word in INDOOR_KEYWORDS)
+
+
+def required_place(item: dict[str, Any], constraints: dict[str, Any]) -> bool:
+    name = str(item.get("name") or "").strip()
+    return bool(item.get("reserved") or (name and name in str(constraints.get("must_do") or "")))
 
 
 TIME_RANGE = re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})\s*[-~～至到]\s*(\d{1,2})\s*[:：]\s*(\d{2})")
@@ -168,6 +175,24 @@ def opening_window(text: str) -> tuple[int, int] | None:
 
 
 def closed_weekdays(text: str) -> list[int]:
+    # OSM 的常见周营业表，如 Mo-We,Fr,Sa 14:00-17:30。复杂/部分规则不推断闭馆日。
+    if text:
+        codes = ("Mo", "Tu", "We", "Th", "Fr", "Sa", "Su")
+        code = r"(?:Mo|Tu|We|Th|Fr|Sa|Su)"
+        span = rf"{code}(?:-{code})?"
+        period = r"\d\d:\d\d-\d\d:\d\d"
+        rule = rf"({span}(?:,{span})*)\s+({period}(?:,{period})*|off)"
+        schedule = re.sub(r"\b[A-Z][a-z]{2} \d{1,2} off;\s*", "", text.strip())
+        if re.fullmatch(rf"{rule}(?:\s*[,;]\s*{rule})*", schedule):
+            opened, closed = set(), set()
+            for days, hours in re.findall(rule, schedule):
+                for part in days.split(","):
+                    first, last = codes.index(part[:2]), codes.index(part[-2:])
+                    target = closed if hours == "off" else opened
+                    target.update((first + i) % 7 for i in range((last - first) % 7 + 1))
+            if opened:
+                closed.update(set(range(7)) - opened)
+            return sorted(closed)
     if not text or not any(word in text for word in CLOSED_WORDS):
         return []
     if re.search(r"周一\s*[至到\-~]\s*周日", text) and not any(
@@ -238,7 +263,7 @@ def _free_slot(items: list[dict[str, Any]], minutes: int,
             busy.append((start, end))
     busy.sort()
     last_end = max((end for _, end in busy), default=DAY_OPEN_MIN)
-    candidates = (max(last_end, prefer[0]), prefer[0], prefer[1], 12 * 60, 18 * 60, DAY_OPEN_MIN)
+    candidates = (prefer[0], prefer[1], max(last_end, prefer[0]), 12 * 60, 18 * 60, DAY_OPEN_MIN)
     for start in candidates:
         end = start + minutes
         if end > 23 * 60 + 30:
@@ -249,24 +274,20 @@ def _free_slot(items: list[dict[str, Any]], minutes: int,
 
 
 def autofix_costs(itinerary: dict[str, Any], constraints: dict[str, Any]) -> list[str]:
-    """代码兜底补全花费明细：模型反复漏写的住宿费、餐费直接按用户消费档次估算补上。
-
-    只补「漏写」的金额（标 estimated + auto_fixed），不改景点、不改顺序、不编造店名；
-    补完 validator 的「住宿花费 / 餐饮花费 / 正餐标免费」三类检查就能直接通过。
-    """
+    """兼容显式指定开支标准的旧调用方。正式行程由 pricing.apply 按真实门店计价。"""
     fixes: list[str] = []
     days = itinerary.get("days") or []
     total_days = len(days)
     people = max(1, int(_to_positive(constraints.get("people"), 1)))
     rooms = max(1, int(_to_positive(constraints.get("rooms"), 1)))
-    hotel_night = _to_positive(constraints.get("hotel_per_night"), 300.0)
-    food_day = _to_positive(constraints.get("food_per_person_per_day"), 150.0)
+    hotel_night = _to_positive(constraints.get("hotel_per_night"), 0.0)
+    food_day = _to_positive(constraints.get("food_per_person_per_day"), 0.0)
     per_meal = round(food_day * people / 2, 1)
     for idx, day in enumerate(days):
         items = day.setdefault("items", [])
         label = f"第 {idx + 1} 天"
-        if idx < total_days - 1 and not any(
-            str(it.get("type") or "") == "hotel" and _item_cost(it) > 0 for it in items
+        if hotel_night and idx < total_days - 1 and not any(
+            str(it.get("type") or "") == "hotel" and (_item_cost(it) > 0 or it.get("priced_by_agent")) for it in items
         ):
             amount = round(hotel_night * rooms, 1)
             hotel = next((it for it in items if str(it.get("type") or "") == "hotel"), None)
@@ -286,6 +307,8 @@ def autofix_costs(itinerary: dict[str, Any], constraints: dict[str, Any]) -> lis
                 hotel["auto_fixed"] = True
                 hotel["note"] = (str(hotel.get("note") or "") + " · 房费按消费档次估算").strip(" ·")
                 fixes.append(f"{label}住宿缺房费，已按消费档次补估算 ¥{amount:g}")
+        if not food_day or any(it.get("priced_by_agent") for it in items):
+            continue
         meals = [it for it in items if str(it.get("type") or "") in ("food", "meal")]
         for meal in meals:
             text = f"{meal.get('name') or ''} {meal.get('note') or ''}"
@@ -441,7 +464,7 @@ def autofix_hours(itinerary: dict[str, Any]) -> int:
     return fixed
 
 
-def autofix_duplicates(itinerary: dict[str, Any]) -> int:
+def autofix_duplicates(itinerary: dict[str, Any], constraints=None) -> int:
     """同一景点被排进多天时删掉后面重复的那条（仅当该天删完还剩至少 1 个景点）。"""
     seen: set[str] = set()
     removed = 0
@@ -455,7 +478,7 @@ def autofix_duplicates(itinerary: dict[str, Any]) -> int:
             if name not in seen:
                 seen.add(name)
                 continue
-            if len(attrs) > 1:
+            if len(attrs) > 1 and not required_place(item, constraints or {}):
                 items.remove(item)
                 attrs.remove(item)
                 removed += 1
@@ -615,7 +638,7 @@ def validate(
             name = item.get("name") or "未命名项"
             start, end = parse_hm(item.get("start")), parse_hm(item.get("end"))
             if start is None or end is None:
-                if item.get("auto_fixed"):
+                if item.get("auto_fixed") and item.get("type") == "transport":
                     continue  # 代码兜底补的估算条目（如车费）不要求时间，也不参与排序
                 issues.append(f"{label}「{name}」的时间不是「时:分」格式，请修正")
                 continue
@@ -716,7 +739,7 @@ def validate(
         for item in attractions:
             name = item.get("name") or ""
             text = f"{name} {item.get('open_time') or ''} {item.get('note') or ''}"
-            closed = closed_weekdays(text)
+            closed = closed_weekdays(item.get("open_time") or "") or closed_weekdays(text)
             if closed and current and current.weekday() in closed:
                 issues.append(
                     f"{label}（{current} {weekday_cn(current)}）安排了「{name}」，但该景点 "
@@ -778,21 +801,20 @@ def validate(
         for item in attractions:
             seen.setdefault(item.get("name") or "", []).append(label)
 
-    # 花费明细必须完整：每天要有正餐花费，过夜要有住宿花费；
-    # 否则逐项累加出来的总价会被人为压低，预算判断就失真了。
+    # 检查餐食和住宿安排；已查询但缺价的项目由预算明细单独列出。
     if days:
         total_days = len(days)
         for idx, day in enumerate(days):
             label = f"第 {idx + 1} 天"
             items = day.get("items") or []
             if not any(
-                str(item.get("type") or "") in ("food", "meal") and _item_cost(item) > 0
+                str(item.get("type") or "") in ("food", "meal") and (_item_cost(item) > 0 or item.get("price_pending"))
                 for item in items
             ):
                 issues.append(f"{label}没有任何餐饮花费，请补一条带 cost 的正餐（再便宜也要写实际金额）")
             elif constraints.get("complete_meals"):
                 meals = [item for item in items
-                         if str(item.get("type") or "") in ("food", "meal") and _item_cost(item) > 0]
+                         if str(item.get("type") or "") in ("food", "meal") and (_item_cost(item) > 0 or item.get("price_pending"))]
                 lunch = any((start := parse_hm(item.get("start"))) is not None
                             and 11 * 60 <= start <= 14 * 60 + 30 for item in meals)
                 dinner = any((start := parse_hm(item.get("start"))) is not None
@@ -800,7 +822,7 @@ def validate(
                 if not lunch or not dinner:
                     issues.append(f"{label}缺少午餐或晚餐；请分别安排 11:00-14:30 的午餐与 16:00 后的晚餐，写明真实餐厅和花费")
             if idx < total_days - 1 and not any(
-                str(item.get("type") or "") == "hotel" and _item_cost(item) > 0 for item in items
+                str(item.get("type") or "") == "hotel" and (_item_cost(item) > 0 or item.get("price_pending")) for item in items
             ):
                 issues.append(f"{label}需要过夜却没有住宿花费，请补一条带 cost 的住宿")
             paid_entry = False
@@ -822,7 +844,7 @@ def validate(
                         "不要写待定 / 自理 / 特色餐厅这类空泛名称"
                     )
                 if kind == "transport":
-                    if _item_cost(item) > 0:
+                    if _item_cost(item) > 0 or item.get("price_pending"):
                         paid_entry = True
                     elif any(word in text for word in PAID_TRANSPORT_WORDS):
                         zero_cost_paid = True
@@ -830,6 +852,7 @@ def validate(
                 if (
                     kind in ("food", "meal")
                     and _item_cost(item) <= 0
+                    and not item.get("price_pending")
                     and not any(word in text for word in FREE_MEAL_WORDS)
                 ):
                     issues.append(
@@ -855,6 +878,11 @@ def validate(
     all_attrs = [
         item for day in days for item in (day.get("items") or []) if item.get("type") == "attraction"
     ]
+    for required in re.split(r"[、，,；;\n]+", str(constraints.get("must_do") or "")):
+        required = re.sub(r"^(?:一定要去|必须去|必去|想去|去|参观|游览)", "", required.strip())
+        if required and not any(word in required for word in ("吃", "住", "看", "体验", "尝", "拍", "玩", "逛")):
+            if not any(required in str(it.get("name") or "") for day in days for it in day.get("items", [])):
+                issues.append(f"未安排用户指定的必去地点「{required}」")
     if constraints.get("no_mountain"):
         for item in all_attrs:
             text = f"{item.get('name') or ''} {item.get('note') or ''}"
@@ -885,7 +913,7 @@ def validate(
             for item in (day.get("items") or [])
             if item.get("type") in ("food", "meal")
         ]
-        meal_text = " ".join(f"{item.get('name') or ''} {item.get('note') or ''}" for item in meals)
+        meal_text = " ".join(f"{item.get('name') or ''} {item.get('cuisine') or ''} {item.get('note') or ''}" for item in meals)
         missing = [word for word in constraints["foods"] if word not in meal_text]
         if missing:
             issues.append(
@@ -908,14 +936,7 @@ def validate(
             issues.append(f"「{name}」在行程中出现 {len(labels)} 次（{'、'.join(labels)}），请删除重复项")
 
     # 预算校验（纯代码计算）
-    budget_result = tools.estimate_budget(
-        itinerary,
-        days=int(constraints.get("days") or len(days)),
-        people=int(constraints.get("people") or 1),
-        rooms=constraints.get("rooms"),
-        food_per_person_per_day=constraints.get("food_per_person_per_day"),
-        hotel_per_night=constraints.get("hotel_per_night"),
-    )
+    budget_result = tools.summarize_cost(itinerary)
     budget = constraints.get("budget")
     if budget and budget_result.get("success"):
         total = budget_result["total"] + max(0.0, extra_transport)

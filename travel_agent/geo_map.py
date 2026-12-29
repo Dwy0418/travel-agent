@@ -5,6 +5,7 @@ places and walking/driving routes. Coordinates are WGS-84 (lon, lat).
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 BASE = "https://api.geoapify.com"
@@ -50,31 +51,73 @@ def geocode(place_name: str, key: str, fetch: Fetch) -> dict[str, Any]:
 
 def _categories(keyword: str) -> str:
     return {
-        "美食": "catering.restaurant,catering.cafe",
+        "美食": "catering.restaurant",
         "酒店": "accommodation.hotel,accommodation.guest_house,accommodation.hostel",
         "公园": "leisure.park",
         "博物馆": "entertainment.museum",
         "景点": "tourism.sights,entertainment.culture,heritage",
-    }.get(keyword, "tourism.sights,entertainment.culture,catering.restaurant")
+    }.get(keyword, "tourism.sights,entertainment.culture,heritage")
+
+
+def named_sight(keyword: str) -> bool:
+    return bool(re.fullmatch(r"[\u4e00-\u9fff]{2,16}(?:基地|遗址|博物馆|博物院|公园|古镇|乐园|纪念馆|动物园)", keyword))
+
+
+def matches_sight(keyword: str, poi: dict[str, Any]) -> bool:
+    title = _text(poi.get("name"))
+    category = _text(poi.get("type")).lower()
+    if any(w in title + category for w in ("公交", "地铁", "停车", "交通设施", "public_transport",
+                                            "餐厅", "酒店", "住宿", "restaurant", "accommodation")):
+        return False
+    return keyword in title or (keyword[:-2] in title and title.endswith(keyword[-2:]))
+
+
+def visitor_candidate(poi: dict[str, Any]) -> bool:
+    """普通游客的候选仅保留非内部场所，排除同名站点和校内设施。"""
+    if _text(poi.get("access")).lower() in {"private", "no", "permit", "employees", "members"}:
+        return False
+    name = _text(poi.get("name"))
+    kind = _text(poi.get("type")).lower()
+    # AP-HP 只在不同医院举办临展，没有可常年参观的固定馆址。
+    # https://www.aphp.fr/musee-de-lap-hp
+    if re.match(r"^https?://(?:www\.)?aphp\.fr/musee(?:-de-lap-hp)?/?(?:[?#].*)?$",
+                _text(poi.get("website")), re.I):
+        return False
+    if _text(poi.get("open_time")).lower() in ("off", "closed", "暂停开放", "永久关闭"):
+        return False
+    if any(w in kind for w in ("public_transport", "交通设施", "education.school", "education.kindergarten")):
+        return False
+    return not re.search(r"(?:小学|中学|高中|幼儿园|校史馆|校史博物馆|职工食堂|员工餐厅|学生食堂|校内食堂|"
+                         r"(?:大学|学院).*食堂|公交站|地铁站|停车场)$|(?:小学|中学|高中).*食堂|"
+                         r"\b(?:high school|middle school|primary school|school cafeteria)\b", name, re.I)
 
 
 def search_poi(city: str, keyword: str, count: int, key: str, fetch: Fetch,
                center: tuple[float, float] | None = None) -> dict[str, Any]:
     try:
+        country = ""
         if center is None:
             geo = geocode(city, key, fetch)
             if not geo.get("success"):
                 return geo
             center = (float(geo["lng"]), float(geo["lat"]))
+            country = geo.get("country", "")
         lon, lat = center
         limit = max(1, min(int(count or 5), 10))
-        data = fetch(f"{BASE}/v2/places", {
-            "categories": _categories(keyword),
-            "filter": f"circle:{lon},{lat},20000",
-            "bias": f"proximity:{lon},{lat}",
-            "limit": limit,
-            "apiKey": key,
-        })
+        named = named_sight(keyword)
+        if named:
+            data = fetch(f"{BASE}/v1/geocode/search", {
+                "text": f"{city} {keyword}", "lang": "zh", "limit": 8,
+                "filter": f"circle:{lon},{lat},80000", "apiKey": key,
+            })
+        else:
+            data = fetch(f"{BASE}/v2/places", {
+                "categories": _categories(keyword),
+                "filter": f"circle:{lon},{lat},20000",
+                "bias": f"proximity:{lon},{lat}",
+                "limit": min(30, limit * 3),
+                "apiKey": key,
+            })
         pois: list[dict[str, Any]] = []
         for feature in data.get("features") or []:
             if not isinstance(feature, dict):
@@ -82,14 +125,41 @@ def search_poi(city: str, keyword: str, count: int, key: str, fetch: Fetch,
             props = feature.get("properties") or {}
             point = _point(props, feature.get("geometry"))
             name = _text(props.get("name"))
-            if point is None or not name:
+            if point is None or not name or any(p["name"] == name for p in pois):
+                continue
+            if named:
+                category = _text(props.get("category"))
+                if not category.startswith(("entertainment.", "tourism.", "leisure.", "heritage.", "building.cultural")):
+                    continue
+                if keyword not in name and not (keyword[:-2] in name and name.endswith(keyword[-2:])):
+                    continue
+            if country and props.get("country") and props["country"] != country:
+                continue
+            if city.endswith("市") and props.get("country_code") not in (None, "cn"):
+                continue
+            if keyword == "博物馆" and "旧址" in name:
+                continue
+            raw = (props.get("datasource") or {}).get("raw") or {}
+            if not visitor_candidate({"name": name, "type": props.get("categories") or props.get("category"),
+                                      "access": raw.get("access")}):
                 continue
             pois.append({
                 "name": name, "address": _text(props.get("formatted")),
                 "lng": point[0], "lat": point[1], "tel": _text(props.get("contact")),
-                "open_time": _text(props.get("opening_hours")), "cost": None,
-                "type": _text(props.get("categories")), "photos": [],
+                "open_time": _text(props.get("opening_hours") or raw.get("opening_hours")), "cost": None,
+                "type": _text(props.get("categories") or props.get("category")), "photos": [],
+                "indoor": True if keyword == "博物馆" else None,
+                "cuisine": _text(props.get("cuisine")),
+                "place_id": _text(props.get("place_id")),
+                "fee": _text(raw.get("fee")), "charge": _text(raw.get("charge")),
+                "menu": _text(raw.get("website:menu") or raw.get("contact:menu")),
+                "website": _text(props.get("website") or raw.get("website") or raw.get("contact:website")),
+                "wikidata": _text(raw.get("wikidata")),
+                "name_en": _text(raw.get("name:en")),
+                "price_source": "Geoapify / OpenStreetMap",
             })
+            if len(pois) == limit:
+                break
         if not pois:
             return {"success": False, "error": "Geoapify 没有找到地点"}
         return {"success": True, "city": city, "keyword": keyword,
@@ -113,6 +183,8 @@ def plan_route(origin_lng: float, origin_lat: float, dest_lng: float, dest_lat: 
             raise ValueError("没有可用路径")
         distance = float(result.get("distance"))
         duration = float(result.get("time"))
+        if distance <= 0 or duration <= 0:
+            raise ValueError("路线长度或用时无效")
         cost = 0.0 if mode == "walking" else round(max(10.0, distance / 1000 * 2.5), 1)
         return {"success": True, "mode": mode, "distance_m": round(distance),
                 "duration_sec": round(duration), "cost_yuan": cost,

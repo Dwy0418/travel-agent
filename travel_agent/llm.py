@@ -15,6 +15,29 @@ class LLMError(RuntimeError):
     """连接、鉴权、额度或响应格式异常。"""
 
 
+class LLMUnavailable(LLMError):
+    """服务暂不可用或未返回有效消息，规划器可改用已查到的地图候选。"""
+
+
+def _usable_message(message: Any) -> bool:
+    """接受文字回复，也接受正文为空的工具调用。"""
+    if not isinstance(message, dict):
+        return False
+    calls = message.get("tool_calls")
+    if not calls:
+        text = message.get("content")
+        return isinstance(text, str) and bool(text.strip())
+    if not isinstance(calls, list):
+        return False
+    for call in calls:
+        function = call.get("function") if isinstance(call, dict) else None
+        if not isinstance(function, dict) or not isinstance(function.get("name"), str):
+            return False
+        if not function["name"].strip() or not isinstance(function.get("arguments"), (str, dict)):
+            return False
+    return True
+
+
 def chat(
     messages: list[dict[str, Any]],
     tools=None,
@@ -46,8 +69,16 @@ def chat(
             resp = requests.post(base_url.rstrip("/") + "/chat/completions", json=payload,
                                  timeout=(8, config.LLM_TIMEOUT), allow_redirects=False,
                                  headers=headers)
+        except requests.Timeout:
+            # 一次读超时已耗尽本轮等待时间，直接交给规划器处理。
+            raise LLMUnavailable(f"{label}请求超时。") from None
+        except (requests.exceptions.InvalidURL, requests.exceptions.InvalidHeader,
+                requests.exceptions.InvalidJSONError, requests.exceptions.InvalidSchema,
+                requests.exceptions.MissingSchema):
+            raise LLMError(f"{label}请求参数无效，请检查配置。") from None
         except requests.RequestException:
-            failure = f"{label}请求超时或网络不可用，请检查连接后重试。"
+            # 读取响应体超时也可能由 requests 包装为 ConnectionError。
+            raise LLMUnavailable(f"{label}网络不可用，请检查连接。") from None
         else:
             code = resp.status_code
             try:
@@ -61,6 +92,8 @@ def chat(
                 raise LLMError(f"{label}鉴权失败，请检查密钥和模型权限。")
             if code == 402:
                 raise LLMError(f"{label}可用额度不足。")
+            if code == 408:
+                raise LLMUnavailable(f"{label}请求超时。")
             if code == 429:
                 failure = f"{label}请求受限或额度用尽。"
             elif code >= 500:
@@ -70,8 +103,8 @@ def chat(
             else:
                 choices = data.get("choices")
                 first = choices[0] if isinstance(choices, list) and choices else None
-                if not isinstance(first, dict) or not isinstance(first.get("message"), dict):
-                    raise LLMError(f"{label}没有返回可用内容，请重试。")
+                if not isinstance(first, dict) or not _usable_message(first.get("message")):
+                    raise LLMUnavailable(f"{label}没有返回可用内容，请重试。")
                 usage = data.get("usage")
                 return first["message"], {
                     **(usage if isinstance(usage, dict) else {}),
@@ -81,4 +114,4 @@ def chat(
                 }
         if attempt < config.LLM_RETRIES:
             time.sleep(2**attempt)
-    raise LLMError(failure)
+    raise LLMUnavailable(failure)

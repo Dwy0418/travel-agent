@@ -33,6 +33,8 @@ def squeeze(result: dict[str, Any]) -> int:
     changed = 0
     for _day_index, _day, item in tools.iter_cost_items(itinerary):
         kind = str(item.get("budget_item") or item.get("type") or "").strip().lower()
+        if item.get("priced_by_agent"):
+            continue
         if kind == "hotel":
             item["cost"] = round(ECON_HOTEL_PER_PERSON_NIGHT * people, 1)
         elif kind in ("food", "meal"):

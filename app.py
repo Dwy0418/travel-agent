@@ -23,7 +23,7 @@ from urllib.parse import quote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, now as nowmod, pdf_export, profile, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, draft, agent, config, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -8626,7 +8626,10 @@ def _nav_anchor(item: dict[str, Any]) -> str:
     if lng is None or lat is None:
         return ""
     name = quote(str(item.get("name") or ""))
-    href = f"https://uri.amap.com/marker?position={lng},{lat}&name={name}"
+    if item.get("coordinate_system") == "WGS-84":
+        href = f"https://www.openstreetmap.org/?mlat={lat}&amp;mlon={lng}#map=17/{lat}/{lng}"
+    else:
+        href = f"https://uri.amap.com/marker?position={lng},{lat}&name={name}"
     return f"<a class='tl-nav' target='_blank' rel='noopener' href='{href}'>📍 导航</a>"
 
 
@@ -8683,6 +8686,14 @@ def _transport_only(item: dict[str, Any]) -> str:
     return " · ".join(bits)
 
 
+def _price_link(item: dict[str, Any]) -> str:
+    url = official.safe_url(item.get("price_url") or item.get("menu_url") or item.get("venue_url"))
+    if not url:
+        return ""
+    title = "酒店详情" if item.get("type") == "hotel" else "官网价格" if item.get("price_url") else "店家菜单" if item.get("menu_url") else "查看官网"
+    return f' · <a href="{escape(url)}" target="_blank" rel="noopener noreferrer">{title}</a>'
+
+
 def _node_html(item: dict[str, Any]) -> str:
     """单个行程节点：时间 -> 地点 -> 交通 -> 提示 -> 导航。"""
     kind = str(item.get("type") or "attraction")
@@ -8694,8 +8705,8 @@ def _node_html(item: dict[str, Any]) -> str:
     time_txt = f"{start} – {end}" if start and end else (start or end or "时间待定")
     title = f"{icon} {label}：{name}" if label else f"{icon} {name}"
 
-    note = escape(str(item.get("note") or ""))
-    note_html = f"<div class='nd-note'>💡 {note}</div>" if note else ""
+    note = escape(" · ".join(str(item[k]) for k in ("address", "note") if item.get(k)))
+    note_html = f"<div class='nd-note'>💡 {note}{_price_link(item)}</div>" if note else ""
     open_time = str(item.get("open_time") or "")
     open_html = f"<div class='nd-line'>🕘 开放时间 {escape(open_time)}</div>" if open_time else ""
 
@@ -8815,8 +8826,8 @@ def _qy_stop_html(item: dict[str, Any]) -> str:
     )
     booking = timeline.booking_flags(item)
     booking_html = ("<span class='qy-open'>\U0001f39f " + escape(booking) + "</span>") if booking else ""
-    note = escape(str(item.get("note") or ""))
-    note_html = ("<div class='qy-note'>" + note + "</div>") if note else ""
+    note = escape(" · ".join(str(item[k]) for k in ("address", "note") if item.get(k)))
+    note_html = ("<div class='qy-note'>" + note + _price_link(item) + "</div>") if note else ""
     open_time = str(item.get("open_time") or "")
     open_html = (
         "<span class='qy-open'>\U0001f552 " + escape(open_time) + "</span>"
@@ -9123,6 +9134,8 @@ def render_budget(budget: dict[str, Any], cap: float) -> None:
 
     if ratio > 1:
         hint = f"已超出预算 ¥{total - cap:,.0f}，建议调整住宿或餐饮标准"
+    elif budget.get("unknown_items"):
+        hint = f"小计未含 {len(budget['unknown_items'])} 项待报价费用，暂无法判断预算余量"
     else:
         hint = f"还剩 ¥{left:,.0f} 可以自由支配"
 
@@ -9159,11 +9172,12 @@ def render_budget(budget: dict[str, Any], cap: float) -> None:
     if estimated:
         notes.append(f"估算价 {len(estimated)} 项（{'、'.join(estimated[:3])}{' 等' if len(estimated) > 3 else ''}）")
     if verify:
-        notes.append(f"待核实 {len(verify)} 项（{'、'.join(verify[:3])}{' 等' if len(verify) > 3 else ''}）")
+        notes.append(f"已计入但待核实 {len(verify)} 项（{'、'.join(verify[:3])}{' 等' if len(verify) > 3 else ''}）")
     if unknown:
         notes.append(f"价格未知、未计入 {len(unknown)} 项（{'、'.join(unknown[:3])}{' 等' if len(unknown) > 3 else ''}）")
     if notes:
-        st.caption(f"以上 ¥{total:,.0f} 是已知部分：" + "；".join(notes) + "。价格未知时不能承诺不超预算。")
+        label = "已计价小计" if unknown else "预计合计"
+        st.caption(f"{label} ¥{total:,.0f}，" + "；".join(notes) + "。实际金额可能变化。")
 
 
 def render_ai_bubble(itinerary: dict[str, Any], c: dict[str, Any]) -> None:
@@ -9178,7 +9192,7 @@ def render_ai_bubble(itinerary: dict[str, Any], c: dict[str, Any]) -> None:
         reasons.append("同行有" + "、".join(str(x) for x in companions))
     if prefs:
         reasons.append(f"也记下了您偏好「{prefs}」")
-    tail = "，所以节奏安排得比较宽松" if reasons else "，节奏与花费都帮您算好了"
+    tail = "，所以节奏安排得比较宽松" if reasons else "，已查到的花费和待确认的项目都列在明细里"
 
     if summary:
         text = f"为您规划了这条 {city} 线路。{summary}"
@@ -9319,7 +9333,7 @@ def _table_rows(days: list[dict[str, Any]]) -> str:
                 cost_txt = f"¥{cost:g}（估）"
             else:
                 cost_txt = f"¥{cost:g}" if cost else ("待核实" if unknown_price or item.get("draft_price") else "免费")
-            note = str(item.get("note") or "").strip()
+            note = " · ".join(str(item[k]) for k in ("address", "note") if item.get(k))
             parts.append(
                 "<tr>"
                 f"<td class='itn-time'>{escape(time_txt)}</td>"
@@ -9511,7 +9525,7 @@ def build_itinerary_ics(result):
             kind = str(item.get('type') or 'attraction')
             label = TYPE_LABEL.get(kind, '')
             title = (label + '：' + name) if label else name
-            desc = []
+            desc = [str(item["address"])] if item.get("address") else []
             note = str(item.get('note') or '').strip()
             if note:
                 desc.append(note)
@@ -9718,8 +9732,9 @@ def show_result(result: dict[str, Any]) -> None:
         if c.get("hotel_requirements"):
             st.caption(f"住宿要求：{c['hotel_requirements']}。设施与房型未取得可靠信息时，请预订前向酒店确认。")
     overseas_src = config.is_overseas(str(c.get("city") or "")) or config.is_overseas(str(c.get("origin") or ""))
-    if (config.map_provider() in ("osm", "geoapify") or overseas_src) and not result.get("example") and not result.get("draft"):
-        source = "Geoapify + © OpenStreetMap contributors" if config.map_provider() == "geoapify" and not overseas_src else "© OpenStreetMap contributors"
+    sources = result.get("map_sources") or (["osm"] if overseas_src else [config.map_provider()])
+    if ("osm" in sources or "geoapify" in sources) and not result.get("example") and not result.get("draft"):
+        source = "Geoapify + © OpenStreetMap contributors" if "geoapify" in sources else "© OpenStreetMap contributors"
         st.caption(f"地点数据 {source}；打车费为估算，公交路线与票价需另行核实。")
     if result.get("status") in ("max_iterations", "needs_adjustment") and result.get("issues"):
         st.warning("规划尚有未核实项：" + "；".join(str(x) for x in result["issues"][:3]))
@@ -9831,7 +9846,10 @@ def show_result(result: dict[str, Any]) -> None:
             "</div>",
             unsafe_allow_html=True,
         )
-        if st.button("改用经济型预算估算", key="extreme_budget",disabled=any(it.get("locked") for d in days for it in d.get("items",[]))):
+        if not any(it.get("priced_by_agent") for d in days for it in d.get("items", [])) and st.button(
+            "改用经济型预算估算", key="extreme_budget",
+            disabled=any(it.get("locked") for d in days for it in d.get("items", []))
+        ):
             new = deepcopy(result)
             changed = _apply_extreme_budget(new)
             if changed:
@@ -9839,6 +9857,8 @@ def show_result(result: dict[str, Any]) -> None:
             st.session_state["_econ_notice"] = int(changed)
             st.rerun()
 
+    if result.get("map_only_plan"):
+        st.info("这次没拿到完整的模型行程，已用本次地图查询到的地点排程。未取得的价格不计入小计。")
     render_code_changes(result.get("code_changes") or {})
     render_tips(itinerary.get("tips") or [])
     # 使用标准竖向滚动，不劫持移动端滑动和浏览器返回手势。

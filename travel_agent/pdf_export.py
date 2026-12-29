@@ -230,7 +230,7 @@ def _overview_cards(pdf: _ItineraryPDF, c: dict[str, Any], budget: dict[str, Any
         ("行程天数", f"{int(c.get('days') or len(days) or 1)} 天"),
         ("出行人数", f"{int(c.get('people') or 1)} 人"),
         ("预算上限", _money(c.get("budget"), free="¥0")),
-        ("预计花费", _money(budget.get("total"), free="¥0")),
+        ("已计价小计" if budget.get("unknown_items") else "预计花费", _money(budget.get("total"), free="¥0")),
         ("同行人", companions),
         ("行程偏好", preferences),
     ]
@@ -324,7 +324,9 @@ def _timeline_table(pdf: _ItineraryPDF, day: dict[str, Any]) -> None:
             cost = 0.0
         day_total += cost
         kind = zh_labels.item_type(item.get("type"))
-        note = _clean(item.get("note"))
+        note = " · ".join(_clean(value) for value in (item.get("address"), item.get("note")) if value)
+        if item.get("route_minutes"):
+            note = f"接驳约{item['route_minutes']}分钟 · {note}"
         activity = kind if not note else f"{kind}\n{note}"
         start = _clean(item.get("start"))
         end = _clean(item.get("end"))
@@ -406,14 +408,17 @@ def _budget_block(pdf: _ItineraryPDF, c: dict[str, Any], budget: dict[str, Any])
     pdf.set_xy(pdf.l_margin + 4, bar_y + 2)
     pdf.set_font("noto", size=10)
     pdf.set_text_color(255, 255, 255)
-    pdf.cell(pdf.epw * 0.5, 6, "费用合计")
+    pdf.cell(pdf.epw * 0.5, 6, "已计价小计" if budget.get("unknown_items") else "费用合计")
     pdf.set_xy(pdf.l_margin + pdf.epw * 0.5, bar_y + 1.5)
     pdf.set_font("noto", size=13)
     pdf.cell(pdf.epw * 0.5 - 4, 7, _money(total_val, free="¥0"), align="R")
     pdf.set_y(bar_y + 12)
     pdf.set_text_color(*GRAY)
     pdf.set_font("noto", size=8)
-    if cap > 0:
+    if budget.get("unknown_items"):
+        pdf.multi_cell(0, 5, f"未计入 {len(budget['unknown_items'])} 项待报价费用，暂无法判断预算余量",
+                       new_x="LMARGIN", new_y="NEXT")
+    elif cap > 0:
         diff = cap - total_val
         tail = f"预算上限 {_money(cap)}　结余 {_money(diff)}" if diff >= 0 else f"预算上限 {_money(cap)}　超出 {_money(-diff)}"
         people = max(1, int(c.get("people") or 1))

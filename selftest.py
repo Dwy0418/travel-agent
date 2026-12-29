@@ -497,7 +497,8 @@ def test_plan_level() -> None:
     good_issues = issues_of(GOOD_PLAN, constraints())
     check("校验-合规行程：0 个问题", good_issues == [], "；".join(good_issues)[:160])
 
-    bad_issues = issues_of(BAD_PLAN, constraints())
+    # 已知明细合计 900，单独验证超支，不依赖缺失的食宿价格。
+    bad_issues = issues_of(BAD_PLAN, constraints(budget=850))
     hits = {
         "天气": has_issue(bad_issues, "降水概率"),
         "预算": has_issue(bad_issues, "超过用户设定的"),
@@ -927,7 +928,7 @@ def test_route_v5_parsing() -> None:
     耗时校验形同虚设。这里用真实响应结构的精简样本锁死解析逻辑。
     """
 
-    def fake_get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+    def fake_get_json(url: str, params: dict[str, Any], *, retries=None) -> dict[str, Any]:
         payloads: dict[str, dict[str, Any]] = {
             tools.AMAP_REGEO: {"status": "1", "regeocode": {"addressComponent": {"citycode": "0753"}}},
             tools.ROUTE_URLS["driving"]: {

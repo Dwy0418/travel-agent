@@ -37,6 +37,20 @@ class OsmMapTests(unittest.TestCase):
         self.assertIsNone(got["duration_sec"])
         self.assertIn("公交", got["error"])
 
+    def test_opening_hours_and_access_preserved_before_nearest_selection(self):
+        osm_map._search_poi.cache_clear()
+        self.addCleanup(osm_map._search_poi.cache_clear)
+        places = {"elements": [
+            {"lon": 2.39, "lat": 48.86, "tags": {"name": "远处"}},
+            {"lon": 2.35, "lat": 48.86, "tags": {"name": "内部展厅", "access": "private"}},
+            {"lon": 2.36, "lat": 48.86, "tags": {"name": "附近展厅", "opening_hours": "10:00-18:00"}},
+        ]}
+        with patch.object(osm_map, "_geocode", return_value={"wgs_lng": 2.35, "wgs_lat": 48.86}), \
+             patch.object(osm_map, "_overpass_unavailable_until", 0.0), \
+             patch.object(osm_map, "_json_get", return_value=places):
+            poi = osm_map.search_poi("巴黎", "博物馆", 1)["pois"][0]
+        self.assertEqual((poi["name"], poi["open_time"]), ("附近展厅", "10:00-18:00"))
+
     def test_failed_place_server_does_not_timeout_for_every_keyword(self):
         osm_map._search_poi.cache_clear()
         center = {"wgs_lat": 24.29, "wgs_lng": 116.12}
