@@ -60,10 +60,19 @@ def go(where):
     s["_home_shown"] = 0
 
 
-def nav(page):
-    current = "dest" if page in ("poi", "city") else page
+def _open_login():
+    st.session_state["_login_open"] = True
+
+
+def _logout():
+    st.session_state.pop("_user", None)
+    st.session_state.pop("_nick", None)
+
+
+def nav(page, me: str | None = None):
+    current = "dest" if page in ("poi", "city", "filter") else page
     with st.container(key="trip_nav"):
-        cols = st.columns([4, 1, 1, 1, 1], vertical_alignment="center")
+        cols = st.columns([3.2, 1, 1, 1, 1.4], vertical_alignment="center")
         with cols[0]:
             st.markdown(
                 """<div class="brandline"><svg viewBox="0 0 42 42" aria-hidden="true">
@@ -75,8 +84,8 @@ def nav(page):
                 unsafe_allow_html=True,
             )
         for col, (key, label) in zip(
-            cols[1:],
-            [("home", "行程规划"), ("dest", "目的地"), ("filter", "发现路线"), ("recent", "我的行程")],
+            cols[1:4],
+            [("home", "行程规划"), ("dest", "目的地"), ("recent", "我的行程")],
         ):
             with col:
                 st.button(
@@ -87,13 +96,49 @@ def nav(page):
                     type="primary" if current == key else "tertiary",
                     width="stretch",
                 )
+        with cols[4]:
+            if me is None:
+                st.button("🔑 登录", key="top_login", on_click=_open_login,
+                          type="tertiary", width="stretch")
+            else:
+                st.button(f"👤 {me} · 退出", key="top_me", on_click=_logout,
+                          type="tertiary", width="stretch")
 
 
 def hero():
     st.markdown(
         f'<div class="lake" id="sec-top" style="background-image:url({image_uri("lake")})">'
-        '<div class="lake-text"><h1>下一站，去哪儿？</h1>'
-        "<p>说说你的旅行想法，一起安排每天的路线。</p></div></div>",
+        '<div class="lake-shade"></div><div class="lake-text">'
+        '<div class="hero-kicker"><span></span>TRAVEL, AT YOUR PACE</div>'
+        '<h1>去有风的地方，<br>把日子过慢一点。</h1>'
+        "<p>住哪里、吃什么、怎么走，按你的喜好安排。</p>"
+        '<div class="hero-traits"><span>按你的预算</span><i></i><span>照你的节奏</span><i></i><span>境内外都能规划</span></div>'
+        '</div><div class="hero-note"><span>PLAN LESS</span><b>把心思留给风景</b></div></div>',
+        unsafe_allow_html=True,
+    )
+
+
+def service_strip():
+    """Show three existing helpers without adding another page or extra controls."""
+    st.markdown(
+        """<section class="service-strip" aria-label="规划之后的旅行服务">
+        <div class="service-strip-head">
+          <div><span class="service-eyebrow">从计划，到出发</span>
+          <h2>行程之外，也替你多想一步</h2></div>
+          <span class="service-strip-note">店家与路线按目的地逐项核对 · 查不到的价格会明确留空</span>
+        </div>
+        <div class="service-grid">
+          <article class="service-card"><span class="service-icon">⌖</span>
+            <div><b>门票、餐厅与酒店</b><p>按出行日期查询；官网和实时接口都查不到的项目单独列出。</p></div>
+          </article>
+          <article class="service-card"><span class="service-icon">↗</span>
+            <div><b>每日路线与天气</b><p>安排地点、营业时段和路程，遇到下雨或迟到可继续调整。</p></div>
+          </article>
+          <article class="service-card"><span class="service-icon">▤</span>
+            <div><b>出发时带在手机上</b><p>行程可加入日历，也能下载成断网可看的随身版。</p></div>
+          </article>
+        </div>
+        </section>""",
         unsafe_allow_html=True,
     )
 
@@ -327,11 +372,18 @@ def choose_template(card):
     go("home")
 
 
-def cards(find, demo_fn, missing):
+def cards(find, demo_fn, missing, featured=None):
     s = st.session_state
     preset_id = s.get("_selected_route")
-    if preset_id in ROUTES and preset_id.split("-")[0] == s.get("f_city"):
-        label, _, _, days = ROUTES[preset_id]
+    selected = next((c for c in featured if c["key"] == preset_id), None)
+    if selected:
+        if preset_id in ROUTES:
+            label, _, _, days = ROUTES[preset_id]
+        else:
+            city = selected["payload"].get("city") or ""
+            n = int(selected["payload"].get("days") or 2)
+            label = selected["title"]
+            days = [(f"{city}经典景点", "午餐与休息") for _ in range(n)]
         with st.container(key="trip_example"):
             h, c = st.columns([3, 1], vertical_alignment="center")
             h.markdown(f"**{label} · 原路线参考**")
@@ -343,9 +395,14 @@ def cards(find, demo_fn, missing):
                     unsafe_allow_html=True,
                 )
             st.caption("示例使用原路线的天数和人数。点击上方「开始规划」，按修改后的条件生成新行程。")
+    featured = featured or []
     with st.container(key="trip_pickhead"):
         title, action = st.columns([4, 1], vertical_alignment="center")
-        title.markdown('<div class="trip_heading">精选路线</div>', unsafe_allow_html=True)
+        title.markdown(
+            '<div class="trip_heading">本月热门路线</div>'
+            '<div class="trip_sub">按月轮换 · 随季节推荐</div>',
+            unsafe_allow_html=True,
+        )
         action.button(
             "全部路线", key="more_routes", on_click=go, args=("filter",), type="tertiary", width="stretch"
         )
@@ -354,27 +411,27 @@ def cards(find, demo_fn, missing):
             "<style>.route-detail{font-size:12px;font-weight:700;color:#0F8A72;margin:2px 0 6px}</style>",
             unsafe_allow_html=True,
         )
-        for col, (key, (name, image, tagline, days)) in zip(st.columns(4), ROUTES.items()):
-            item = find(key)
-            data = item["payload"]
-            avg = data["budget"] / data["people"]
-            with col, st.container(key="route_" + image):
-                src = image_uri("routes/" + image)
+        cols = st.columns(max(1, len(featured)))
+        for i, col, item in zip(range(len(featured)), cols, featured):
+            days = int((item["payload"] or {}).get("days") or 0)
+            src = item.get("img") or ""
+            with col, st.container(key="route_feat_" + str(i)):
                 st.markdown(
-                    f'<div class="route-card">'
+                    f'<div class="route-card hot">'
                     f'<div class="routephoto" style="background-image:url({src})">'
-                    f"<span>{len(days)} 天 {len(days)-1} 晚</span></div>"
-                    f'<div class="routename">{name}</div>'
-                    f'<div class="routeline">{tagline}</div>'
-                    f'<div class="routeavg">参考人均 <strong>¥{avg:,.0f}</strong></div>'
+                    f"<span>{days} 天 {max(days-1, 0)} 晚</span>"
+                    f'<em class="route-badge">🔥 本月热门</em></div>'
+                    f'<div class="routename">{item["title"]}</div>'
+                    f'<div class="routeline">{item["desc"]}</div>'
+                    '<div class="routeavg">套用后按出行日期重新核价</div>'
                     "<div class='route-detail'>👁 点卡片看详情</div></div>",
                     unsafe_allow_html=True,
                 )
                 # 这排卡片的按钮被 CSS 铺满整张卡（透明度 0），所以点卡片=进详情，
                 # 套用改由详情弹窗里的「套用路线并修改条件」完成，和「发现路线」保持一致
                 st.button(
-                    "看详情 · " + name,
-                    key="choose_" + image,
+                    "看详情 · " + item["title"],
+                    key="choose_feat_" + str(i),
                     on_click=open_detail,
                     args=(item,),
                     width="stretch",
@@ -382,13 +439,19 @@ def cards(find, demo_fn, missing):
     if missing:
         with st.expander("试用模式 · 查看配置说明"):
             st.warning("缺少密钥。通过启动器连接智谱可生成草稿，另配腾讯位置服务或高德 Web 服务 Key 可查询地点与路线。")
-            st.caption("选择一条精选路线，再点击「打开示例行程」可离线体验。")
+            st.caption("选择一条热门路线，再点击「打开示例行程」可离线体验。")
 
 
 def sample(card, start):
     """可操作的离线示例，使用独立标识，不冒充实时规划。"""
     p = dict(card["payload"])
-    title, _, _, pairs = ROUTES[card["key"]]
+    if card["key"] in ROUTES:
+        title, _, _, pairs = ROUTES[card["key"]]
+    else:
+        title = card["title"]
+        n = int(p.get("days") or 2)
+        city = p.get("city") or ""
+        pairs = [(f"{city}经典景点", "午餐与休息") for _ in range(n)]
     p.update(start_date=start.isoformat(), days=len(pairs), origin=p["city"])
     p["preferences"] = "、".join(p.get("preferences") or [])
     c = agent.build_constraints(p)

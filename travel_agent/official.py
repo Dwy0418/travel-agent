@@ -112,7 +112,8 @@ _FOOD = r"(?:人均(?:消费|价格|费用|餐费)?|每位价格|prix moyen(?: p
 _TICKET = r"(?:成人(?:门票|票价|票)|全价票|tarif individuel|plein tarif|tarif plein|adult(?: admission| ticket)?s?|full price)"
 _FREE = re.compile(r"免费向(?:社会)?(?:全体)?公众开放|(?:本馆|本展馆|博物馆|所有展区)(?:实行|常年|永久|向公众)?免费(?:开放|参观)|"
                    r"免费开放对象[：: ]*社会全体|(?:^|[。；\n])门票[：: ]*免费(?!给|对象|政策)|"
-                   r"(?:entrée (?:libre et )?gratuite|free admission) (?:pour tous|for all)", re.I)
+                   r"(?:entrée (?:libre et )?gratuite|free admission) (?:pour tous|for all)|"
+                   r"accès au (?:mémorial|musée|monument) est gratuit(?: sans réservation)?(?=[.!]|$)", re.I)
 
 
 def extract(text, kind):

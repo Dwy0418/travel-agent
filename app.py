@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from copy import deepcopy
 import hashlib
+import hmac
 import json
 import logging
 import math
@@ -24,7 +25,7 @@ from urllib.parse import quote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, digest, draft, agent, config, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, digest, draft, agent, config, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -490,6 +491,350 @@ for _city, _rows in EXTRA_RAW.items():
     _have = len(RAW.setdefault(_city, []))
     if _have < 6:
         RAW[_city].extend(_rows[: 6 - _have])
+
+# ---------------------------------------------------------------------------
+# 第二批补充：覆盖此前暂无线路的省份，每条沿用既有配图与标签口径
+# (tag, img, title, desc, days, people, budget, companions, preferences, request)
+# ---------------------------------------------------------------------------
+NEW_RAW: dict[str, list[tuple]] = {
+    "南京市": [
+        ("🏯 古都金陵", "bj1", "南京老城金陵 2 日", "夫子庙、老门东，城墙下慢逛", 2, 2, 2200,
+         ["情侣/夫妻"], ["文化历史", "出片率高"], "第一次来南京，想看老城和老建筑"),
+        ("🍜 秦淮美食", "xa4", "南京夫子庙秦淮 2 日", "盐水鸭、鸭血粉丝，一天吃遍", 2, 2, 2000,
+         ["朋友结伴"], ["美食为主"], "以吃为主，想吃地道南京小吃"),
+    ],
+    "苏州市": [
+        ("🌿 园林慢游", "hz3", "苏州园林慢游 2 日", "拙政园、平江路，一步一景", 2, 2, 3200,
+         ["情侣/夫妻"], ["出片率高", "少走路/休闲游"], "想逛园林，节奏轻松些"),
+        ("🚶 独自逛城", "sz2", "苏州平江路水乡 2 日", "临河小店、评弹，独自逛很自在", 2, 2, 2600,
+         ["独自出行"], ["室内为主", "美食为主"], "一个人逛，想走哪算哪"),
+    ],
+    "长沙市": [
+        ("🌶️ 美食扫街", "cd5", "长沙小吃 3 日", "臭豆腐、糖油粑粑、小龙虾一路吃", 3, 2, 3000,
+         ["朋友结伴"], ["美食为主"], "以吃为主，能吃辣"),
+        ("🏝️ 橘子洲头", "dl1", "长沙橘子洲 2 日", "湘江边散步，看城市夜景", 2, 2, 2400,
+         ["情侣/夫妻"], ["户外自然", "夜景为主"], "想看江景和城市夜景"),
+    ],
+    "张家界市": [
+        ("⛰️ 山水风光", "gzz3", "张家界山水 3 日", "奇峰峡谷，随手都是大片", 3, 2, 4600,
+         ["朋友结伴"], ["户外自然", "出片率高"], "想看山水，愿意走台阶"),
+        ("🚶 天门徒步", "xa6", "天门山徒步 2 日", "索道上山，玻璃栈道看全景", 2, 2, 3600,
+         ["独自出行"], ["户外自然", "特种兵拉练"], "想爬山，体力还行"),
+    ],
+    "桂林市": [
+        ("🚣 山水甲天下", "dl2", "桂林漓江山水 3 日", "乘船沿江看喀斯特峰林", 3, 2, 3900,
+         ["情侣/夫妻"], ["户外自然", "出片率高"], "想看漓江山水，节奏轻松"),
+        ("🚲 阳朔骑行", "hz5", "阳朔十里画廊 3 日", "租自行车沿田埂骑，傍晚回城", 3, 2, 3300,
+         ["朋友结伴"], ["户外自然", "美食为主"], "想骑车，顺便吃本地菜"),
+    ],
+    "北海市": [
+        ("🏝️ 海岛慢游", "xm1", "北海涠洲岛 3 日", "火山岛、海鲜、看日落", 3, 2, 4200,
+         ["情侣/夫妻"], ["户外自然", "少走路/休闲游"], "想住海边，慢慢待几天"),
+        ("🌊 银滩亲子", "xm2", "北海银滩 2 日", "沙滩玩水，孩子能放电", 2, 3, 2700,
+         ["带小孩", "亲子家庭"], ["亲子友好", "户外自然"], "孩子想玩沙，行程别太累"),
+    ],
+    "三亚市": [
+        ("🏖️ 海岛度假", "dl5", "三亚海湾度假 4 日", "躺酒店、泡海滩，全程慢节奏", 4, 2, 5200,
+         ["情侣/夫妻"], ["少走路/休闲游", "出片率高"], "想度假放松，不想赶景点"),
+        ("🐚 亲子海湾", "gz3", "三亚亲子 3 日", "沙滩 + 海洋馆，孩子玩得开心", 3, 3, 4200,
+         ["带小孩", "亲子家庭"], ["亲子友好", "户外自然"], "孩子想看海，安排亲子项目"),
+    ],
+    "青岛市": [
+        ("🌊 海滨老城", "xm4", "青岛海滨老城 3 日", "栈桥、八大关，红瓦绿树", 3, 2, 3900,
+         ["情侣/夫妻"], ["出片率高", "文化历史"], "想看海滨和老建筑"),
+        ("🍺 啤酒美食", "gz1", "青岛啤酒美食 2 日", "啤酒街、海鲜，朋友小聚", 2, 2, 3200,
+         ["朋友结伴"], ["美食为主", "夜景为主"], "想喝啤酒吃海鲜"),
+    ],
+    "济南市": [
+        ("⛲ 泉城慢游", "hz3", "济南泉城 2 日", "趵突泉、黑虎泉，泉水穿城", 2, 2, 2400,
+         ["带老人"], ["少走路/休闲游", "文化历史"], "带爸妈来，别太累"),
+        ("🌳 大明湖畔", "dl1", "济南大明湖 2 日", "湖边散步，老城喝茶", 2, 2, 2200,
+         ["独自出行"], ["户外自然", "少走路/休闲游"], "一个人逛，节奏慢一点"),
+    ],
+    "重庆市": [
+        ("🌃 山城夜景", "xa3", "重庆山城夜景 3 日", "洪崖洞、两江夜游，层叠灯火", 3, 2, 4200,
+         ["情侣/夫妻"], ["夜景为主", "出片率高"], "想看山城夜景"),
+        ("🌶️ 火锅美食", "cd5", "重庆火锅美食 2 日", "老火锅、小面，一天三顿", 2, 2, 3000,
+         ["朋友结伴"], ["美食为主"], "以吃为主，能吃辣"),
+    ],
+    "贵阳市": [
+        ("🐒 黔灵山", "cd6", "贵阳黔灵山 2 日", "城市山林，猴子与古寺", 2, 2, 2200,
+         ["带老人"], ["户外自然", "少走路/休闲游"], "节奏慢，路别太陡"),
+        ("🍲 山水美食", "mz5", "贵阳山水美食 2 日", "酸汤鱼、丝娃娃，本地味", 2, 2, 2600,
+         ["独自出行"], ["美食为主", "文化历史"], "一个人逛，想尝本地菜"),
+    ],
+    "黔东南州": [
+        ("🏘️ 苗寨村寨", "gzz6", "黔东南苗寨 3 日", "吊脚楼、梯田，住进村寨", 3, 2, 4600,
+         ["情侣/夫妻"], ["文化历史", "户外自然"], "想看少数民族村寨"),
+        ("🥁 侗寨风光", "gzz2", "肇兴侗寨 3 日", "鼓楼、风雨桥，安静出片", 3, 2, 4200,
+         ["朋友结伴"], ["户外自然", "出片率高"], "想拍村寨风光"),
+    ],
+    "黄山市": [
+        ("🌄 黄山云海", "gzz3", "黄山云海 3 日", "日出、云海、奇松，体力中等", 3, 2, 4600,
+         ["朋友结伴"], ["户外自然", "特种兵拉练"], "想爬黄山，看日出云海"),
+        ("🏛️ 徽州古村", "mz2", "徽州古村 2 日", "徽派白墙黑瓦，水墨模样", 2, 2, 2800,
+         ["带老人"], ["文化历史", "少走路/休闲游"], "想看古村，走平路"),
+    ],
+    "景德镇市": [
+        ("🏺 瓷都手作", "bj3", "景德镇陶瓷 2 日", "逛陶溪川，自己拉坯体验", 2, 2, 3000,
+         ["情侣/夫妻"], ["室内为主", "文化历史"], "想看陶瓷，想动手做一件"),
+        ("🛍️ 文艺小店", "sz2", "景德镇瓷都小店 2 日", "陶艺集市、咖啡馆，慢慢逛", 2, 2, 2600,
+         ["独自出行"], ["室内为主", "出片率高"], "一个人逛小店，节奏轻松"),
+    ],
+    "洛阳市": [
+        ("🏛️ 古都龙门", "xa1", "洛阳龙门古都 3 日", "龙门石窟、白马寺，一次走完", 3, 2, 3900,
+         ["情侣/夫妻"], ["文化历史", "出片率高"], "第一次来洛阳，看古迹"),
+        ("🌸 牡丹文化", "bj1", "洛阳牡丹文化 2 日", "牡丹花会、老城博物馆", 2, 2, 3200,
+         ["带老人"], ["文化历史", "少走路/休闲游"], "带爸妈看古迹和花"),
+    ],
+    "武汉市": [
+        ("🌉 江城漫步", "sh2", "武汉江城 3 日", "长江大桥、东湖、江汉路", 3, 2, 3600,
+         ["朋友结伴"], ["户外自然", "出片率高"], "想看江景和城市漫步"),
+        ("🍜 户部巷美食", "sh6", "武汉户部巷 2 日", "热干面、鸭脖，扫街一天", 2, 2, 2400,
+         ["独自出行"], ["美食为主"], "以吃为主，一个人逛"),
+    ],
+    "平遥县": [
+        ("🏯 古城晋商", "mz2", "平遥古城 2 日", "票号、城墙、明清老街", 2, 2, 3200,
+         ["情侣/夫妻"], ["文化历史", "出片率高"], "想逛古城，看晋商历史"),
+        ("🥾 慢游古城", "hz4", "平遥晋商 2 日", "茶馆、客栈，少走路慢逛", 2, 2, 2600,
+         ["带老人"], ["少走路/休闲游", "文化历史"], "带爸妈，节奏放慢"),
+    ],
+    "秦皇岛市": [
+        ("🌊 北戴河海滨", "xm1", "秦皇岛北戴河 3 日", "海边散步、看日出，消暑", 3, 2, 3600,
+         ["带小孩", "亲子家庭"], ["亲子友好", "户外自然"], "孩子想看海，行程宽松"),
+        ("⛰️ 山海关海岸", "bj6", "山海关海岸 2 日", "长城入海，老城逛吃", 2, 2, 2800,
+         ["朋友结伴"], ["户外自然", "文化历史"], "想看长城和海边"),
+    ],
+    "大连市": [
+        ("🌊 海滨城市", "xm4", "大连海滨 3 日", "滨海路、星海广场，海风清爽", 3, 2, 3900,
+         ["情侣/夫妻"], ["户外自然", "出片率高"], "想看海滨城市"),
+        ("🚶 城市漫步", "sh5", "大连城市漫步 2 日", "中山广场老建筑、咖啡馆", 2, 2, 3000,
+         ["独自出行"], ["室内为主", "美食为主"], "一个人逛，想走走停停"),
+    ],
+    "延边州": [
+        ("🥢 朝鲜族风情", "mz5", "延吉朝鲜族风情 3 日", "冷面、烤肉、民族街区", 3, 2, 3900,
+         ["朋友结伴"], ["美食为主", "文化历史"], "想吃朝鲜族美食，逛特色街"),
+        ("🌾 边境风光", "gzz1", "延边边境风光 3 日", "山地田园，安静出片", 3, 2, 3600,
+         ["独自出行"], ["户外自然", "出片率高"], "想拍自然风光，人少些"),
+    ],
+    "哈尔滨市": [
+        ("❄️ 冰雪世界", "sh1", "哈尔滨冰雪 3 日", "冰雪大世界、中央大街", 3, 2, 4600,
+         ["情侣/夫妻"], ["出片率高", "室内为主"], "想看冰雪景观"),
+        ("🏮 中央大街", "bj3", "哈尔滨中央大街 2 日", "俄式建筑、红肠、面包", 2, 2, 3000,
+         ["带老人"], ["文化历史", "少走路/休闲游"], "带爸妈逛老街"),
+    ],
+    "敦煌市": [
+        ("🏜️ 莫高窟", "xa1", "敦煌莫高窟 3 日", "洞窟壁画、飞天，文化厚重", 3, 2, 4600,
+         ["情侣/夫妻"], ["文化历史", "室内为主"], "想看莫高窟壁画"),
+        ("🌙 鸣沙山月牙泉", "gzz6", "鸣沙山月牙泉 2 日", "沙漠骑骆驼，看日落", 2, 2, 3600,
+         ["朋友结伴"], ["户外自然", "出片率高"], "想在沙漠看日落"),
+    ],
+    "西宁市": [
+        ("🌊 青海湖环线", "dl2", "青海湖环线 3 日", "湖岸、草原、油菜花", 3, 2, 4200,
+         ["朋友结伴"], ["户外自然", "出片率高"], "想看大湖和草原"),
+        ("🛕 塔尔寺", "bj1", "西宁塔尔寺 2 日", "藏传古寺，转经筒与酥油花", 2, 2, 2800,
+         ["带老人"], ["文化历史", "少走路/休闲游"], "带爸妈看古寺"),
+    ],
+    "喀什市": [
+        ("🐫 西域古城", "xa3", "喀什古城 4 日", "土巷巴扎，浓郁西域风情", 4, 2, 5200,
+         ["情侣/夫妻"], ["文化历史", "出片率高"], "想感受西域古城"),
+        ("🏔️ 帕米尔高原", "gzz3", "喀什帕米尔 4 日", "雪山、峡谷，风光大片", 4, 2, 5600,
+         ["朋友结伴"], ["户外自然", "特种兵拉练"], "想走远路看高原风光"),
+    ],
+    "拉萨市": [
+        ("☀️ 日光城", "dl3", "拉萨日光城 3 日", "八廓街、甜茶馆，慢慢适应", 3, 2, 4600,
+         ["情侣/夫妻"], ["少走路/休闲游", "文化历史"], "想慢节奏，不赶景点"),
+        ("🛕 布达拉宫", "xa1", "布达拉宫 3 日", "宫城、寺院，海拔慢行", 3, 2, 4800,
+         ["独自出行"], ["文化历史", "室内为主"], "想看布达拉宫，行程放宽"),
+    ],
+    "呼伦贝尔市": [
+        ("🐎 草原牧场", "gzz6", "呼伦贝尔草原 4 日", "草原、羊群、骑马住蒙古包", 4, 2, 5200,
+         ["情侣/夫妻"], ["户外自然", "出片率高"], "想看草原，体验牧场"),
+        ("🌿 草原深度", "gzz2", "呼伦贝尔牧场 3 日", "湖边、林带，深度慢晃", 3, 2, 4200,
+         ["带小孩", "亲子家庭"], ["亲子友好", "户外自然"], "带孩子看草原，别太累"),
+    ],
+    "天津市": [
+        ("🏙️ 津门老城", "sh4", "天津津门 2 日", "五大道、意风区，老建筑", 2, 2, 3000,
+         ["情侣/夫妻"], ["文化历史", "出片率高"], "想看老建筑"),
+        ("🌃 海河夜景", "sh2", "天津海河夜景 2 日", "河边散步，看两岸灯光", 2, 2, 2600,
+         ["朋友结伴"], ["夜景为主", "美食为主"], "想看夜景，吃本地菜"),
+    ],
+    "银川市": [
+        ("🐪 塞上风光", "gzz1", "银川塞上 3 日", "贺兰山、戈壁，西北色调", 3, 2, 3600,
+         ["独自出行"], ["户外自然", "出片率高"], "想看西北风光"),
+        ("🏜️ 沙坡头沙漠", "gzz3", "沙坡头沙漠 2 日", "骑骆驼、滑沙，黄河边", 2, 2, 3200,
+         ["朋友结伴"], ["户外自然", "特种兵拉练"], "想玩沙漠项目"),
+    ],
+}
+
+for _city, _rows in NEW_RAW.items():
+    RAW.setdefault(_city, []).extend(_rows)
+
+# 第三批：按省份补齐同行 / 特色 / 档次维度覆盖，单选任一筛选条件都能命中真实线路
+# 预算口径：eco 人均≤1200（2人2天2000），mid 1200–1900（2人2天3200），lux >1900（2人3天4600）
+EXTRA2_RAW: dict[str, list[tuple]] = {
+    "上海市": [
+        ("🏛️ 老城慢逛", "bj1", "上海老城文化慢游 2 日", "梧桐老建筑，平地慢慢走", 2, 2, 2000,
+         ["带老人"], ["文化历史", "户外自然", "少走路/休闲游"], "带爸妈逛老城，节奏轻松"),
+    ],
+    "大理市": [
+        ("🐚 亲子海边", "gz3", "大理亲子休闲 2 日", "苍山脚下，孩子轻松玩", 2, 2, 2000,
+         ["带小孩", "亲子家庭"], ["亲子友好", "室内为主"], "带孩子，行程宽松"),
+        ("🌃 夜景闲逛", "xa3", "大理古城夜景 2 日", "傍晚逛古城，看夜色灯火", 2, 2, 3200,
+         ["带老人"], ["夜景为主"], "想看古城夜景"),
+    ],
+    "呼伦贝尔市": [
+        ("🛕 牧场人文", "mz2", "呼伦贝尔草原人文 2 日", "牧民村寨，平缓散步", 2, 2, 2000,
+         ["带老人", "独自出行"], ["文化历史", "少走路/休闲游"], "想看草原人文，别太累"),
+        ("🍲 朋友美食", "cd5", "呼伦贝尔朋友聚餐 2 日", "草原手把肉，晚上看夜景", 2, 2, 3200,
+         ["朋友结伴"], ["美食为主", "夜景为主", "室内为主"], "朋友一起吃，晚上想逛逛"),
+    ],
+    "北京市": [
+        ("🌃 夜间漫步", "xa3", "北京夜间街巷 2 日", "胡同夜景，饭后散步", 2, 2, 2000,
+         ["朋友结伴"], ["夜景为主"], "想晚上出去逛逛看夜景"),
+    ],
+    "延边州": [
+        ("🎐 民族风情", "sh4", "延吉民族风情 2 日", "民族街区与室内展馆，老少皆宜", 2, 2, 2000,
+         ["带老人", "带小孩", "情侣/夫妻"], ["室内为主", "夜景为主", "少走路/休闲游", "亲子友好"],
+         "一家老小，想室内外都安排"),
+    ],
+    "成都市": [
+        ("🌃 独自夜逛", "xa3", "成都独自夜逛 2 日", "锦里夜色，一个人也自在", 2, 2, 2000,
+         ["独自出行"], ["夜景为主"], "一个人，晚上想逛逛"),
+    ],
+    "天津市": [
+        ("🌳 海河慢走", "hz3", "天津海河慢游 2 日", "河边散步，节奏松弛", 2, 2, 2000,
+         ["带老人", "独自出行"], ["户外自然", "少走路/休闲游"], "带老人或独行，走路别多"),
+        ("🎠 亲子室内", "sz4", "天津亲子室内 2 日", "展馆与亲子场馆，孩子友好", 2, 2, 4600,
+         ["带小孩", "亲子家庭"], ["室内为主", "亲子友好"], "带孩子，多安排室内"),
+    ],
+    "银川市": [
+        ("🏜️ 塞上人文", "mz2", "银川塞上人文 2 日", "古迹与本地小吃，平缓游览", 2, 2, 2000,
+         ["带老人", "情侣/夫妻"], ["文化历史", "少走路/休闲游", "美食为主"], "看古迹吃小吃，节奏慢"),
+        ("🎠 亲子休闲", "gz3", "银川亲子休闲 3 日", "室内场馆与夜景，孩子不累", 3, 2, 4600,
+         ["带小孩", "亲子家庭"], ["室内为主", "夜景为主", "亲子友好"], "带孩子，室内多一点"),
+    ],
+    "黄山市": [
+        ("📸 古村出片", "dl4", "黄山古村拍照 2 日", "徽派白墙，美食与展馆穿插", 2, 2, 2000,
+         ["带小孩", "情侣/夫妻", "独自出行"], ["出片率高", "美食为主", "室内为主", "夜景为主", "亲子友好"],
+         "想拍照，也吃本地菜，带孩子"),
+    ],
+    "青岛市": [
+        ("🐚 亲子海边", "gz3", "青岛亲子海边 2 日", "沙滩与室内场馆，孩子友好", 2, 2, 3200,
+         ["带小孩", "亲子家庭"], ["室内为主", "亲子友好"], "带孩子，室内外搭配"),
+    ],
+    "平遥县": [
+        ("🍜 古城美食", "cd5", "平遥古城美食 2 日", "老街小吃，亲子轻松走", 2, 2, 2000,
+         ["带小孩", "亲子家庭"], ["美食为主", "室内为主", "亲子友好"], "逛古城吃小吃，带孩子"),
+        ("⛰️ 朋友夜景", "gzz3", "平遥朋友夜逛 3 日", "古城夜景与郊野，朋友同行", 3, 2, 4600,
+         ["朋友结伴", "独自出行"], ["户外自然", "夜景为主"], "朋友一起，想看夜景和户外"),
+    ],
+    "桂林市": [
+        ("🏛️ 山水人文", "mz2", "桂林山水人文 2 日", "历史街巷与展馆，夜看两江", 2, 2, 3200,
+         ["带老人", "独自出行"], ["文化历史", "室内为主", "夜景为主"], "看古迹，晚上想散步"),
+    ],
+    "喀什市": [
+        ("🍢 古城慢逛", "cd5", "喀什古城慢游 2 日", "巴扎美食，平缓街巷", 2, 2, 2000,
+         ["带老人", "独自出行"], ["美食为主", "室内为主", "少走路/休闲游"], "逛古城吃小吃，别太累"),
+        ("🎠 亲子西域", "gz3", "喀什亲子休闲 2 日", "室内展馆与夜景，孩子友好", 2, 2, 3200,
+         ["带小孩", "亲子家庭"], ["夜景为主", "亲子友好"], "带孩子，轻松安排"),
+    ],
+    "南京市": [
+        ("🌳 山水夜景", "gzz3", "南京山水夜景 3 日", "城郊山水，傍晚看城景", 3, 2, 4600,
+         ["带老人"], ["户外自然", "夜景为主"], "带老人，想看山水和夜景"),
+    ],
+    "苏州市": [
+        ("🐚 亲子园林", "gz3", "苏州亲子园林 2 日", "园林慢走，孩子友好", 2, 2, 3200,
+         ["带小孩", "亲子家庭"], ["亲子友好"], "带孩子逛园林，节奏松"),
+    ],
+    "景德镇市": [
+        ("🏺 瓷都慢游", "cd5", "景德镇瓷都美食 2 日", "陶艺集市与小吃，户外穿插", 2, 2, 2000,
+         ["带老人", "朋友结伴"], ["美食为主", "户外自然", "少走路/休闲游"], "看陶艺吃小吃，轻松走"),
+        ("🌃 亲子夜景", "gz3", "景德镇亲子夜景 3 日", "陶溪川夜色，室内外结合", 3, 2, 4600,
+         ["带小孩", "亲子家庭"], ["夜景为主", "亲子友好"], "带孩子，晚上想逛逛"),
+    ],
+    "秦皇岛市": [
+        ("📸 海滨出片", "dl4", "秦皇岛海滨拍照 2 日", "海岸出片，本地小馆，慢节奏", 2, 2, 2000,
+         ["带老人", "独自出行"], ["出片率高", "美食为主", "少走路/休闲游"], "看海拍照，走路别多"),
+        ("🏛️ 室内夜景", "sh4", "秦皇岛室内夜逛 3 日", "展馆与海滨夜景，情侣同行", 3, 2, 4600,
+         ["情侣/夫妻"], ["室内为主", "夜景为主"], "情侣出行，室内夜景搭配"),
+    ],
+    "洛阳市": [
+        ("🍲 古都亲子", "cd5", "洛阳古都休闲 2 日", "美食街巷、室内展馆与夜景", 2, 2, 2000,
+         ["带小孩", "朋友结伴", "独自出行"], ["美食为主", "户外自然", "室内为主", "夜景为主", "亲子友好"],
+         "吃逛结合，带孩子或独行都行"),
+    ],
+    "杭州市": [
+        ("🍜 夜色美食", "cd5", "杭州夜色美食 3 日", "湖滨夜市与本地菜，亲子同行", 3, 2, 4600,
+         ["带小孩", "独自出行"], ["美食为主", "夜景为主"], "想吃本地菜，晚上看夜景"),
+    ],
+    "三亚市": [
+        ("🍲 滨海美食", "cd5", "三亚滨海美食 2 日", "海鲜与文化场馆，夜景散步", 2, 2, 2000,
+         ["带老人", "朋友结伴", "独自出行"], ["美食为主", "文化历史", "室内为主", "夜景为主"],
+         "吃海鲜逛景点，节奏轻松"),
+    ],
+    "武汉市": [
+        ("🏛️ 江城亲子", "mz2", "武汉江城休闲 3 日", "博物馆、展馆与夜景，老少皆宜", 3, 2, 4600,
+         ["带老人", "带小孩", "情侣/夫妻"], ["文化历史", "室内为主", "夜景为主", "少走路/休闲游", "亲子友好"],
+         "一家出行，室内多安排"),
+    ],
+    "长沙市": [
+        ("🏛️ 星城人文", "mz2", "长沙星城人文 2 日", "历史街区，慢节奏游览", 2, 2, 3200,
+         ["带老人"], ["文化历史", "少走路/休闲游"], "带老人看人文，别太累"),
+    ],
+    "张家界市": [
+        ("🐚 亲子山水", "gz3", "张家界亲子休闲 2 日", "室内展馆与轻松步道，孩子友好", 2, 2, 3200,
+         ["带小孩", "亲子家庭"], ["室内为主", "亲子友好"], "带孩子看山水，轻松走"),
+    ],
+    "敦煌市": [
+        ("🍜 沙漠美食", "cd5", "敦煌沙漠休闲 2 日", "本地美食、夜景与亲子平缓步道", 2, 2, 2000,
+         ["带老人", "带小孩", "独自出行"], ["美食为主", "夜景为主", "少走路/休闲游", "亲子友好"],
+         "逛沙漠吃美食，行程宽松"),
+    ],
+    "厦门市": [
+        ("🏛️ 老城室内", "sh4", "厦门老城室内 2 日", "展馆与老建筑，带老人轻松逛", 2, 2, 2000,
+         ["带老人"], ["室内为主"], "带老人，多安排室内"),
+        ("🌃 鹭岛夜景", "xa3", "厦门鹭岛夜景 3 日", "环岛夜景，品质住宿", 3, 2, 4600,
+         ["带老人"], ["夜景为主"], "想看海边夜景，住得舒服"),
+    ],
+    "拉萨市": [
+        ("📸 日光出片", "dl4", "拉萨日光出片 2 日", "古城街巷，草原山野与美食", 2, 2, 2000,
+         ["带老人", "朋友结伴"], ["出片率高", "户外自然", "美食为主"], "想拍照，看山野吃本地菜"),
+        ("🐚 亲子藏地", "gz3", "拉萨亲子休闲 2 日", "室内茶馆与夜景，孩子友好", 2, 2, 3200,
+         ["带小孩", "亲子家庭"], ["夜景为主", "亲子友好"], "带孩子，节奏放慢"),
+    ],
+    "贵阳市": [
+        ("🎠 亲子爽爽", "gz3", "贵阳亲子休闲 2 日", "室内场馆与夜景，孩子友好", 2, 2, 3200,
+         ["带小孩", "亲子家庭"], ["室内为主", "夜景为主", "亲子友好"], "带孩子，室内外搭配"),
+    ],
+    "大连市": [
+        ("🏛️ 滨海人文", "mz2", "大连滨海人文 2 日", "老建筑、夜景与平缓步道", 2, 2, 2000,
+         ["带老人", "带小孩", "朋友结伴"], ["文化历史", "夜景为主", "少走路/休闲游", "亲子友好"],
+         "看老城建筑，老少皆宜"),
+    ],
+    "重庆市": [
+        ("🏛️ 山城人文", "mz2", "重庆山城休闲 2 日", "古迹街巷、室内展馆与平缓步道", 2, 2, 2000,
+         ["带老人", "带小孩", "独自出行"], ["文化历史", "户外自然", "室内为主", "少走路/休闲游", "亲子友好"],
+         "看人文，带孩子或独行都轻松"),
+    ],
+    "西安市": [
+        ("🐚 亲子古都", "gz3", "西安亲子古都 2 日", "展馆友好，孩子轻松游览", 2, 2, 2000,
+         ["带小孩", "亲子家庭"], ["亲子友好"], "带孩子逛古都，节奏松"),
+    ],
+    "西宁市": [
+        ("🍲 高原美食", "cd5", "西宁高原休闲 2 日", "本地美食、室内展馆与夜景", 2, 2, 2000,
+         ["带小孩", "情侣/夫妻", "独自出行"], ["美食为主", "室内为主", "夜景为主", "亲子友好"],
+         "吃本地菜，室内夜景搭配"),
+    ],
+    "哈尔滨市": [
+        ("🍜 冰雪美食", "cd5", "哈尔滨冰雪休闲 2 日", "美食、户外雪景与亲子夜景", 2, 2, 2000,
+         ["带小孩", "朋友结伴", "独自出行"], ["美食为主", "户外自然", "夜景为主", "亲子友好"],
+         "看雪景吃美食，老少皆宜"),
+    ],
+}
+
+for _city, _rows in EXTRA2_RAW.items():
+    RAW.setdefault(_city, []).extend(_rows)
 
 
 # 每张卡的主点，按卡片 key 存：desc 是给眼睛看的一句话，抠不出可靠的地名
@@ -1035,11 +1380,127 @@ def _social_of(key: str) -> dict[str, Any]:
     }
 
 
+def _me_user() -> str | None:
+    """当前登录账号名；游客返回 None。"""
+    return st.session_state.get("_user")
+
+
+def _me_nick() -> str:
+    return str(st.session_state.get("_nick") or _me_user() or "旅行者")
+
+
+def _is_logged_in() -> bool:
+    return _me_user() is not None
+
+
 def _me_id() -> str:
-    """一个浏览器会话一个匿名 id，用来判断「我赞过没有」。"""
+    """点赞 / 评论的身份标识：登录后用稳定账号 id，游客用一次性会话 id。"""
+    u = _me_user()
+    if u:
+        return "u:" + u
     if "_visitor" not in st.session_state:
         st.session_state["_visitor"] = uuid.uuid4().hex[:12]
     return st.session_state["_visitor"]
+
+
+# ---------------------------------------------------------------------------
+# 本地账号：登录后才能点赞 / 评论，游客只可生成规划。账号与口令落本地 JSON，
+# 口令用 salt + pbkdf2 哈希，不存明文；答辩演示用，未接第三方鉴权。
+# ---------------------------------------------------------------------------
+ACCOUNTS_PATH = SOCIAL_PATH.parent / "accounts.json"
+
+
+def _accounts_load() -> dict[str, dict[str, Any]]:
+    try:
+        raw = json.loads(ACCOUNTS_PATH.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _accounts_save(data: dict[str, dict[str, Any]]) -> bool:
+    temporary = ACCOUNTS_PATH.with_suffix(".tmp")
+    try:
+        ACCOUNTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        temporary.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        temporary.replace(ACCOUNTS_PATH)
+        return True
+    except OSError:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
+def _hash_pwd(pwd: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac("sha256", pwd.encode(), salt.encode(), 120_000).hex()
+
+
+def _do_signup(username: str, pwd: str, nick: str) -> tuple[bool, str]:
+    username = username.strip()
+    if not (2 <= len(username) <= 20):
+        return False, "用户名 2–20 个字符"
+    if len(pwd) < 8:
+        return False, "密码至少 8 位"
+    if len(pwd) > 128:
+        return False, "密码不能超过 128 位"
+    acc = _accounts_load()
+    if username in acc:
+        return False, "这个用户名已被注册"
+    salt = uuid.uuid4().hex[:16]
+    acc[username] = {
+        "salt": salt,
+        "hash": _hash_pwd(pwd, salt),
+        "nick": (nick.strip() or username)[:20],
+    }
+    if not _accounts_save(acc):
+        return False, "账号暂时无法保存，请稍后重试。"
+    st.session_state["_user"] = username
+    st.session_state["_nick"] = acc[username]["nick"]
+    return True, "注册成功，已登录"
+
+
+def _do_login(username: str, pwd: str) -> tuple[bool, str]:
+    username = username.strip()
+    now = time.time()
+    failures = st.session_state.setdefault("_login_failures", {})
+    record = failures.get(username) or {"attempts": [], "blocked_until": 0.0}
+    if record["blocked_until"] > now:
+        remaining = math.ceil(record["blocked_until"] - now)
+        return False, f"尝试次数太多，请 {remaining} 秒后再试"
+    record["attempts"] = [stamp for stamp in record["attempts"] if now - stamp < 300]
+    if len(record["attempts"]) >= 5:
+        record["blocked_until"] = now + 60
+        failures[username] = record
+        return False, "尝试次数太多，请 60 秒后再试"
+    acc = _accounts_load()
+    row = acc.get(username)
+    ok = bool(row) and hmac.compare_digest(
+        row.get("hash", ""), _hash_pwd(pwd, row.get("salt", ""))
+    )
+    if not ok:
+        record["attempts"].append(now)
+        failures[username] = record
+        return False, "用户名或密码不对"
+    failures.pop(username, None)
+    st.session_state["_user"] = username
+    st.session_state["_nick"] = row.get("nick") or username
+    return True, "登录成功"
+
+
+def _do_logout() -> None:
+    st.session_state.pop("_user", None)
+    st.session_state.pop("_nick", None)
+
+
+def _require_login(action: str) -> bool:
+    """点赞 / 评论前校验：已登录放行，否则提示并弹出登录框。"""
+    if _is_logged_in():
+        return True
+    st.toast(f"登录后才能{action}，先登录一下吧", icon="🔒")
+    st.session_state["_login_open"] = True
+    return False
 
 
 def _social_score(key: str) -> float:
@@ -1094,7 +1555,10 @@ def _fill(pool: list[dict[str, Any]], groups: list[list[dict[str, Any]]], limit:
 
 
 def _national_groups() -> list[list[dict[str, Any]]]:
-    return [CITY_CARDS[one] for one in CITY_PRIORITY if one in CITY_CARDS]
+    # 优先运营城市排在前面，其余有卡的城市补齐，保证新补线路也进全国池
+    ordered = [c for c in CITY_PRIORITY if c in CITY_CARDS]
+    rest = [c for c in CITY_CARDS if c not in ordered]
+    return [CITY_CARDS[c] for c in ordered + rest]
 
 
 def pick_recommendations(limit: int = CARD_SLOTS) -> tuple[list[dict[str, Any]], str]:
@@ -1146,11 +1610,102 @@ PROVINCE_OF_CITY: dict[str, str] = {
     for city in cities
 }
 
+# 当月热门路线：按季节在现有内置城市池里轮换，每季 4 座（含少量小众目的地）；
+# 没有内置数据的省份不编造卡片。键为月份，值为按推荐顺序排列的城市名。
+_MONTH_CITIES: dict[int, list[str]] = {
+    12: ["厦门市", "广州市", "深圳市", "大理市"],
+    1:  ["厦门市", "广州市", "深圳市", "大理市"],
+    2:  ["厦门市", "广州市", "深圳市", "大理市"],
+    3:  ["杭州市", "成都市", "西安市", "北京市"],
+    4:  ["杭州市", "成都市", "西安市", "北京市"],
+    5:  ["杭州市", "成都市", "西安市", "北京市"],
+    6:  ["甘孜州", "大理市", "杭州市", "厦门市"],
+    7:  ["甘孜州", "大理市", "杭州市", "厦门市"],
+    8:  ["甘孜州", "大理市", "杭州市", "厦门市"],
+    9:  ["北京市", "西安市", "成都市", "大理市"],
+    10: ["北京市", "西安市", "成都市", "大理市"],
+    11: ["北京市", "西安市", "成都市", "大理市"],
+}
+MONTHLY_FEATURED_N = 4
+
+
+def _monthly_featured(month: int) -> list[dict[str, Any]]:
+    """按当月季节挑推荐卡片：每城取第一条，不足再用全国热门补齐，凑满固定列数。"""
+    picked: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for city in _MONTH_CITIES.get(month, []):
+        group = CITY_CARDS.get(city) or []
+        if group and group[0]["key"] not in seen:
+            picked.append(group[0])
+            seen.add(group[0]["key"])
+    if len(picked) < MONTHLY_FEATURED_N:
+        for group in CITY_CARDS.values():
+            for card in group:
+                if card["key"] not in seen:
+                    picked.append(card)
+                    seen.add(card["key"])
+                    break
+            if len(picked) >= MONTHLY_FEATURED_N:
+                break
+    return picked[:MONTHLY_FEATURED_N]
+
+
+def _monthly_featured_keys(month: int) -> set[str]:
+    return {card["key"] for card in _monthly_featured(month)}
+
+
+# 小众目的地：收录城市里相对冷门的几座；另带「特种兵拉练」标签的深度线路也算小众。
+# 热门（当月推荐）优先标红，其余命中小众规则的标克莱因蓝。
+NICHE_CITIES = {"甘孜州", "大理市", "梅州市"}
+_NICHE_TAGS = {"特种兵拉练"}
+
+
+def _is_niche_card(card: dict[str, Any]) -> bool:
+    p = card.get("payload") or {}
+    if str(p.get("city") or "") in NICHE_CITIES:
+        return True
+    return bool(_NICHE_TAGS & set(p.get("preferences") or []))
+
+
+def _niche_keys(month: int) -> set[str]:
+    hot = _monthly_featured_keys(month)
+    return {
+        card["key"] for group in CITY_CARDS.values() for card in group
+        if card["key"] not in hot and _is_niche_card(card)
+    }
+
 # 胶囊三元组 = (显示名, 存状态的 key, 匹配值)；每组第一项都是「全部」，空值表示该维度不约束
-HOME_PROVINCE_CHIPS: list[tuple[str, str, Any]] = [("全部省份", "hf_prov", "")] + [
-    (p.replace("省", "").replace("市", ""), "hf_prov", p)
-    for p in ("北京市", "上海市", "广东省", "四川省", "浙江省", "云南省", "福建省", "陕西省")
-]
+def _prov_short(p: str) -> str:
+    """省份显示名：去掉省/市/自治区后缀，胶囊上只留短名。"""
+    return (p.replace("壮族自治区", "").replace("维吾尔自治区", "")
+             .replace("回族自治区", "").replace("自治区", "")
+             .replace("省", "").replace("市", ""))
+
+
+# 省份全称 -> 拼音（仅用于分类筛选按 A-Z 排序，不参与展示）
+_PROV_PINYIN: dict[str, str] = {
+    "北京市": "beijing", "上海市": "shanghai", "天津市": "tianjin", "重庆市": "chongqing",
+    "广东省": "guangdong", "广西壮族自治区": "guangxi", "海南省": "hainan",
+    "四川省": "sichuan", "贵州省": "guizhou", "云南省": "yunnan",
+    "浙江省": "zhejiang", "江苏省": "jiangsu", "安徽省": "anhui", "江西省": "jiangxi",
+    "福建省": "fujian", "山东省": "shandong", "河南省": "henan", "湖北省": "hubei",
+    "湖南省": "hunan", "河北省": "hebei", "山西省": "shanxi", "陕西省": "shaanxi",
+    "辽宁省": "liaoning", "吉林省": "jilin", "黑龙江省": "heilongjiang",
+    "甘肃省": "gansu", "青海省": "qinghai", "宁夏回族自治区": "ningxia",
+    "新疆维吾尔自治区": "xinjiang", "西藏自治区": "xizang", "内蒙古自治区": "neimenggu",
+}
+
+
+def _province_chips() -> list[tuple[str, str, Any]]:
+    """省份胶囊：全部置顶，其余按拼音 A-Z 排序。"""
+    provs = sorted(
+        DESTINATION_TREE.get("🇨🇳 中国", {}).keys(),
+        key=lambda p: (_PROV_PINYIN.get(p, p), p),
+    )
+    return [("全部省份", "hf_prov", "")] + [(_prov_short(p), "hf_prov", p) for p in provs]
+
+
+HOME_PROVINCE_CHIPS: list[tuple[str, str, Any]] = _province_chips()
 HOME_COMPANION_CHIPS: list[tuple[str, str, Any]] = [
     ("全部同行", "hf_comp", ""),
     ("带老人", "hf_comp", ("带老人",)),
@@ -1170,6 +1725,28 @@ HOME_PREF_CHIPS: list[tuple[str, str, Any]] = [
     ("慢节奏", "hf_pref", ("少走路/休闲游",)),
     ("亲子友好", "hf_pref", ("亲子友好",)),
 ]
+# 消费档次组：按卡片真实人均预算（总预算/人数）分档，空值表示不约束
+HOME_BUDGET_CHIPS: list[tuple[str, str, Any]] = [
+    ("全部档次", "hf_budget", ""),
+    ("经济实惠", "hf_budget", "eco"),
+    ("均衡舒适", "hf_budget", "mid"),
+    ("品质进阶", "hf_budget", "lux"),
+]
+# 人均预算分档阈值（元/人）：eco ≤ 1200，mid 1200–1900，lux > 1900
+_BUDGET_BUCKET = {"eco": 1200, "mid": 1900}
+_BUDGET_LABELS = {value: label for label, _, value in HOME_BUDGET_CHIPS}
+
+
+def _budget_bucket(card: dict[str, Any]) -> str:
+    p = card.get("payload") or {}
+    per = float(p.get("budget") or 0) / max(1, int(p.get("people") or 1))
+    if per <= _BUDGET_BUCKET["eco"]:
+        return "eco"
+    if per <= _BUDGET_BUCKET["mid"]:
+        return "mid"
+    return "lux"
+
+
 # 排序组：默认按点赞+评论热度，另有「人均 / 天数」两种真实字段排序
 HOME_SORT_CHIPS: list[tuple[str, str, Any]] = [
     ("最受欢迎", "hf_sort", ""),
@@ -1182,7 +1759,6 @@ APP_REPO_URL = "https://github.com/Dwy0418/travel-agent"
 HOME_NAV_LINKS = [
     ("行程规划", "guide", "?page=home"),
     ("目的地", "dest", "?page=dest"),
-    ("发现路线", "filter", "?page=filter"),
 ]
 # 旅行指南页两个分区的条数：热门按热度取，小众按特色标签取，两拨不重复
 HOME_HOT_N = 12
@@ -1199,12 +1775,13 @@ HOME_DEST_LINKS = [
 ]
 
 
-def _home_filter_state() -> tuple[str, tuple[str, ...], tuple[str, ...], str]:
-    """读首页四个条件：省份 / 同行人 / 特色 / 排序，空值表示该维度不过滤。"""
+def _home_filter_state() -> tuple[str, tuple[str, ...], tuple[str, ...], str, str]:
+    """读首页条件：省份 / 同行人 / 特色 / 消费档次 / 排序，空值表示该维度不过滤。"""
     return (
         str(st.session_state.get("hf_prov", "") or ""),
         tuple(st.session_state.get("hf_comp", ()) or ()),
         tuple(st.session_state.get("hf_pref", ()) or ()),
+        str(st.session_state.get("hf_budget", "") or ""),
         str(st.session_state.get("hf_sort", "") or ""),
     )
 
@@ -1224,8 +1801,9 @@ def _sort_cards(cards: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
     return cards
 
 
-def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tuple) -> list[dict[str, Any]]:
-    """按三个分类条件过滤卡片池，空条件跳过对应维度。"""
+def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tuple,
+                   budget: str = "") -> list[dict[str, Any]]:
+    """按分类条件过滤卡片池，空条件跳过对应维度。"""
     out: list[dict[str, Any]] = []
     for item in cards:
         payload = item.get("payload") or {}
@@ -1235,11 +1813,14 @@ def _filter_cards(cards: list[dict[str, Any]], prov: str, comp: tuple, pref: tup
             continue
         if pref and not set(pref) & set(payload.get("preferences") or []):
             continue
+        if budget and _budget_bucket(item) != budget:
+            continue
         out.append(item)
     return out
 
 
-def _wz_card_html(preset: dict[str, Any], eager: bool = False) -> str:
+def _wz_card_html(preset: dict[str, Any], eager: bool = False, hot: bool = False,
+                   niche: bool = False) -> str:
     """指南卡：16:9 封面 + 白底文字块 + 底部「生成 / 点赞 / 评论」一行，点击图片标题进详情。"""
     payload = preset.get("payload") or {}
     days = int(payload.get("days") or 0)
@@ -1247,10 +1828,22 @@ def _wz_card_html(preset: dict[str, Any], eager: bool = False) -> str:
     budget = float(payload.get("budget") or 0)
     key = escape(str(preset["key"]), quote=True)
     src = escape(_cover_url(preset["img"]), quote=True)
+    if hot:
+        badge = "<span class='wz-hot-badge'>🔥 本月热门</span>"
+    elif niche:
+        badge = "<span class='wz-niche-badge'>🏔 小众</span>"
+    else:
+        badge = ""
     # 首批直接内联背景图（首屏不等脚本），其余挂 data-bg 由视口脚本按需加载
-    img = f"<div class='wz-img' style=\"background-image:url('{src}')\"></div>" if eager else (
-        f"<div class='wz-img' data-bg=\"{src}\"></div>"
+    img = f"<div class='wz-img' style=\"background-image:url('{src}')\">{badge}</div>" if eager else (
+        f"<div class='wz-img' data-bg=\"{src}\">{badge}</div>"
     )
+    if hot:
+        card_cls = "wz-card wz-card--hot"
+    elif niche:
+        card_cls = "wz-card wz-card--niche"
+    else:
+        card_cls = "wz-card"
     # 只留天数与人均：城市名在标题里已经出现过一次，不再重复一遍
     meta = []
     if days:
@@ -1259,26 +1852,46 @@ def _wz_card_html(preset: dict[str, Any], eager: bool = False) -> str:
         meta.append(f"<span class='wz-price'>人均¥{budget / people:,.0f}</span>")
     soc = _social_of(str(preset["key"]))
     liked = _me_id() in soc["likes"]
-    like_cls = "wz-like on" if liked else "wz-like"
+    if _is_logged_in():
+        like_el = (
+            f"<a class='{'wz-like on' if liked else 'wz-like'}' href='?like={key}' title='点赞'>"
+            f"{'💚' if liked else '👍'} {len(soc['likes'])}</a>"
+        )
+        cmt_el = (
+            f"<a class='wz-cmt' href='?cmt={key}' title='评论'>"
+            f"💬 {len(soc['comments'])}</a>"
+        )
+    else:
+        # 游客：只看得到点赞 / 评论数，不能操作，点了由服务端弹登录
+        like_el = f"<span class='wz-lock' title='登录后可点赞'>🔒 {len(soc['likes'])}</span>"
+        cmt_el = f"<span class='wz-lock' title='登录后可评论'>🔒 {len(soc['comments'])}</span>"
     return (
-        f"<div class='wz-card'><a class='wz-main' href='?c={key}'>"
+        f"<div class='{card_cls}'><a class='wz-main' href='?c={key}'>"
         f"{img}<div class='wz-body'><div class='wz-tag'>{escape(preset['tag'])}</div>"
         f"<div class='wz-title'>{escape(preset['title'])}</div>"
         f"<div class='wz-desc'>{escape(preset['desc'])}</div>"
         f"<div class='wz-foot'>{''.join(meta)}</div></div></a>"
         "<div class='wz-actions'>"
         f"<a class='wz-gen' href='?r={key}'>套用路线</a>"
-        f"<a class='{like_cls}' href='?like={key}' title='点赞'>{'💚' if liked else '👍'} "
-        f"{len(soc['likes'])}</a>"
-        f"<a class='wz-cmt' href='?cmt={key}' title='评论'>💬 {len(soc['comments'])}</a>"
+        f"{like_el}{cmt_el}"
         "</div></div>"
     )
 
 
 def _home_grid_html(cards: list[dict[str, Any]], eager: int = 4) -> str:
     """卡片网格：纯 CSS grid 一次铺出来，列数由样式决定，不用 Streamlit 的列做格子。"""
-    body = "".join(_wz_card_html(item, eager=idx < eager) for idx, item in enumerate(cards))
-    return f"<div class='wz-grid'>{body}</div>"
+    month = date.today().month
+    hot_keys = _monthly_featured_keys(month)
+    niche_keys = _niche_keys(month)
+    body = "".join(
+        _wz_card_html(
+            item, eager=idx < eager,
+            hot=item["key"] in hot_keys, niche=item["key"] in niche_keys,
+        )
+        for idx, item in enumerate(cards)
+    )
+    preload = _cover_preload_html(cards[:8])  # 首屏封面提前 preload，减少灰块
+    return f"{preload}<div class='wz-grid'>{body}</div>"
 
 
 def _inject_wz_lazy() -> None:
@@ -1298,7 +1911,12 @@ def _inject_wz_lazy() -> None:
         "if(es[i].isIntersecting){io.unobserve(es[i].target);load(es[i].target);}}},"
         "{root:root,rootMargin:'600px 0px'});"
         "for(var j=0;j<els.length;j++)io.observe(els[j]);"
-        "setTimeout(all,2500);}go();})();</script></body></html>"
+        "setTimeout(all,2500);}go();"
+        "function bindProv(){var row=null;try{row=p.document.querySelector('.st-key-hfrow_prov');}catch(e){}"
+        "if(!row){setTimeout(bindProv,200);return;}"
+        "row.addEventListener('wheel',function(e){"
+        "if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){row.scrollLeft+=e.deltaY;e.preventDefault();}},"
+        "{passive:false});}bindProv();})();</script></body></html>"
     )
     frame = getattr(st, "iframe", None)
     if callable(frame):
@@ -1341,15 +1959,17 @@ def _city_short(city: str) -> str:
     return name
 
 
-def _home_filter_panel(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
-    """分类筛选面板：省份 / 同行 / 特色 / 排序四组各占一行，放不下自动折行，右侧不再被裁掉一截。"""
+def _home_filter_panel(prov: str, comp: tuple, pref: tuple, budget: str, sort: str) -> None:
+    """分类筛选面板：省份 / 同行 / 特色 / 消费档次 / 排序各组各占一行，放不下自动折行。"""
     groups = [
         ("省份", HOME_PROVINCE_CHIPS),
         ("同行", HOME_COMPANION_CHIPS),
         ("特色", HOME_PREF_CHIPS),
+        ("消费档次", HOME_BUDGET_CHIPS),
         ("排序", HOME_SORT_CHIPS),
     ]
-    current = {"hf_prov": prov, "hf_comp": comp, "hf_pref": pref, "hf_sort": sort}
+    current = {"hf_prov": prov, "hf_comp": comp, "hf_pref": pref,
+               "hf_budget": budget, "hf_sort": sort}
     with st.container(key="sec_filter"):
         st.markdown(
             "<div class='wz-sec' id='sec-filter'><h2>分类筛选</h2>"
@@ -1358,7 +1978,8 @@ def _home_filter_panel(prov: str, comp: tuple, pref: tuple, sort: str) -> None:
         )
         for name, chips in groups:
             st.markdown(f"<div class='wz-flabel'>{name}</div>", unsafe_allow_html=True)
-            with st.container(key=f"hfrow_{name}"):
+            row_key = "hfrow_prov" if name == "省份" else f"hfrow_{name}"
+            with st.container(key=row_key):
                 cols = st.columns(len(chips), gap="small")
                 for col, (label, key, value) in zip(cols, chips):
                     active = (not value and not current[key]) or (bool(value) and value == current[key])
@@ -1477,6 +2098,11 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-sec_filter){padding-top:calc
   gap:8px!important;overflow:visible!important;justify-content:flex-start!important}
 .st-key-sec_filter div[data-testid="stColumn"]{flex:0 0 auto!important;width:auto!important;
   min-width:0!important;max-width:none!important;padding:0!important;border:none!important}
+/* 省份行：全部省份列出，超出宽度裁剪，悬停横向滚动挑选 */
+.st-key-hfrow_prov{max-width:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.st-key-hfrow_prov::-webkit-scrollbar{display:none}
+.st-key-hfrow_prov div[data-testid="stHorizontalBlock"]{flex-wrap:nowrap!important;width:max-content!important}
+.st-key-hfrow_prov div[data-testid="stColumn"]{flex:0 0 auto!important}
 .st-key-sec_filter button{height:30px;min-height:30px;padding:0 13px;border-radius:999px!important;
   font-size:12.5px;font-weight:600;white-space:nowrap;line-height:1;box-shadow:none!important;
   animation:none!important;transform:none!important}
@@ -1509,7 +2135,8 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-sec_filter){padding-top:calc
   border-color:#DDE6EC}
 .wz-main{display:block;text-decoration:none;color:inherit}
 .wz-img{aspect-ratio:16/9;background-size:cover;background-position:center;
-  background-color:#EEF2F5;background-repeat:no-repeat}
+  background-repeat:no-repeat;
+  background-image:linear-gradient(135deg,#E9F1EE 0%,#DCE7EF 100%)}
 .wz-body{padding:12px 14px 10px}
 .wz-tag{font-size:11px;font-weight:800;color:#F0562C;letter-spacing:.4px;margin-bottom:5px}
 .wz-title{font-size:15px;font-weight:700;color:#1A242C;line-height:1.4;
@@ -1527,8 +2154,32 @@ div[data-testid="stMainBlockContainer"]:has(.st-key-sec_filter){padding-top:calc
 .wz-like,.wz-cmt{flex:0 0 auto;font-size:12.5px;font-weight:800;color:#33424C;text-decoration:none;
   background:#F4F7F9;border:1px solid #E3EAEF;border-radius:8px;padding:6px 8px;line-height:1;
   white-space:nowrap;transition:all .18s ease}
+.wz-lock{flex:0 0 auto;font-size:12.5px;font-weight:700;color:#A9B6C0;
+  background:#F4F7F9;border:1px dashed #D9E1E7;border-radius:8px;padding:6px 8px;line-height:1;
+  white-space:nowrap;cursor:not-allowed}
 .wz-like:hover,.wz-cmt:hover{background:#EAF7F3;border-color:#BFE6DA;color:#0F8A72}
 .wz-like.on{background:#E7F7F1;border-color:#9FDCC8;color:#0F8A72}
+/* ---------- 热门路线卡：红色高亮边框 + 浅红底 + 角标 ---------- */
+.wz-img{position:relative}
+/* 热门卡：落日红暖调（暖橙红），浅落日红底 + 同色系描边与角标 */
+.wz-card--hot{border:1.5px solid #E2543A;
+  background:linear-gradient(180deg,#FCE7E0 0%,#FFF3EF 62%);
+  box-shadow:0 10px 26px rgba(226,84,58,.18)}
+.wz-card--hot:hover{border-color:#C7432E;
+  box-shadow:0 14px 32px rgba(226,84,58,.24)}
+.wz-hot-badge{position:absolute;top:10px;left:10px;z-index:2;background:#E2543A;color:#FFFFFF;
+  font-size:11px;font-weight:800;letter-spacing:.3px;padding:3px 9px;border-radius:999px;
+  box-shadow:0 4px 10px rgba(226,84,58,.35);line-height:1.3}
+.wz-card--hot .wz-tag{color:#E2543A}
+/* ---------- 小众路线卡：克莱因蓝边框 + 浅蓝底 + 角标 ---------- */
+.wz-card--niche{border:1.5px solid #002FA7;
+  background:linear-gradient(180deg,#F2F6FF 0%,#FFFFFF 62%);
+  box-shadow:0 10px 26px rgba(0,47,167,.15)}
+.wz-card--niche:hover{border-color:#00237A;box-shadow:0 14px 32px rgba(0,47,167,.22)}
+.wz-niche-badge{position:absolute;top:10px;left:10px;z-index:2;background:#002FA7;color:#FFFFFF;
+  font-size:11px;font-weight:800;letter-spacing:.3px;padding:3px 9px;border-radius:999px;
+  box-shadow:0 4px 10px rgba(0,47,167,.35);line-height:1.3}
+.wz-card--niche .wz-tag{color:#002FA7}
 /* 首页吸底输入条：整条贴死屏幕底边、左右也到边（内容仍按 1140 对齐）。
    这样卡下没有缝、两侧没有缝，卡片滑过去就是一条干净的截断线，谁也别想透出来 */
 body:has(.wz-home-flag) .st-key-composer{background:#FFFFFF;backdrop-filter:none!important;
@@ -4469,9 +5120,19 @@ def apply_pending_preset() -> None:
     if not preset:
         return
     payload = preset.get("payload") or preset
-    studio.go("home")
-    st.session_state["_selected_route"] = preset.get("key")
-    st.session_state.pop("_form_hint", None)
+    # 目的地城市墙卡片：原地在内嵌表单展开；首页精选路线卡片：保留跳首页旧行为
+    s = st.session_state
+    origin = s.pop("_pending_from", "home")
+    if origin == "dest":
+        s["page"] = "dest"
+        s["_inline_form"] = preset.get("key")
+    else:
+        s["page"] = "home"
+        s["_inline_form"] = ""
+    s["_city_open"] = s["_poi_open"] = s["_open_detail"] = ""
+    s["_home_shown"] = 0
+    s["_selected_route"] = preset.get("key")
+    s.pop("_form_hint", None)
     if not payload.get("origin") and not st.session_state.get("f_origin"):
         st.session_state["f_origin"] = st.session_state.get("_form_draft", {}).get("f_origin")
     _payload_to_state(payload)
@@ -5715,9 +6376,16 @@ def _comment_panel(preset: dict[str, Any]) -> None:
             )
     else:
         st.caption("还没有评论，第一条就留给你了。")
-    who = st.text_input(
-        "昵称（可不填）", key=f"cmt_who_{key}", max_chars=20, placeholder="匿名旅行者"
-    )
+    # 游客：只读评论，不开放点赞 / 评论输入
+    if not _is_logged_in():
+        st.caption("登录后才能点赞和评论，游客可以先去生成一份行程。")
+        if st.button("去登录 / 注册", key=f"cmt_login_{key}", type="primary", use_container_width=True):
+            st.session_state["_login_open"] = True
+            st.rerun()
+        if st.button("关闭", key=f"cmt_close_{key}", use_container_width=True):
+            st.session_state["_cmt_open"] = ""
+            st.rerun()
+        return
     body = st.text_area(
         "你想说点什么", key=f"cmt_text_{key}", max_chars=300, height=88,
         placeholder=(
@@ -5734,7 +6402,7 @@ def _comment_panel(preset: dict[str, Any]) -> None:
             row = _social_of(key)
             row["comments"] = row["comments"] + [
                 {
-                    "who": (who.strip() or "匿名旅行者")[:20],
+                    "who": _me_nick()[:20],
                     "text": text[:300],
                     "at": time.strftime("%m-%d %H:%M"),
                 }
@@ -5759,6 +6427,40 @@ def _render_comment_dialog(cards: list[dict[str, Any]]) -> None:
     @st.dialog(f"评论 · {target['title']}", width="large")
     def _dlg() -> None:
         _comment_panel(target)
+
+    _dlg()
+
+
+def _render_login_dialog() -> None:
+    """登录 / 注册弹窗：游客点点赞评论后唤起；登录态保存在当前会话。"""
+    if not st.session_state.get("_login_open"):
+        return
+
+    @st.dialog("账号 · 登录 / 注册", width="small")
+    def _dlg() -> None:
+        choice = st.radio(" ", ["登录", "注册"], horizontal=True,
+                          index=1 if st.session_state.get("_login_mode") == "signup" else 0,
+                          key="login_mode_opt", label_visibility="collapsed")
+        is_signup = choice == "注册"
+        st.session_state["_login_mode"] = "signup" if is_signup else "login"
+        uname = st.text_input("用户名", key="login_user", max_chars=20)
+        pwd = st.text_input("密码", key="login_pwd", type="password", max_chars=32)
+        nick = ""
+        if is_signup:
+            st.caption("规划不需要登录。账号仅用于点赞和评论，保存在当前应用实例中，应用重启后可能需要重新注册。")
+            nick = st.text_input("昵称（可不填）", key="login_nick", max_chars=20)
+        col_ok, col_close = st.columns(2)
+        if col_ok.button("注册" if is_signup else "登录", key="login_submit",
+                         type="primary", use_container_width=True):
+            ok, msg = (_do_signup(uname, pwd, nick) if is_signup else _do_login(uname, pwd))
+            if ok:
+                st.session_state["_login_open"] = False
+                st.rerun()
+            else:
+                st.error(msg)
+        if col_close.button("关闭", key="login_close", use_container_width=True):
+            st.session_state["_login_open"] = False
+            st.rerun()
 
     _dlg()
 
@@ -5951,8 +6653,11 @@ def _dz_city_card(city: str) -> str:
         f"{prov_chip}</div>"
         if cover else f"<div class='dz-city-img'>{prov_chip}</div>"
     )
+    presets = CITY_CARDS.get(city) or []
+    first_key = str(presets[0]["key"]) if presets else ""
+    href = f"?r={escape(first_key, quote=True)}" if first_key else f"?city={escape(city, quote=True)}"
     return (
-        f"<a class='dz-city' href='?city={escape(city, quote=True)}'>{img}"
+        f"<a class='dz-city' href='{href}'>{img}"
         "<div class='dz-city-body'><div class='dz-city-name'>"
         f"<b>{escape(_city_short(city))}</b><i>{escape(CITY_EN.get(city, ''))}</i></div>"
         f"<div class='dz-city-hook'>{escape(_qy_city_hook(city))}</div>"
@@ -6019,46 +6724,32 @@ def _dz_eat_rows(city: str) -> str:
     return "<div class='dz-list'>" + "".join(rows) + "</div>"
 
 
-def _render_dest_page() -> None:
-    """目的地页：地区胶囊 + 城市墙 + 本月推荐。城市墙上每张卡都进城市页。"""
-    st.markdown(DZ_CSS, unsafe_allow_html=True)
-    st.markdown(
-        "<div class='dz-wrap dz-page'><div class='dz-h1'>去哪儿</div>"
-        "<div class='dz-sub'>11 座城市、"
-        f"{sum(len(v) for v in POI_SCENIC.values())} 个景点、"
-        f"{sum(len(v) for v in POI_EAT.values())} 样吃的，挑一座城市往下看，或者直接去底部说一句想法。</div></div>",
-        unsafe_allow_html=True,
-    )
-    region = st.radio("分区", _QY_REGIONS, horizontal=True, label_visibility="collapsed",
-                      key="dz_region")
-    cities = [c for c in CITY_PRIORITY if c in CITY_CARDS]
-    if region != "全部":
-        cities = [c for c in cities if _qy_region_of(c) == region]
-    st.markdown(
-        f"<div class='dz-note'>当前 {escape(region)} · 共 {len(cities)} 座城市</div>",
-        unsafe_allow_html=True,
-    )
-    if cities:
-        st.markdown(_dz_city_grid(cities), unsafe_allow_html=True)
-    else:
-        st.markdown("<div class='dz-empty'>这个分区还没有收录城市，切回「全部」看看。</div>",
-                    unsafe_allow_html=True)
-
-    month = date.today().month
-    picks = [c for c in _QY_MONTH_PICKS.get(month, []) if c in CITY_CARDS]
-    if picks:
-        st.markdown(
-            f"<div class='dz-h2'><h3>{month} 月去哪儿</h3>"
-            f"<b>{escape(_QY_MONTH_NOTE.get(month, ''))}</b></div>",
-            unsafe_allow_html=True,
+def _render_inline_planner() -> None:
+    """在当前页内嵌完整规划表单（不跳页）：复用首页同一套控件，预填值由卡片带入。"""
+    cities = list(dict.fromkeys([
+        *CITY_CARDS,
+        *(city for provinces in DESTINATION_TREE.values()
+          for group in provinces.values() for city in group),
+        *studio.ORIGINS,
+    ]))
+    missing = [] if config.draft_only() else config.require_keys()
+    with st.container(key="inline_form_wrap"):
+        if st.button("收起表单", key="inline_form_close"):
+            st.session_state["_inline_form"] = ""
+            st.rerun()
+        studio.planner(
+            cities=cities, parse=parse_plan_text, city_to_region=_locate_city,
+            modes=TRANSPORT_MODE_ORDER, defaults=CONSTRAINT_DEFAULTS, missing=missing,
         )
-        st.markdown(_dz_city_grid(picks), unsafe_allow_html=True)
 
-    st.markdown(
-        "<div class='dz-note'>城市、景点、线路都来自本站内置数据；"
-        "点赞与评论是真实互动，不引用外部评分，也不编「多少人去过」。</div>",
-        unsafe_allow_html=True,
-    )
+
+def _render_dest_page(cards: list[dict[str, Any]] | None = None) -> None:
+    """目的地页：只保留分类筛选面板及其下方的筛选结果网格。"""
+    st.markdown(DZ_CSS, unsafe_allow_html=True)
+    if st.session_state.get("_inline_form"):
+        _render_inline_planner()
+    if cards:
+        _render_filter_section(cards)
 
 
 def _render_city_page(city: str) -> None:
@@ -6141,11 +6832,15 @@ def _render_city_page(city: str) -> None:
     with bar[0]:
         if st.button(("💚 已赞" if liked else "👍 点赞") + f" {len(soc['likes'])}",
                      key=f"dz_like_{city}", use_container_width=True):
-            _toggle_like(city_key)
-            st.rerun()
+            if _require_login("点赞"):
+                _toggle_like(city_key)
+                st.rerun()
     with bar[1]:
         if st.button("✍️ 写一句", key=f"dz_imp_btn_{city}", use_container_width=True):
-            st.session_state["_dz_imp"] = city_key
+            if _is_logged_in():
+                st.session_state["_dz_imp"] = city_key
+            else:
+                _require_login("评论")
             st.rerun()
     with bar[2]:
         if st.button("🧭 让管家排行程", key=f"dz_plan_{city}", use_container_width=True, type="primary"):
@@ -6262,12 +6957,16 @@ def _render_poi_page(pid: str) -> None:
     with bar[0]:
         if st.button(("💚 已赞" if liked else "👍 点赞") + f" {len(soc['likes'])}",
                      key=f"dzp_like_{pid}", use_container_width=True):
-            _toggle_like(str(poi["id"]))
-            st.rerun()
+            if _require_login("点赞"):
+                _toggle_like(str(poi["id"]))
+                st.rerun()
     with bar[1]:
         if st.button(f"💬 评论 {len(soc['comments'])}", key=f"dzp_cmt_{pid}",
                      use_container_width=True):
-            st.session_state["_dz_cmt_poi"] = str(poi["id"])
+            if _is_logged_in():
+                st.session_state["_dz_cmt_poi"] = str(poi["id"])
+            else:
+                _require_login("评论")
             st.rerun()
     with bar[2]:
         if st.button("🧭 以这一站排行程", key=f"dzp_plan_{pid}", type="primary",
@@ -6429,21 +7128,54 @@ def render_today(result):
                                help="单文件、全内联样式，断网也能看时间、地点和待核实信息。")
 
 
+def _pref_select(label: str, options: list[str], saved_value: str, key: str) -> str:
+    """下拉框：第一项是「未指定」，内部存空串；已存值不合法时回到未指定。"""
+    labels = ["未指定", *options]
+    idx = options.index(saved_value) + 1 if saved_value in options else 0
+    chosen = st.selectbox(label, labels, index=idx, key=key)
+    return "" if chosen == "未指定" else chosen
+
+
 def _prefs_panel():
-    """偏好：开启后只补没说过的默认；关掉即不再自动应用，本趟亲口说的始终优先。"""
+    """偏好：与首页输入卡条件对齐；开启后只补这次没说到的项，本趟亲口说的始终优先。"""
     saved = store.prefs()
     with st.expander("我的旅行偏好", expanded=False):
         on = st.toggle("按偏好自动补充条件", value=saved["enabled"], key="pref_on",
                        help="只在这次规划没说到的项上补默认值。")
+        row = st.columns(2)
+        days = row[0].number_input("天数", min_value=1, max_value=10, step=1,
+                                   value=int(saved["days"]) if str(saved["days"] or "").isdigit() else 2,
+                                   key="pref_days")
+        people = row[1].number_input("人数", min_value=1, max_value=999999, step=1,
+                                     value=int(saved["people"]) if str(saved["people"] or "").isdigit() else 2,
+                                     key="pref_people")
+        companion = _pref_select("同行类型", COMPANION_LABELS, saved["companion"], "pref_companion")
+        row = st.columns(3)
+        budget_style = _pref_select("消费档次", list(profile.BUDGET_STYLES), saved["budget_style"], "pref_budget_style")
+        hotel_style = _pref_select("住宿偏好", list(profile.HOTEL_STYLES), saved["hotel_style"], "pref_hotel_style")
+        food_style = _pref_select("吃饭偏好", list(profile.FOOD_STYLES), saved["food_style"], "pref_food_style")
+        row = st.columns(2)
+        transport_priority = _pref_select("市内交通优先考虑", list(profile.TRANSPORT_PRIORITIES),
+                                          saved["transport_priority"], "pref_transport_priority")
+        pace = _pref_select("旅行节奏", list(profile.PACES), saved["pace"], "pref_pace")
         walk = st.checkbox("少走路、每天最多两个点", value=saved["walk"], key="pref_walk")
         food = st.text_input("饮食要求", value=saved["food"], key="pref_food",
                              placeholder="例如 不吃辣 / 素食 / 海鲜过敏")
+        must_do = st.text_input("一定要安排", value=saved["must_do"], key="pref_must_do",
+                                placeholder="例如：看日落、吃客家菜、住在老城区", max_chars=120)
+        hotel_requirements = st.text_input("住宿硬要求", value=saved["hotel_requirements"],
+                                          key="pref_hotel_req", placeholder="例如：电梯、禁烟、两张床、近地铁", max_chars=100)
         money = st.number_input("默认总预算（元，0 表示不限）", min_value=0, step=500,
                                 value=int(saved["budget"] or 0), key="pref_budget")
         cols = st.columns(2)
         if cols[0].button("保存偏好", key="pref_save", width="stretch"):
-            ok, why = store.save_prefs({"enabled": on, "walk": walk, "food": food.strip(),
-                                        "budget": int(money) or None})
+            ok, why = store.save_prefs({
+                "enabled": on, "walk": walk, "food": food.strip(),
+                "budget": int(money) or None, "days": int(days), "people": int(people),
+                "companion": companion, "budget_style": budget_style, "hotel_style": hotel_style,
+                "food_style": food_style, "transport_priority": transport_priority, "pace": pace,
+                "must_do": must_do.strip(), "hotel_requirements": hotel_requirements.strip(),
+            })
             (st.success if ok else st.warning)("已保存偏好。" if ok else why)
         if cols[1].button("清空偏好", key="pref_clear", width="stretch"):
             ok, why = store.clear_prefs()
@@ -6566,8 +7298,8 @@ def _recent_trips():
                         st.rerun()
 
     with st.expander("导入同行副本"):
-        st.caption("只读取 JSON 行程副本，校验版本与结构；导入失败不会覆盖现有存档，也不会执行文件里的任何代码。")
-        upload = st.file_uploader("选择副本文件", type=["json"], key="import_file")
+        st.caption("只读取 JSON 行程副本（.json / .txt 纯文本），校验版本与结构；导入失败不会覆盖现有存档，也不会执行文件里的任何代码。")
+        upload = st.file_uploader("选择副本文件", type=["json", "txt"], key="import_file")
         if upload is not None:
             text = upload.getvalue().decode("utf-8", "ignore")
             ok, why, trip = store.import_payload(text)
@@ -6611,25 +7343,45 @@ def _render_guide_page():
     studio.planner(cities=cities, parse=parse_plan_text, city_to_region=_locate_city,
                    modes=TRANSPORT_MODE_ORDER, defaults=CONSTRAINT_DEFAULTS,
                    missing=missing)
-    studio.cards(find_card, _open_example, missing)
+    studio.service_strip()
+    studio.cards(find_card, _open_example, missing, featured=_monthly_featured(date.today().month))
 
 
-def _render_filter_page(cards: list[dict[str, Any]]) -> None:
-    """分类筛选页：四组条件 + 结果网格（分批加载）+ 吸底输入卡（输入卡由 main 渲染）。"""
-    prov, comp, pref, sort = _home_filter_state()
+def _render_filter_section(cards: list[dict[str, Any]]) -> None:
+    """线路筛选区：条件组 + 结果网格（分批加载）。目的地页合并复用这一段。"""
+    prov, comp, pref, budget, sort = _home_filter_state()
     picked = [prov.replace("省", "").replace("市", "")] if prov else []
     picked += ["/".join(comp)] if comp else []
     picked += ["/".join(pref)] if pref else []
+    picked += [_BUDGET_LABELS[budget]] if budget in _BUDGET_LABELS else []
     picked += [HOME_SORT_LABELS[sort]] if sort in HOME_SORT_LABELS else []
-    result = _filter_cards(cards, prov, comp, pref) if (prov or comp or pref) else cards
+    result: list[dict[str, Any]] = []
+    relax_note = ""
+    if any((prov, comp, pref, budget)):
+        # 空组合逐级放宽：先去掉档次，再去掉特色，再去掉同行，省份保留
+        for stage, (rc, rp, rb) in enumerate(
+                ((comp, pref, budget), (comp, pref, ""), (comp, "", ""), ((), "", ""))):
+            result = _filter_cards(cards, prov, rc, rp, rb)
+            if result:
+                if stage > 0:
+                    relax_note = "当前组合较少，已放宽部分条件展示相近路线"
+                break
+    else:
+        result = cards
+    if not result:
+        # 该省份整省暂无路线：回退全国池，避免出现空结果框
+        result = cards
+        relax_note = "该省份暂无路线，先看全国热门推荐"
     result = _sort_cards(result, sort or "hot")
     scope = " · ".join(picked) if picked else "全国推荐"
 
-    _home_filter_panel(prov, comp, pref, sort)
+    _home_filter_panel(prov, comp, pref, budget, sort)
     st.markdown(
         _home_sec("筛选结果", f"{scope} · {len(result)} 篇", "sec-guides"),
         unsafe_allow_html=True,
     )
+    if relax_note:
+        st.caption(relax_note)
     if not result:
         st.markdown(
             "<div class='hf-empty'>这个组合暂时没有卡片，换个省份或特色再试试。</div>",
@@ -6648,6 +7400,11 @@ def _render_filter_page(cards: list[dict[str, Any]]) -> None:
     _inject_wz_lazy()
 
 
+def _render_filter_page(cards: list[dict[str, Any]]) -> None:
+    """旧筛选页入口，别名到合并后的线路筛选区。"""
+    _render_filter_section(cards)
+
+
 def render_empty_state() -> None:
     page = str(st.session_state.get("page") or "home")
     if page not in ("home", "recent"):
@@ -6661,7 +7418,7 @@ def render_empty_state() -> None:
         .stApp:has(.brandline) .st-key-trip_nav button p{color:#24483e!important}
         </style>""")
     studio.styles()
-    studio.nav(page)
+    studio.nav(page, me=_me_nick() if _is_logged_in() else None)
     if page == "home":
         _render_guide_page()
         return
@@ -6676,10 +7433,10 @@ def render_empty_state() -> None:
         page, poi = "dest", ""
     if page == "city" and city not in CITY_CARDS:
         page, city = "dest", ""
-    if page == "filter":
-        _render_filter_page(cards)
-    elif page == "dest":
-        _render_dest_page()
+    if page in ("filter", "dest"):
+        # 目的地筛选用全量卡片池，避免推荐池 72 条上限把新补线路滤掉
+        cards = [c for group in CITY_CARDS.values() for c in group]
+        _render_dest_page(cards)
     elif page == "city":
         _render_city_page(city)
     elif page == "poi":
@@ -6689,6 +7446,7 @@ def render_empty_state() -> None:
         st.rerun()
     _render_comment_dialog(cards)
     _dz_social_dialog()
+    _render_login_dialog()
 
 
 def _card_face(preset: dict[str, Any], slot: int, delay: int | None = None) -> str:
@@ -6815,7 +7573,7 @@ def _cover_url(url: str) -> str:
         return url
     base, _, query = url.partition("?")
     params = dict(p.split("=", 1) for p in query.split("&") if "=" in p)
-    params.update({"w": "720", "q": "72"})
+    params.update({"w": "640", "q": "68"})
     return base + "?" + "&".join(f"{k}={params[k]}" for k in sorted(params))
 
 
@@ -6938,6 +7696,15 @@ def _render_detail(preset: dict[str, Any]) -> None:
         with st.spinner("小红书干货超过 7 天，正在更新文案和配图…"):
             st.session_state[f"_xhs_city_payload::{xhs_key}"] = digest.fetch_digest(
                 xhs_key, limit=4, allow_refresh=True
+            )
+        st.rerun()
+    loaded_flag = f"_xhs_city_loaded::{xhs_key}"
+    if xhs is None and not st.session_state.get(loaded_flag):
+        # 默认小红书：无缓存时打开详情自动抓取一次，不再先点手动按钮；失败再回退站内预设
+        st.session_state[loaded_flag] = True
+        with st.spinner("正在抓取小红书笔记与配图…"):
+            st.session_state[f"_xhs_city_payload::{xhs_key}"] = digest.fetch_digest(
+                xhs_key or city, limit=4
             )
         st.rerun()
     if xhs is None:
@@ -7995,7 +8762,7 @@ def _idea_input(key: str) -> str:
             key=key,
             height=62,
             label_visibility="collapsed",
-            placeholder="例如：带老人、想多看博物馆，节奏别太赶 · 出发地、目的地、日期会一起交给规划器",
+            placeholder="例如：带老人、想多看博物馆，节奏别太赶；也可把收藏的攻略文字或链接贴进来，我会提炼成要点",
         )
         or ""
     )
@@ -8400,6 +9167,7 @@ def _finish_plan_job(job: _PlanJob) -> None:
     if not (result.get("itinerary") or {}).get("days"):
         st.session_state["_plan_error"] = "没有收到完整的行程，请保留条件重试。"
         return
+    result.setdefault("guide_tips", tips.collect_from_text(str(job.payload.get("idea") or "")))
     st.session_state["result"] = result
     if job.outline:
         note = _outline_diff_note(job.outline, result)
@@ -9348,6 +10116,28 @@ def render_tips(tips: list[str]) -> None:
         )
 
 
+_GUIDE_EMOJI = {"景点": "📍", "美食": "🍜", "住宿": "🏨", "交通": "🚗", "贴士": "💡"}
+
+
+def render_guide_tips(items: list[dict[str, str]]) -> None:
+    """用户贴进来的攻略/链接提炼结果：按分类分组展示，来源可追溯。"""
+    items = [x for x in items if x.get("text")]
+    if not items:
+        return
+    st.subheader("参考干货")
+    grouped: dict[str, list[dict[str, str]]] = {}
+    for item in items:
+        grouped.setdefault(item.get("category") or "贴士", []).append(item)
+    for category, rows in grouped.items():
+        emoji = _GUIDE_EMOJI.get(category, "💡")
+        st.markdown(f"**{emoji} {category}**")
+        for row in rows:
+            source = row.get("source") or ""
+            tail = f" <span style='opacity:.6'>· {escape(source)}</span>" if source and source != "粘贴内容" else ""
+            st.markdown(f"<div class='tip-card'>{escape(str(row['text']))}{tail}</div>",
+                         unsafe_allow_html=True)
+
+
 _TIP_REWRITES: tuple[tuple[str, str], ...] = (
     ("务必按开放时间入馆", "建议留意两馆的午休时间哦（12:00-13:30），避开这个时段能玩得更尽兴~"),
     ("务必按开放时间前往", "建议避开中午的休息时段，去之前看一眼开门时间会更从容哦~"),
@@ -9804,7 +10594,7 @@ _DIGEST_LIMIT = 4
 def _digest_image(path: str) -> None:
     """本地缓存图直接按文件渲染；新版用 width，老版退 use_container_width。"""
     if not Path(str(path)).exists():
-        st.caption("配图缓存已失效，可点「重新抓取」重新下载。")
+        st.caption("配图缓存已失效，刷新页面后会重新下载。")
         return
     try:
         st.image(path, width="stretch")
@@ -9959,19 +10749,23 @@ def _render_digest_body(city: str) -> None:
         # 只读缓存，不发请求：7 天内打开结果页直接出内容
         st.session_state[key] = cached
         data = cached
+    loaded_key = f"_xhs_digest_loaded::{city}"
+    if data is None and not st.session_state.get(loaded_key):
+        # 默认小红书：无缓存时打开结果页自动抓取一次，不再先点「加载干货」；失败走下方重试
+        st.session_state[loaded_key] = True
+        with st.spinner("正在搜索热门 / 小众笔记、下载全部配图与 B 站视频…"):
+            st.session_state[key] = digest.fetch_digest(cache_key or city, limit=_DIGEST_LIMIT)
+        st.rerun()
 
     if data is None:
-        cols = st.columns([3, 1])
-        with cols[0]:
-            st.caption(
-                "内容来自小红书公开笔记（非 AI 生成）：博主正文全文 + 整本实拍图集 + B 站相关视频，"
-                "每批链接固定 7 天。首次加载才会抓取，之后直接读缓存。"
-            )
-        with cols[1]:
-            if full_width_button("📥 加载干货", key=f"xhs_load::{city}"):
-                with st.spinner("正在搜索热门 / 小众笔记、下载全部配图与 B 站视频…"):
-                    st.session_state[key] = digest.fetch_digest(cache_key or city, limit=_DIGEST_LIMIT)
-                st.rerun()
+        st.caption(
+            "内容来自小红书公开笔记（非 AI 生成）：博主正文全文 + 整本实拍图集 + B 站相关视频，"
+            "每批链接固定 7 天。"
+        )
+        if full_width_button("🔁 重新抓取干货", key=f"xhs_load::{city}"):
+            with st.spinner("正在搜索热门 / 小众笔记、下载全部配图与 B 站视频…"):
+                st.session_state[key] = digest.fetch_digest(cache_key or city, limit=_DIGEST_LIMIT)
+            st.rerun()
         return
 
     # 缓存过期：只在本次页面会话里刷新一次；不刷新页面不会反复抓
@@ -10206,6 +11000,7 @@ def show_result(result: dict[str, Any]) -> None:
         st.info("这次没拿到完整的模型行程，已用本次地图查询到的地点排程。未取得的价格不计入小计。")
     render_code_changes(result.get("code_changes") or {})
     render_tips(itinerary.get("tips") or [])
+    render_guide_tips(result.get("guide_tips") or [])
     # 使用标准竖向滚动，不劫持移动端滑动和浏览器返回手势。
 
 
@@ -10248,8 +11043,14 @@ def apply_home_anchor() -> None:
     run = str(qp.get("r") or "")
     like = str(qp.get("like") or "")
     cmt = str(qp.get("cmt") or "")
-    if not any((page, city, poi, g, prov, detail, run, like, cmt)):
+    login = str(qp.get("login") or "")
+    logout = str(qp.get("logout") or "")
+    if not any((page, city, poi, g, prov, detail, run, like, cmt, login, logout)):
         return
+    if login:
+        st.session_state["_login_open"] = True
+    if logout:
+        _do_logout()
     if page in ("home", "filter", "dest"):
         st.session_state["page"] = page
         st.session_state["_home_shown"] = 0
@@ -10286,14 +11087,19 @@ def apply_home_anchor() -> None:
         st.session_state["_open_detail"] = detail
     if run and (card := find_card(run)):
         st.session_state["_pending_preset"] = card
+        st.session_state["_pending_from"] = "dest"
     if like:
-        # 同一个人再点一次就是取消赞；热度和排名下一次渲染立刻生效
-        was_liked = _me_id() in _social_of(like)["likes"]
-        _toggle_like(like)
-        st.toast("已取消点赞" if was_liked else "已点赞，排序会按热度更新", icon="👍")
+        # 登录后才允许点赞；游客点了只弹登录提示，不写任何记录
+        if _require_login("点赞"):
+            was_liked = _me_id() in _social_of(like)["likes"]
+            _toggle_like(like)
+            st.toast("已取消点赞" if was_liked else "已点赞，排序会按热度更新", icon="👍")
     if cmt:
-        st.session_state["_cmt_open"] = cmt
-    for name in ("page", "city", "poi", "g", "p", "c", "r", "like", "cmt"):
+        if _is_logged_in():
+            st.session_state["_cmt_open"] = cmt
+        else:
+            _require_login("评论")
+    for name in ("page", "city", "poi", "g", "p", "c", "r", "like", "cmt", "login", "logout"):
         try:
             del st.query_params[name]
         except Exception:

@@ -18,7 +18,7 @@ gatherUsageStats = false
 headless = true
 enableCORS = true
 enableXsrfProtection = true
-maxUploadSize = 5
+maxUploadSize = 20
 
 [client]
 # 详细异常只留在服务器日志中。

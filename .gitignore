@@ -12,6 +12,7 @@ __pycache__/
 *.pyc
 
 data/social.json
+data/accounts.json
 
 # 调试截图与一次性探针：证据留在磁盘，不进仓库；正式探针仍可提交
 results/
