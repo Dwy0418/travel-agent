@@ -109,7 +109,7 @@ def hero():
     st.markdown(
         f'<div class="lake" id="sec-top" style="background-image:url({image_uri("lake")})">'
         '<div class="lake-shade"></div><div class="lake-text">'
-        '<div class="hero-kicker"><span></span>TRAVEL, AT YOUR PACE</div>'
+        '<div class="hero-kicker"><span></span>自由出发 · 安心规划</div>'
         '<h1>去有风的地方，<br>把日子过慢一点。</h1>'
         "<p>住哪里、吃什么、怎么走，按你的喜好安排。</p>"
         '<div class="hero-traits"><span>免登录开始</span><i></i><span>费用状态看得见</span><i></i><span>不自动下单</span></div>'
