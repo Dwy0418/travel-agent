@@ -20,12 +20,12 @@ from html import escape
 from pathlib import Path
 from typing import Any
 import urllib.request
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode
 
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, digest, draft, agent, config, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, covers, digest, draft, agent, config, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -205,7 +205,8 @@ TYPE_LABEL = {
     "rest": "休息",
 }
 
-TRANSPORT_LABEL = {"driving": "打车/自驾", "walking": "步行", "transit": "公交地铁"}
+TRANSPORT_LABEL = {"driving": "打车/自驾", "walking": "步行", "transit": "公交地铁", "bicycle": "骑行"}
+TRANSPORT_ICON = {"walking": "🚶", "driving": "🚗", "transit": "🚌", "bicycle": "🚲"}
 
 PRESETS: list[dict[str, Any]] = [
     {
@@ -265,9 +266,25 @@ PRESETS: list[dict[str, Any]] = [
 # ---------------------------------------------------------------------------
 # 目的地级联推荐数据：全国池 / 省级 / 市级，全部由 CITY_CARDS 派生
 # ---------------------------------------------------------------------------
+class _PhotoUrl(str):
+    """既是可直接塞进 CSS 的图片地址，又保留原始 photo id：背景要另一档尺寸时还得找得到原图。"""
+
+    photo: str = ""
+
+
 def _img(photo_id: str) -> str:
-    """拼接 Unsplash 固定图源：统一 900 宽、等比裁切，保证卡片清晰度。"""
-    return f"https://images.unsplash.com/{photo_id}?q=80&w=900&auto=format&fit=crop"
+    """卡片封面：本地 webp 直接内联（校园网下 Unsplash 单张要 6 秒），缺图才走远程。"""
+    url = covers.uri(f"https://images.unsplash.com/{photo_id}?q=80&w=900&auto=format&fit=crop")
+    tagged = _PhotoUrl(url)
+    tagged.photo = photo_id
+    return tagged
+
+
+# PRESETS 定义在 _img 之前，这里把三张热门卡片的封面也换成本地图源
+for _preset in PRESETS:
+    _photo = covers.PHOTO.search(str(_preset.get("img") or ""))
+    if _photo:
+        _preset["img"] = _img(_photo.group(0))
 
 
 # 卡片配图：每座城市 6 张，顺序与下面 RAW / EXTRA_RAW 的卡片一一对应。
@@ -1260,7 +1277,8 @@ def _poi_lines(name: str, limit: int = 3) -> list[dict[str, Any]]:
 # 结构：{卡片key: {"likes": [会话id…], "comments": [{"who","text","at"}…]}}
 # likes 存匿名会话 id，天然去重，也支持「再点一次取消」
 # ---------------------------------------------------------------------------
-SOCIAL_PATH = Path(__file__).resolve().parent / "data" / "social.json"
+SOCIAL_PATH = Path(os.environ.get("TRAVEL_AGENT_DATA")
+                   or (Path(__file__).resolve().parent / "data")) / "social.json"
 SOCIAL_TABLE = "/rest/v1/wz_social"
 SOCIAL_TTL = 15.0  # 云表缓存多少秒后重拉，别每次 rerun 都请求一遍
 
@@ -1458,7 +1476,8 @@ def _do_signup(username: str, pwd: str, nick: str) -> tuple[bool, str]:
         return False, "账号暂时无法保存，请稍后重试。"
     st.session_state["_user"] = username
     st.session_state["_nick"] = acc[username]["nick"]
-    return True, "注册成功，已登录"
+    _set_login_cookie(username)
+    return True, "注册成功，已登录（下次打开仍保持登录）"
 
 
 def _do_login(username: str, pwd: str) -> tuple[bool, str]:
@@ -1486,12 +1505,154 @@ def _do_login(username: str, pwd: str) -> tuple[bool, str]:
     failures.pop(username, None)
     st.session_state["_user"] = username
     st.session_state["_nick"] = row.get("nick") or username
-    return True, "登录成功"
+    _set_login_cookie(username)
+    return True, "登录成功（已记住，刷新不用重登）"
 
 
 def _do_logout() -> None:
     st.session_state.pop("_user", None)
     st.session_state.pop("_nick", None)
+    _drop_login_cookie()
+
+
+# ---------------------------------------------------------------------------
+# 登录状态跨会话保留：票据存 accounts.json（只存哈希），浏览器里只留一个 Cookie。
+# 刷新、重开标签页、第二天再打开都还是登录状态；退出登录立即作废。
+# ---------------------------------------------------------------------------
+SESSION_COOKIE = "ta_sid"
+SESSION_DAYS = 30
+VISIT_COOKIE = "ta_seen"
+_COOKIE_JS_DONE: set[str] = set()
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _issue_token(username: str) -> str:
+    """给这次登录发一张票据，最多留 5 张（换设备不会把别人踢下线）。"""
+    token = uuid.uuid4().hex
+    acc = _accounts_load()
+    row = acc.get(username)
+    if not isinstance(row, dict):
+        return ""
+    tokens = [t for t in (row.get("tokens") or []) if isinstance(t, dict)]
+    tokens = tokens[-4:] + [{"h": _token_hash(token), "at": time.strftime("%Y-%m-%d %H:%M")}]
+    row["tokens"] = tokens
+    acc[username] = row
+    return token if _accounts_save(acc) else ""
+
+
+def _verify_token(username: str, token: str) -> tuple[bool, str]:
+    if not username or not token:
+        return False, ""
+    row = _accounts_load().get(username)
+    if not isinstance(row, dict):
+        return False, ""
+    digest = _token_hash(token)
+    tokens = [t for t in (row.get("tokens") or []) if isinstance(t, dict)]
+    if not any(hmac.compare_digest(str(t.get("h") or ""), digest) for t in tokens):
+        return False, ""
+    return True, str(row.get("nick") or username)
+
+
+def _drop_token(username: str, token: str) -> None:
+    acc = _accounts_load()
+    row = acc.get(username)
+    if not isinstance(row, dict):
+        return
+    digest = _token_hash(token)
+    row["tokens"] = [t for t in (row.get("tokens") or [])
+                     if not (isinstance(t, dict) and str(t.get("h") or "") == digest)]
+    acc[username] = row
+    _accounts_save(acc)
+
+
+def _cookie_js(value: str, max_age: int, name: str = SESSION_COOKIE) -> None:
+    """用同源 iframe 写/删 Cookie；组件不可用时安静跳过，登录态退化成本次会话。"""
+    flag = f"{name}|{value}|{max_age}"
+    if flag in _COOKIE_JS_DONE:
+        return
+    _COOKIE_JS_DONE.add(flag)
+    html = (
+        "<script>try{document.cookie=" + json.dumps(
+            f"{name}={value}; path=/; max-age={max_age}; SameSite=Lax"
+        ) + ";}catch(e){}</script>"
+    )
+    try:
+        frame = getattr(st, "iframe", None)
+        if callable(frame):
+            try:
+                frame(html, height=1)
+                return
+            except TypeError:
+                pass
+        st_components.html(html, height=0)
+    except Exception:  # noqa: BLE001 - 没有组件运行时（测试 / 裸跑）就跳过
+        pass
+
+
+def _set_login_cookie(username: str) -> None:
+    token = _issue_token(username)
+    if token:
+        _cookie_js(f"{username}:{token}", SESSION_DAYS * 86400)
+
+
+def _drop_login_cookie() -> None:
+    raw = ""
+    try:
+        raw = str(st.context.cookies.get(SESSION_COOKIE) or "")
+    except Exception:  # noqa: BLE001
+        raw = ""
+    if raw:
+        username, _, token = raw.partition(":")
+        _drop_token(username, token)
+    _cookie_js("", 0)
+
+
+def restore_login() -> None:
+    """开页先看浏览器票据：有效就直接恢复登录，用户不用每次刷新都重登。"""
+    if st.session_state.get("_user") or st.session_state.get("_cookie_checked"):
+        return
+    st.session_state["_cookie_checked"] = True
+    try:
+        raw = str(st.context.cookies.get(SESSION_COOKIE) or "")
+    except Exception:  # noqa: BLE001 - 取不到 Cookie 时按未登录处理
+        return
+    username, _, token = raw.partition(":")
+    ok, nick = _verify_token(username, token)
+    if ok:
+        st.session_state["_user"] = username
+        st.session_state["_nick"] = nick
+
+
+def _mark_visit() -> None:
+    """第一次来的浏览器先打一个「来过」标记：下次进来才恢复上次填的条件。
+
+    这样新访客看到的是干净的表单，老用户刷新 / 隔天再来才是上次那份。
+    """
+    try:
+        seen = bool(st.context.cookies.get(VISIT_COOKIE))
+    except Exception:  # noqa: BLE001 - 取不到 Cookie 就当作新访客
+        seen = False
+    st.session_state["_returning_visitor"] = seen
+    if not seen:
+        _cookie_js("1", 365 * 86400, name=VISIT_COOKIE)
+
+
+def consume_voice_cookie() -> None:
+    """浏览器实时识别兜底：组件把结果写进 ta_voice，这里在下一次 rerun 领走填进输入框。"""
+    try:
+        raw = str(st.context.cookies.get("ta_voice") or "")
+    except Exception:  # noqa: BLE001
+        return
+    if not raw:
+        return
+    text = unquote(raw).strip()
+    _cookie_js("", 0, name="ta_voice")
+    if text and str(st.session_state.get("f_idea") or "").strip() != text:
+        st.session_state["f_idea"] = text[:800]
+        st.session_state["_form_hint"] = "已把语音识别结果填进「旅行想法」，确认或改一下再开始规划。"
 
 
 def _require_login(action: str) -> bool:
@@ -1928,6 +2089,32 @@ def _inject_wz_lazy() -> None:
     st_components.html(html, height=0)
 
 
+def _inject_infinite_load() -> None:
+    """下拉到底自动加载下一批：轮询哨兵是否进入底部附近，是则点击隐藏的「加载更多」按钮。
+    用常驻轮询而非一次性 IntersectionObserver，避免 Streamlit 重渲染后旧观测失效。"""
+    html = (
+        "<html><body style='margin:0'><script>(function(){var p=window.parent;var locked=0;"
+        "function tick(){var d,btn=null,sen=null,root=null;"
+        "try{d=p.document;}catch(e){return;}"
+        "if(!d)return;"
+        "try{var c=d.querySelector('.st-key-home_more');if(c)btn=c.querySelector('button');}catch(e){}"
+        "try{sen=d.querySelector('.home-sentinel');}catch(e){}"
+        "try{root=d.querySelector('[data-testid=\"stMain\"]');}catch(e){}"
+        "if(btn&&sen&&root){var b=sen.getBoundingClientRect(),r=root.getBoundingClientRect();"
+        "if(b.bottom<=r.bottom+300&&Date.now()>locked){locked=Date.now()+1500;btn.click();}}"
+        "setTimeout(tick,300);}"
+        "tick();})();</script></body></html>"
+    )
+    frame = getattr(st, "iframe", None)
+    if callable(frame):
+        try:
+            frame(html, height=1)
+            return
+        except TypeError:
+            pass
+    st_components.html(html, height=0)
+
+
 def _inject_link_fix() -> None:
     """站内链接兜底：Streamlit 会给 markdown 里的链接强塞 target=_blank（点了开新标签页，看着像没反应），
     这里统一改回 _self，让 ?city= / ?poi= / ?like= 在本页直接跳转。"""
@@ -2233,11 +2420,8 @@ body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"] button{max-wid
   body:has(.wz-home-flag) .st-key-composer [data-testid="stButton"] button{max-width:none;width:100%}
 }
 /* 「加载更多」：描边胶囊，居中 */
-.st-key-home_more{max-width:1140px;margin:32px auto 8px;padding:0 20px;display:flex;justify-content:center}
-.st-key-home_more button{height:44px;min-height:44px;padding:0 34px;border-radius:999px!important;
-  font-size:14px;font-weight:800;color:#14212B!important;background:#FFFFFF!important;
-  border:1px solid #D8E1E8!important;box-shadow:0 4px 14px rgba(16,27,36,.06)}
-.st-key-home_more button:hover{border-color:#14212B!important;background:#F7FAFB!important}
+.st-key-home_more{display:none!important}
+.home-sentinel{height:1px;width:100%}
 .wz-foot-note{max-width:1140px;margin:26px auto 0;padding:0 20px 34px;font-size:12.5px;
   color:#8A97A2;text-align:center;line-height:1.9}
 .hf-empty{max-width:1140px;margin:40px auto max(168px,calc(var(--ci-composer-h,240px) + 30px));
@@ -2376,13 +2560,18 @@ VIDEO_LIBRARY = _load_video_library()
 
 
 def _bg_url(key: str) -> str:
-    """卡片图是 900 宽，背景要铺满整屏，同一张图升到 1920 宽。"""
-    return IMG[key].replace("w=900", "w=1920")
+    """卡片图是 900 宽，整屏背景要另一档：本地有 1280 宽版本就用它，没有再升到 1920 远程图。"""
+    photo = getattr(IMG[key], "photo", "")
+    if photo:
+        return covers.uri(f"https://images.unsplash.com/{photo}?q=80&w=1920&auto=format&fit=crop",
+                          group="bg")
+    return IMG[key]
 
 
 def _bg_photo_url(photo: str) -> str:
-    """bg_library.json 里存的是 photo id，拼成铺满整屏的直链。"""
-    return f"https://images.unsplash.com/{photo}?q=80&w=1920&auto=format&fit=crop"
+    """bg_library.json 里存的是 photo id：本地有就内联，没有就拼 1920 远程直链。"""
+    return covers.uri(f"https://images.unsplash.com/{photo}?q=80&w=1920&auto=format&fit=crop",
+                      group="bg")
 
 
 def _bg_urls(name: str) -> list[str]:
@@ -4926,13 +5115,17 @@ div[class*="st-key-xhs_card_"] [data-testid="stImage"] img {
     margin: 12px 0 6px;
 }
 /* 缩略图：把按钮当图块用，点一下才在下方加载原图 */
+div[class*="st-key-xhs_th_"],
+div[class*="st-key-detail_th_"] { width: 100%; }
 div[class*="st-key-xhs_th_"] button,
 div[class*="st-key-detail_th_"] button {
-    height: 74px;
-    min-height: 74px;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    height: auto;
+    min-height: 0;
     padding: 0 !important;
     border: 1px solid rgba(31, 42, 55, 0.12) !important;
-    border-radius: 8px;
+    border-radius: 10px;
     background-size: cover;
     background-position: center;
     background-color: #E2E8F0;
@@ -6356,6 +6549,22 @@ _QC_CITY_CSS = """
     box-shadow: 0 3px 10px rgba(20,33,43,.05);
 }
 [data-testid="stDialog"] .qc-theme i { font-style: normal; font-size: 11px; color: #0F8A72; font-weight: 800; }
+/* ---- 详情弹窗：顶部小按钮 + 左右两栏 + 信息卡 + 话题胶囊 ---- */
+[data-testid="stDialog"] .st-key-detail_back button,
+[data-testid="stDialog"] [class*="st-key-fill_"] button { height: 38px; border-radius: 10px; font-size: 13px; }
+[data-testid="stDialog"] .dt-cols { gap: 18px; }
+[data-testid="stDialog"] .dt-info {
+    background: #F6F8F8; border: 1px solid rgba(31, 42, 55, .08);
+    border-radius: 14px; padding: 14px 16px;
+}
+[data-testid="stDialog"] .dt-info h4 { margin: 0 0 10px; font-size: 13px; color: #14212B; }
+[data-testid="stDialog"] .dt-info-row {
+    display: flex; justify-content: space-between; gap: 12px;
+    font-size: 12.5px; padding: 6px 0; border-bottom: 1px dashed rgba(31, 42, 55, .08);
+}
+[data-testid="stDialog"] .dt-info-row:last-of-type { border-bottom: none; }
+[data-testid="stDialog"] .dt-info-row b { color: #0F8A72; font-weight: 700; }
+[data-testid="stDialog"] .dt-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 </style>
 """
 # ci-city v1
@@ -7167,20 +7376,24 @@ def _prefs_panel():
                                           key="pref_hotel_req", placeholder="例如：电梯、禁烟、两张床、近地铁", max_chars=100)
         money = st.number_input("默认总预算（元，0 表示不限）", min_value=0, step=500,
                                 value=int(saved["budget"] or 0), key="pref_budget")
+        current = {
+            "enabled": on, "walk": walk, "food": food.strip(),
+            "budget": int(money) or None, "days": int(days), "people": int(people),
+            "companion": companion, "budget_style": budget_style, "hotel_style": hotel_style,
+            "food_style": food_style, "transport_priority": transport_priority, "pace": pace,
+            "must_do": must_do.strip(), "hotel_requirements": hotel_requirements.strip(),
+        }
+        # 改了就落盘：刷新、换页面回来都还在，不用记得点保存
+        if current != {k: saved[k] for k in current}:
+            store.save_prefs(current)
         cols = st.columns(2)
         if cols[0].button("保存偏好", key="pref_save", width="stretch"):
-            ok, why = store.save_prefs({
-                "enabled": on, "walk": walk, "food": food.strip(),
-                "budget": int(money) or None, "days": int(days), "people": int(people),
-                "companion": companion, "budget_style": budget_style, "hotel_style": hotel_style,
-                "food_style": food_style, "transport_priority": transport_priority, "pace": pace,
-                "must_do": must_do.strip(), "hotel_requirements": hotel_requirements.strip(),
-            })
+            ok, why = store.save_prefs(current)
             (st.success if ok else st.warning)("已保存偏好。" if ok else why)
         if cols[1].button("清空偏好", key="pref_clear", width="stretch"):
             ok, why = store.clear_prefs()
             (st.success if ok else st.warning)("已清空偏好。" if ok else why)
-        st.caption("关闭开关后不再自动应用；换一份行程也不会继承上一份的候选、预约或临时要求。")
+        st.caption("偏好改动会自动保存在本机，刷新、重启后都还在；关闭开关后不再自动应用。")
 
 
 def _open_saved(row):
@@ -7198,6 +7411,29 @@ def _open_saved(row):
     result["markdown"] = agent.render_markdown(result)
     s["result"] = result
     s["_last_payload"] = dict(trip["constraints"])
+    s["_saved_name"] = trip.get("name", "")
+    s.pop("_undo", None)
+    s.pop("_time_preview", None)
+    s.pop("_swap_preview", None)
+    st.rerun()
+
+
+def _open_history(row):
+    """打开历史记录里的一份：整份结果都在存档里，不需要重新规划。"""
+    s = st.session_state
+    trip = store.history_get(str(row.get("id") or "")) or row
+    if not (trip.get("itinerary") or {}).get("days"):
+        st.warning("这条历史已经找不到了。")
+        return
+    result = {"status": "ok", "itinerary": deepcopy(trip["itinerary"]),
+              "constraints": deepcopy(trip.get("constraints") or {}),
+              "budget": deepcopy(trip.get("budget") or {}),
+              "trace": [], "issues": [], "_local_id": trip.get("id")}
+    result["example"] = trip.get("source") == "example"
+    result["draft"] = trip.get("source") == "draft"
+    result["markdown"] = agent.render_markdown(result)
+    s["result"] = result
+    s["_last_payload"] = dict(trip.get("params") or trip.get("constraints") or {})
     s["_saved_name"] = trip.get("name", "")
     s.pop("_undo", None)
     s.pop("_time_preview", None)
@@ -7238,21 +7474,27 @@ def _recent_trips():
 
     _prefs_panel()
 
-    # 本次会话看过的行程：刷新即消失，不算已保存
-    recents = s.get("_recents", [])
-    if recents:
-        st.caption("本次会话（未保存，刷新就没了）")
-        for idx, (saved, params) in enumerate(recents[:5]):
-            c = saved["constraints"]
-            with st.container(border=True):
-                info, action = st.columns([4, 1], vertical_alignment="center")
-                info.markdown(f"**{c['city']} · {c['days']} 天**" + ("　离线示例" if saved.get("example") else ""))
-                info.caption(f"{c['start_date']} 出发 · {c['people']} 人 · 预计 ¥{saved['budget']['total']:,.0f}")
-                if action.button("打开行程", key=f"load_{idx}", width="stretch"):
-                    s["result"] = deepcopy(saved)
-                    s["_last_payload"] = deepcopy(params)
-                    s.pop("_undo", None)
-                    s["page"] = ""
+    # 最近生成（历史记录）：存在本机，刷新、重启后都还在；与「已保存」分开，自动留痕
+    st.caption("最近生成（刷新、重启后都在）")
+    history_rows = store.history()
+    if not history_rows:
+        st.caption("还没有历史记录；完成一次规划后这里会自动留一份。")
+    for index, row in enumerate(history_rows[:8]):
+        c = row.get("constraints") or {}
+        with st.container(border=True):
+            info, action, drop = st.columns([4, 1, 1], vertical_alignment="center")
+            info.markdown(f"**{row.get('name') or c.get('city') or '行程'}**"
+                          + ("　离线示例" if row.get("source") == "example" else ""))
+            total = (row.get("budget") or {}).get("total")
+            money = f"¥{float(total):,.0f}" if isinstance(total, (int, float)) else "费用待核"
+            info.caption(f"{c.get('start_date', '')} 出发 · {c.get('people', '')} 人 · "
+                         f"{money} · 生成于 {row.get('saved_at', '')}")
+            if action.button("打开", key=f"load_{index}", width="stretch"):
+                _open_history(row)
+            if drop.button("删除", key=f"hdel_{row['id']}", width="stretch"):
+                ok, why = store.delete_history(row["id"])
+                (st.success if ok else st.warning)("已从历史里删除。" if ok else why)
+                if ok:
                     st.rerun()
 
     st.caption("已保存（跨刷新、重启都在）")
@@ -7326,6 +7568,16 @@ def _remember_trip(result):
     ident = result.setdefault("_local_id", uuid.uuid4().hex)
     others = [(r,p) for r,p in s.get("_recents",[]) if r.get("_local_id") != ident]
     s["_recents"] = [(deepcopy(result), deepcopy(s.get("_last_payload",{})))] + others[:4]
+    # 历史记录落盘：内容真变了才写，避免每次 rerun 都碰磁盘。
+    # 时间也要算进签名，否则「顺延 30 分钟」这种改动不会更新历史里的那份。
+    days = (result.get("itinerary") or {}).get("days") or []
+    signature = (ident, len(days), sum(len(day.get("items") or []) for day in days),
+                 round(float((result.get("budget") or {}).get("total") or 0)),
+                 tuple(str(item.get("start") or "") for day in days for item in day.get("items") or []))
+    if s.get("_history_sig") != signature:
+        ok, _ = store.push_history(result, s.get("_last_payload"))
+        if ok:
+            s["_history_sig"] = signature
 
 
 def _render_guide_page():
@@ -7397,6 +7649,8 @@ def _render_filter_section(cards: list[dict[str, Any]]) -> None:
                 if st.button(f"加载更多指南（还有 {len(result) - shown} 篇）", key="home_more_btn"):
                     st.session_state["_home_shown"] = min(shown + HOME_BATCH, len(result))
                     st.rerun()
+            st.markdown("<div class='home-sentinel'></div>", unsafe_allow_html=True)
+            _inject_infinite_load()
     _inject_wz_lazy()
 
 
@@ -7656,16 +7910,34 @@ def _related_cards(preset: dict[str, Any], limit: int = 4) -> list[dict[str, Any
     return pool
 
 
+def _detail_info_card(preset: dict[str, Any], city_short: str, province: str, top: dict[str, Any] | None) -> None:
+    """详情弹窗右栏：路线概况信息卡，数据全部来自现有 preset / 笔记字段。"""
+    p = preset.get("payload") or {}
+    days, people, budget = p.get("days"), p.get("people"), p.get("budget")
+    rows = [
+        ("目的地", f"{city_short} · {province or '全国'}"),
+        ("行程", f"{days} 天 · {people} 人" if days and people else "待核"),
+        ("总预算", f"¥{int(budget):,}" if isinstance(budget, (int, float)) else "待核"),
+        ("主题", str(preset.get("tag") or "-")),
+    ]
+    if top is not None:
+        rows += [
+            ("作者", f"@{top.get('author') or '博主'}"),
+            ("点赞", f"❤️ {int(top.get('likes') or 0):,}"),
+        ]
+    html = ["<div class='dt-info'><h4>路线概况</h4>"]
+    for k, v in rows:
+        html.append(f"<div class='dt-info-row'><span>{escape(k)}</span><b>{escape(str(v))}</b></div>")
+    html.append("</div>")
+    st.markdown("".join(html), unsafe_allow_html=True)
+
+
 def _render_detail(preset: dict[str, Any]) -> None:
-    """详情正文：城市页（速览 / 热门看点 / 玩法主题 / 邻近城市）+ 行程面板 + 底部推荐。"""
+    """详情正文：城市横幅 + 小红书笔记标题/正文/图集 + B 站视频 + 操作按钮。"""
     st.markdown(_QC_CITY_CSS, unsafe_allow_html=True)
     row = preset["payload"]
     city = str(row.get("city") or "")
-    country, province = _locate_city(city)
-    name = city or province
-    people = int(row.get("people") or 0)
-    budget = float(row.get("budget") or 0)
-    days = int(row.get("days") or 0)
+    _, province = _locate_city(city)
 
     cover = str(preset.get("img") or "")
     city_short = _qy_stem(city) or str(city)
@@ -7711,170 +7983,72 @@ def _render_detail(preset: dict[str, Any]) -> None:
         xhs = st.session_state.get(f"_xhs_city_payload::{xhs_key}")
     xhs_items = (xhs or {}).get("items") or []
 
+    # 顶部操作行：两个小按钮同行，返回在左、套用在右
+    act_l, act_r = st.columns([1, 1])
+    with act_l:
+        if full_width_button("← 返回", key="detail_back"):
+            _go_home()
+    with act_r:
+        if full_width_button("套用并修改", kind="primary", key=f"fill_{preset['key']}"):
+            studio.choose_template(preset)
+            st.rerun()
+
+    # 左：笔记标题与正文；右：路线概况信息卡
+    col_l, col_r = st.columns([3, 2], gap="large")
     if xhs_items:
         top = xhs_items[0]
-        st.markdown(
-            f"<div class='dt-title'>{escape(str(top.get('title') or ''))}</div>"
-            f"<div class='xhs-body'>{escape(str(top.get('body') or ''))}</div>",
-            unsafe_allow_html=True,
-        )
-        st.caption(
-            f"小红书 @{escape(str(top.get('author') or '博主'))}"
-            f" · ❤️ {int(top.get('likes') or 0):,}"
-            f" · 抓取于 {xhs.get('fetched_at')} · 下次更新 {xhs.get('expires_at')}"
-        )
+        raw_body = str(top.get("body") or "")
+        hash_tags = re.findall(r"#([^#\[\]]+?)\[话题\]#", raw_body)
+        clean_body = re.sub(r"#([^#\[\]]+?)\[话题\]#", "", raw_body)
+        clean_body = re.sub(r"#([^#]+)#", "", clean_body).strip()
+        with col_l:
+            st.markdown(f"<div class='dt-title'>{escape(str(top.get('title') or ''))}</div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='xhs-body'>{escape(clean_body)}</div>", unsafe_allow_html=True)
+            if hash_tags:
+                chips = "".join("<span class='dt-fact'>#" + escape(t) + "</span>" for t in dict.fromkeys(hash_tags))
+                st.markdown(f"<div class='dt-tags'>{chips}</div>", unsafe_allow_html=True)
+            st.caption(
+                f"小红书 @{escape(str(top.get('author') or '博主'))}"
+                f" · ❤️ {int(top.get('likes') or 0):,}"
+                f" · 抓取于 {xhs.get('fetched_at')} · 下次更新 {xhs.get('expires_at')}"
+            )
+        with col_r:
+            _detail_info_card(preset, city_short, province, top)
     else:
-        st.markdown(
-            f"<div class='dt-title'>{escape(preset['tag'])} {escape(preset['title'])}</div>"
-            f"<div class='dt-desc'>{escape(preset['desc'])}</div>",
-            unsafe_allow_html=True,
-        )
-        if xhs and xhs.get("status") not in (None, "ok"):
-            st.warning(str(xhs.get("message") or "小红书内容暂时没抓到，先保留原文案。"))
+        with col_l:
+            st.markdown(
+                f"<div class='dt-title'>{escape(preset['tag'])} {escape(preset['title'])}</div>"
+                f"<div class='dt-desc'>{escape(preset['desc'])}</div>",
+                unsafe_allow_html=True,
+            )
+            if xhs and xhs.get("status") not in (None, "ok"):
+                st.warning(str(xhs.get("message") or "小红书内容暂时没抓到，先保留原文案。"))
+        with col_r:
+            _detail_info_card(preset, city_short, province, None)
         if full_width_button("📥 用小红书笔记更新本页文案与配图", key=f"xhs_city_load::{xhs_key}"):
             with st.spinner("正在抓取小红书笔记并下载配图…"):
                 st.session_state[f"_xhs_city_payload::{xhs_key}"] = digest.fetch_digest(xhs_key, limit=4)
             st.rerun()
 
-    # 弹窗自带的 ✕ 太小，明确给一个「返回首页」：清掉行程数据重跑一轮，
-    # 弹窗不再被打开，页面回到首页空态。key 沿用 detail_back，既有用例仍能点。
-    if full_width_button("← 返回首页", key="detail_back"):
-        _go_home()
-
-    if full_width_button("套用路线并修改条件", kind="primary", key=f"fill_{preset['key']}"):
-        studio.choose_template(preset)
-        st.rerun()
-
-    st.markdown(
-        "<div class='qc-sec'>城市速览</div>" + _qy_city_overview_html(city, preset),
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        "<div class='qc-sec'>热门看点</div>" + _qy_city_stops_html(city),
-        unsafe_allow_html=True,
-    )
-
-    left, right = st.columns([1.55, 1], gap="large")
-
-    with left:
-        st.markdown("<div class='dt-sec'>这个地方长什么样</div>", unsafe_allow_html=True)
-        if xhs_items:
-            photos = top.get("images") or []
-            if photos:
-                st.caption(
-                    f"整本图集共 {len(photos)} 张，全部来自小红书笔记 @{top.get('author') or '博主'}；"
-                    "点缩略图看原图，图片版权归原作者。"
-                )
-                _digest_gallery(top, prefix="detail", per_row=6)
-            else:
-                st.info("这批小红书笔记的配图下载失败，先保留下方视频。")
-        else:
-            photos = _gallery(city, province, str(preset.get("img") or ""))
-            if photos:
-                st.markdown(
-                    "<div class='dt-gal'>"
-                    + "".join(f"<img src='{url}' loading='lazy'>" for url in photos)
-                    + "</div>",
-                    unsafe_allow_html=True,
-                )
-            else:
-                st.info("这个目的地还没收录实拍图组，先用上方卡片封面顶着。")
-
-        st.markdown("<div class='dt-sec'>先看看视频</div>", unsafe_allow_html=True)
-        if xhs_items and (top.get("video") or {}).get("bvid"):
-            _digest_video(top)
-        else:
-            _video_box(name, VIDEO_LIBRARY.get(name) or VIDEO_LIBRARY.get(province) or {})
-
-        st.markdown("<div class='dt-sec'>大概怎么走</div>", unsafe_allow_html=True)
-        stops = _stops_of(preset)
-        per_day = max(1, -(-len(stops) // max(days, 1))) if stops else 0
-        lines: list[str] = []
-        for day in range(1, max(days, 1) + 1):
-            chunk = stops[(day - 1) * per_day: day * per_day] if stops else []
-            if day == 1:
-                chunk = ["出发 / 抵达"] + chunk
-            if day == max(days, 1):
-                chunk = chunk + ["返程"]
-            body = " → ".join(chunk) if chunk else "管家按你的偏好排布，规划后逐日生成"
-            lines.append(
-                f"<div class='dt-day'><span class='dt-dayno'>D{day}</span><span>{escape(body)}</span></div>"
+    st.markdown("<div class='dt-sec'>这个地方长什么样</div>", unsafe_allow_html=True)
+    if xhs_items:
+        photos = top.get("images") or []
+        if photos:
+            st.caption(
+                f"整本图集共 {len(photos)} 张，全部来自小红书笔记 @{top.get('author') or '博主'}；"
+                "点缩略图看原图，图片版权归原作者。"
             )
-        st.markdown("<div class='dt-tl'>" + "".join(lines) + "</div>", unsafe_allow_html=True)
+            _digest_gallery(top, prefix="detail", per_row=6)
+        else:
+            st.info("这批小红书笔记的配图下载失败，先保留下方视频。")
+    else:
+        st.info("小红书笔记还没抓到，稍后点「重新抓取」试试。")
 
-    with right:
-        facts = [
-            f"🗺️ {province} · {city}" if province and province != city else city or "全国",
-            f"🗓️ {days} 天 {max(days - 1, 0)} 晚",
-            f"👥 {people} 人",
-            f"💰 总预算 {budget:.0f} 元" + (f"（人均 {budget / people:.0f}）" if people and budget else ""),
-        ]
-        if days and budget:
-            facts.append(f"📅 日均预算约 {budget / days:.0f} 元")
-        tags = [str(tag) for tag in (row.get("companions") or [])]
-        if tags:
-            facts.append("🧑‍🤝‍🧑 " + "、".join(tags))
-        if row.get("preferences"):
-            prefs = row["preferences"]
-            shown = "、".join(str(p) for p in prefs) if isinstance(prefs, (list, tuple, set)) else str(prefs)
-            facts.append("🎯 " + shown)
-        st.markdown(
-            "<div class='dt-panel'><div class='dt-sec'>行程要点</div><div class='dt-facts'>"
-            + "".join(f"<span class='dt-fact'>{escape(fact)}</span>" for fact in facts)
-            + "</div></div>",
-            unsafe_allow_html=True,
-        )
-        if stops:
-            st.markdown(
-                "<div class='dt-panel'><div class='dt-sec'>主要看点</div>"
-                + "".join(f"<div class='dt-li'>· {escape(s)}</div>" for s in stops)
-                + "</div>",
-                unsafe_allow_html=True,
-            )
-        # 每天几个点是拿文案抠出来的看点数除天数，只能当「满不满」的旁证：
-        # 川西那种长途自驾卡抠出 1 个点/天，实际是特种兵。所以这里两个信号都看。
-        tight = "特种兵拉练" in str(row.get("preferences") or "") or per_day >= 3
-        who = "、".join(
-            (t.split(" ", 1)[1] if " " in t else t) for t in tags[:2]
-        ) + ("等" if len(tags) > 2 else "")
-        who = who or "两人同行"
-        fit = [
-            f"适合{who}，{f'全程 {len(stops)} 个主点' if stops else '主点等规划时逐日排'}",
-            "节奏偏满，得愿意早起晚归" if tight else "节奏偏松，睡到自然醒再出门",
-        ]
-        # 「你说过」只能引用用户真打过的字：ask_lines 有内容才代表他开过口。
-        # 首屏直接点卡进来的，那句 request 是卡片自带的文案，别算在用户头上。
-        spoke = bool(st.session_state.get("ask_lines"))
-        quote = str((st.session_state.get("f_request") if spoke else row.get("request")) or "").strip()
-        quote = (quote[:26] + "…") if len(quote) > 26 else quote
-        said_as = "你说过" if spoke else "这条线的设定"
-        st.markdown(
-            "<div class='dt-panel'><div class='dt-sec'>这趟适合谁</div>"
-            + "".join(f"<div class='dt-fit'>{escape(line)}</div>" for line in fit)
-            + (f"<div class='dt-fit dt-fit-quote'>{said_as}：{escape(quote)}</div>" if quote else "")
-            + "</div>",
-            unsafe_allow_html=True,
-        )
-
-    themes_html = _qy_city_theme_html(city)
-    if themes_html:
-        st.markdown(
-            "<div class='dt-sec'>玩法主题</div><div class='qc-themes'>" + themes_html + "</div>",
-            unsafe_allow_html=True,
-        )
-
-    related = _qy_nearby_cards(preset)
-    if related:
-        st.markdown("<div class='dt-sec'>去过这里的也去了</div>", unsafe_allow_html=True)
-        cols = st.columns(len(related), gap="small")
-        for slot, (col, item) in enumerate(zip(cols, related)):
-            with col:
-                st.markdown(_related_face(item, slot), unsafe_allow_html=True)
-                if full_width_button(f"看「{_stem(str(item['payload'].get('city') or ''))}」这条", key=f"rel_{item['key']}"):
-                    # 推荐位只是换一张卡继续看详情。这里绝不能写 _run_preset：
-                    # 一旦写了，点「看这条」就等于点「开始规划」，弹窗会被大模型请求顶掉。
-                    st.session_state["_open_detail"] = item["key"]
-                    st.rerun()
+    st.markdown("<div class='dt-sec'>先看看视频</div>", unsafe_allow_html=True)
+    if xhs_items and (top.get("video") or {}).get("bvid"):
+        _digest_video(top)
+    else:
+        st.info("暂时没有匹配到 B 站相关视频。")
 
 
 def show_detail(preset: dict[str, Any]) -> None:
@@ -8973,15 +9147,27 @@ def _plan_progress_html(
     )
 
 
+VARIANT_STYLES: tuple[tuple[str, str], ...] = (
+    ("经典稳妥", "以这座城市最经典的必去景点为主，动线顺、少折返，适合第一次来。"),
+    ("深度小众", "多安排本地人常去的小众地点与街区，避开最热门的打卡点，愿意稍微多走一点。"),
+    ("省时省力", "地点尽量集中、单日换乘和步行更少，宁可少去一个点也要留出午休和机动时间。"),
+)
+#: 附加在需求末尾的侧重说明：只影响取舍，不改城市/天数/人数/预算这些硬条件
+VARIANT_SUFFIX = "\n\n【本方案侧重（不要因此改动城市、天数、人数、预算和硬需求）】{hint}"
+
+
 class _PlanJob:
     """一次后台规划任务。
 
     线程里只写普通属性（result / error / done / live），所有 st 调用都留在
     主脚本线程。这样进度卡和「取消规划」按钮始终能被 Streamlit 处理，不用
     等 run() 跑完才有响应。
+
+    variants>1 时并行跑多套：每套一个独立 TravelAgent 线程，各自查地点与路线，
+    生成完一起交给对比页；用时约等于最慢的一套，但模型与地图调用是 N 倍。
     """
 
-    def __init__(self, request: str, payload: dict[str, Any]) -> None:
+    def __init__(self, request: str, payload: dict[str, Any], variants: int = 1) -> None:
         self.request = request
         self.is_draft = config.draft_only()
         self.payload = agent_payload(payload)
@@ -8991,6 +9177,9 @@ class _PlanJob:
         self.live = ""
         self.poi_total = 0
         self.poi_done = 0
+        self.variants = max(1, min(len(VARIANT_STYLES), int(variants or 1)))
+        self.variant_done = 0
+        self.results: list[dict[str, Any]] = []
         self.result: dict[str, Any] | None = None
         self.outline: dict[str, Any] | None = None
         self.error: BaseException | None = None
@@ -9025,6 +9214,9 @@ class _PlanJob:
                 if self.is_draft:
                     self.result = draft.generate(self.payload, self.cancelled.is_set)
                     return
+                if self.variants > 1:
+                    self._run_variants()
+                    return
                 engine = agent.TravelAgent(
                     trace_callback=self.on_trace,
                     cancelled=self.cancelled.is_set,
@@ -9058,6 +9250,44 @@ class _PlanJob:
         self._thread = threading.Thread(target=work, daemon=True)
         self._thread.start()
 
+    def _run_variants(self) -> None:
+        """并行跑多套：硬条件完全一致，只有「侧重」这一句不同。"""
+        styles = VARIANT_STYLES[: self.variants]
+        slots: list[dict[str, Any] | None] = [None] * len(styles)
+        failures: list[BaseException] = []
+        lock = threading.Lock()
+
+        def one(index: int, label: str, hint: str) -> None:
+            try:
+                engine = agent.TravelAgent(
+                    trace_callback=self.on_trace,
+                    cancelled=self.cancelled.is_set,
+                )
+                result = engine.run_two_stage(
+                    self.request + VARIANT_SUFFIX.format(hint=hint), self.payload
+                )
+                result["variant"] = {"label": label, "hint": hint}
+                with lock:
+                    slots[index] = result
+                    self.variant_done += 1
+            except BaseException as exc:  # noqa: BLE001 - 单套失败不影响其他套
+                with lock:
+                    failures.append(exc)
+                    self.variant_done += 1
+
+        threads = [
+            threading.Thread(target=one, args=(index, label, hint), daemon=True)
+            for index, (label, hint) in enumerate(styles)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.results = [item for item in slots
+                        if item and (item.get("itinerary") or {}).get("days")]
+        if not self.results:
+            self.error = failures[0] if failures else RuntimeError("几套方案都没有生成成功")
+
 
 def _snapshot_form() -> None:
     """取消 / 返回首页时把表单条件留给下一轮控件初始化。
@@ -9085,6 +9315,7 @@ def _go_home() -> None:
     studio.go("home")
     st.session_state.pop("_undo", None)
     st.session_state.pop("result",None)
+    st.session_state.pop("_plan_choices", None)
     st.session_state.pop("_pdf_cache", None)
     st.session_state.pop("_outline_diff_note", None)
     st.session_state.pop("_agent_job",None)
@@ -9104,7 +9335,8 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         st.session_state["_last_payload"] = dict(payload)
         st.session_state.pop("_undo", None)
     st.session_state.pop("_outline_diff_note", None)
-    job = _PlanJob(request, payload)
+    variants = 3 if (st.session_state.get("f_multi") and not payload.get("edit_day")) else 1
+    job = _PlanJob(request, payload, variants=variants)
     job.start()
     st.session_state["_agent_job"] = job
     return True
@@ -9153,6 +9385,13 @@ def _finish_plan_job(job: _PlanJob) -> None:
             st.session_state["_plan_error"] = f"这次没能规划成功：{zh_labels.friendly_error(job.error)}"
         else:
             st.session_state["_plan_error"] = "出了点小状况，请稍后再试一次。"
+        return
+    if len(job.results) > 1:
+        # 多套方案：先进对比页，用户挑一套才落到结果页
+        for item in job.results:
+            item.setdefault("guide_tips",
+                            tips.collect_from_text(str(job.payload.get("idea") or "")))
+        st.session_state["_plan_choices"] = list(job.results)
         return
     result = job.result or {}
     if job.payload.get("edit_day"):
@@ -9521,11 +9760,15 @@ def _weather_temp(note: str) -> str:
 def _transport_line(item: dict[str, Any]) -> str:
     """把交通方式写成一句人话，例如「🚶 步行 0.8 公里 · 0 元」。"""
     mode = str(item.get("transport") or "")
-    icon = {"walking": "🚶", "driving": "🚗", "transit": "🚌"}.get(mode, "🚗")
+    icon = TRANSPORT_ICON.get(mode, "🚗")
     label = TRANSPORT_LABEL.get(mode, "交通")
     bits = [f"{icon} {label}"] if mode else []
     if item.get("route_minutes"):
         bits.append(f"约 {item['route_minutes']} 分钟")
+    # 海外查到的真实班次：把「步行 → 地铁 E → 步行」写出来，证明不是估的
+    legs = str(((item.get("route") or {}).get("summary")) or "")
+    if legs:
+        bits.append(legs)
     try:
         walk_km = float(item.get("walk_km") or 0)
     except (TypeError, ValueError):
@@ -9543,7 +9786,7 @@ def _transport_line(item: dict[str, Any]) -> str:
 def _transport_only(item: dict[str, Any]) -> str:
     """只描述交通方式与距离，不含费用（费用由独立的「花费」列呈现）。"""
     mode = str(item.get("transport") or "")
-    icon = {"walking": "🚶", "driving": "🚗", "transit": "🚌"}.get(mode, "🚗")
+    icon = TRANSPORT_ICON.get(mode, "🚗")
     label = TRANSPORT_LABEL.get(mode, "交通")
     bits = [f"{icon} {label}"]
     try:
@@ -10610,13 +10853,17 @@ def _thumb_data_uri(path: str) -> str:
         return ""
     if not data:
         return ""
-    return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+    suffix = Path(str(path)).suffix.lower()
+    mime = {"webp": "image/webp", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}.get(suffix, "image/jpeg")
+    return f"data:{mime};base64," + base64.b64encode(data).decode("ascii")
 
 
 def _digest_gallery(item: dict[str, Any], prefix: str = "xhs", per_row: int = 4) -> None:
     """整本图集排成缩略图格子；点任意一张才在下方加载原图，避免首屏被大图拖慢。"""
     images = [str(path) for path in (item.get("images") or [])]
-    thumbs = [str(path) for path in (item.get("thumbs") or [])]
+    thumbs_raw = [str(path) for path in (item.get("thumbs") or [])]
+    # 缩略图缺失时回退到原图，避免格子只剩空白竖条
+    thumbs = [thumbs_raw[i] if i < len(thumbs_raw) and thumbs_raw[i] else images[i] for i in range(len(images))]
     if not images:
         st.caption("配图缓存已失效，可点「重新抓取」重新下载。")
         return
@@ -10809,6 +11056,56 @@ def render_digest_block(result: dict[str, Any]) -> None:
     _digest_fragment(city)
 
 
+def _pick_plan_choice(index: int) -> None:
+    """选中一套并行方案：落到结果页，其余方案丢弃（仍留在历史里）。"""
+    choices = list(st.session_state.get("_plan_choices") or [])
+    if not (0 <= index < len(choices)):
+        return
+    chosen = choices[index]
+    st.session_state.pop("_plan_choices", None)
+    st.session_state["result"] = chosen
+    st.session_state.pop("_undo", None)
+    st.session_state["_variant_note"] = (chosen.get("variant") or {}).get("label") or ""
+
+
+def _render_plan_choices(choices: list[dict[str, Any]]) -> None:
+    """多方案对比页：先看差异再决定，不默认替用户选一套。"""
+    st.subheader(f"这次并行了 {len(choices)} 套方案")
+    st.caption(
+        "硬条件（城市、天数、人数、预算）完全一致，只有取舍不同。"
+        "每套都各自查了地点与路线，所以模型调用是单套的 "
+        f"{len(choices)} 倍；挑一套继续，其余不会占用你的存档。"
+    )
+    cols = st.columns(len(choices))
+    for index, (col, item) in enumerate(zip(cols, choices)):
+        days = (item.get("itinerary") or {}).get("days") or []
+        constraint = item.get("constraints") or {}
+        spots = [str(entry.get("name") or "") for day in days for entry in (day.get("items") or [])
+                 if str(entry.get("type") or "") == "attraction"]
+        total = float((item.get("budget") or {}).get("total") or 0)
+        label = (item.get("variant") or {}).get("label") or f"方案 {index + 1}"
+        with col, st.container(border=True):
+            st.markdown(f"#### {label}")
+            st.caption(f"{constraint.get('city', '')} · {len(days)} 天 · "
+                       f"{constraint.get('people', '')} 人 · 景点 {len(spots)} 个")
+            st.metric("明细合计", f"¥{total:,.0f}")
+            if (item.get("budget") or {}).get("over"):
+                st.caption("⚠️ 已超出你给的总预算")
+            for day in days[:3]:
+                names = [str(entry.get("name") or "") for entry in (day.get("items") or [])
+                         if str(entry.get("type") or "") in ("attraction", "food")][:3]
+                st.caption(f"第{day.get('day')}天 · " + " / ".join(n for n in names if n))
+            if st.button("用这套", key=f"pick_variant_{index}", type="primary", width="stretch"):
+                _pick_plan_choice(index)
+                st.rerun()
+    st.caption("差异主要在取舍：想看更多细节可以选一套进结果页，再点「返回首页」换另一套重来。")
+    back = st.columns([1, 1, 2])[0]
+    if back.button("都不用，回首页", key="variant_cancel", width="stretch"):
+        st.session_state.pop("_plan_choices", None)
+        studio.go("home")
+        st.rerun()
+
+
 def show_result(result: dict[str, Any]) -> None:
     c = result["constraints"]
     itinerary = result["itinerary"]
@@ -10832,6 +11129,9 @@ def show_result(result: dict[str, Any]) -> None:
 
     # ci-export-call 导出与分享中心（第 6 部分）：分享链接 + 日历(.ics) + 每日路线图
     _remember_trip(result)
+    variant_note = st.session_state.pop("_variant_note", "")
+    if variant_note:
+        st.caption(f"这套来自并行方案「{variant_note}」；另外几套仍在「我的行程 · 最近生成」里。")
     if result.get("example"):
         st.caption("离线示例 · 时间和费用仅供体验，未查询地图、天气和票务。")
     if result.get("draft"):
@@ -11085,6 +11385,9 @@ def apply_home_anchor() -> None:
 
 def main() -> None:
     setup_detail_log()
+    restore_login()
+    _mark_visit()
+    consume_voice_cookie()
     apply_share_params()
     apply_home_anchor()
     apply_pending_constraints()
@@ -11115,6 +11418,12 @@ def main() -> None:
     plan_error = st.session_state.pop("_plan_error", None)
     if plan_error:
         st.error(plan_error)
+
+    choices = st.session_state.get("_plan_choices") or []
+    if choices:
+        inject_css()
+        _render_plan_choices(list(choices))
+        st.stop()
 
     result = st.session_state.get("result")
     css_done = False
