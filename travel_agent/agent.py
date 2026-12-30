@@ -320,10 +320,21 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     if not city:
         raise AgentError("请先填写目的地城市")
     request = str(raw.get("request") or "").strip()
+    saved = _prefs()  # 已保存的偏好：只在这次没说到的项上补默认
+    # 开启偏好时，把没填写的条件用已存偏好补上；本次原话仍优先。
+    if saved.get("enabled"):
+        for _k, _sv in (("days", saved.get("days")), ("people", saved.get("people")),
+                         ("budget_style", saved.get("budget_style")), ("hotel_style", saved.get("hotel_style")),
+                         ("food_style", saved.get("food_style")), ("transport_priority", saved.get("transport_priority")),
+                         ("pace", saved.get("pace")), ("must_do", saved.get("must_do")),
+                         ("hotel_requirements", saved.get("hotel_requirements")), ("dietary", saved.get("food"))):
+            if _sv and not str(raw.get(_k) or "").strip():
+                raw[_k] = _sv
+        if saved.get("companion") and not raw.get("companions"):
+            raw["companions"] = [saved["companion"]]
     nat = natural.extract_all(request)
     selected = profile.normalize(raw, text=request)
     must_do_nat = natural.extract_all(selected["must_do"])
-    saved = _prefs()  # 已保存的偏好：只在这次没说到的项上补默认
 
     # 冲突规则：原话写明的天数 / 人数 / 预算优先于下拉框，与前端填写口径一致。
     # 首页已用自然语言填好控件。用户二次修订控件后，原句不能再覆盖它们。
@@ -2138,6 +2149,16 @@ class TravelAgent:
             dup_swapped = self._replace_duplicate_attractions(parsed)
             if dup_swapped:
                 self._trace(f"代码已把 {dup_swapped} 个跨天重复景点换成其他候选", "validation")
+            # 海外博物馆缺少营业表时留出开馆余量，不把默认时间当作已核实的开放时间。
+            if config.is_overseas(c["city"]) and not c.get("edit_day"):
+                for day in parsed["days"]:
+                    for item in day["items"]:
+                        if (item.get("type") == "attraction" and not item.get("open_time")
+                                and not item.get("reserved") and not item.get("locked")
+                                and re.search(r"博物馆|纪念馆|美术馆|museum|musée|mémorial|gallery", item["name"], re.I)):
+                            if (item.get("start"), item.get("end")) == ("09:30", "11:00"):
+                                item["start"] = "10:00"
+                            item["note"] = " · ".join(filter(None, (item.get("note"), "开放时段待核实")))
             # 单日「园内步行」是硬上限：带老人/小孩时由代码直接钳制，并把提示写进小贴士
             for notice in validator.autofix_walk_limit(parsed, c):
                 self._trace(f"代码已钳制步行量：{notice}", "validation")

@@ -14,8 +14,8 @@ from copy import deepcopy
 from pathlib import Path
 
 VERSION = 1
-MAX_FILE_BYTES = 4 * 1024 * 1024
-MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
+MAX_FILE_BYTES = 20 * 1024 * 1024
+MAX_PAYLOAD_BYTES = 20 * 1024 * 1024
 
 #: 分享副本里一律抹掉的字段：私人备注、住址、票务与实时位置
 PRIVATE_KEYS = ("note", "notes", "remark", "address", "home", "hotel_address",
@@ -223,7 +223,7 @@ def check_payload(data: object) -> tuple[bool, str, dict]:
 def import_payload(text: str) -> tuple[bool, str, dict]:
     """导入副本文件：只做 JSON 解析与结构校验，不执行任何代码。"""
     if len(text.encode("utf-8", "ignore")) > MAX_PAYLOAD_BYTES:
-        return False, "文件太大，超过 2MB 的行程副本不接收。", {}
+        return False, "文件太大，超过 20MB 的行程副本不接收。", {}
     try:
         data = json.loads(text)
     except ValueError as exc:
@@ -245,6 +245,11 @@ def add_trip(trip: dict) -> tuple[bool, str]:
     return _write("trips.json", data)
 
 
+PREF_FIELDS = ("enabled", "walk", "food", "budget", "people", "days", "companion",
+               "budget_style", "hotel_style", "food_style", "transport_priority", "pace",
+               "must_do", "hotel_requirements")
+
+
 def prefs() -> dict:
     data = _read("prefs.json")
     return {
@@ -253,15 +258,24 @@ def prefs() -> dict:
         "food": str(data.get("food") or ""),
         "budget": data.get("budget"),
         "people": data.get("people") or "",
+        "days": data.get("days") or "",
+        "companion": str(data.get("companion") or ""),
+        "budget_style": data.get("budget_style") or "",
+        "hotel_style": data.get("hotel_style") or "",
+        "food_style": data.get("food_style") or "",
+        "transport_priority": data.get("transport_priority") or "",
+        "pace": data.get("pace") or "",
+        "must_do": str(data.get("must_do") or ""),
+        "hotel_requirements": str(data.get("hotel_requirements") or ""),
     }
 
 
 def save_prefs(values: dict) -> tuple[bool, str]:
-    body = {"version": VERSION, **prefs(), **{k: v for k, v in (values or {}).items() if k in
-                                               ("enabled", "walk", "food", "budget", "people")}}
+    body = {"version": VERSION, **prefs(), **{k: v for k, v in (values or {}).items() if k in PREF_FIELDS}}
     return _write("prefs.json", body)
 
 
 def clear_prefs() -> tuple[bool, str]:
-    return _write("prefs.json", {"version": VERSION, "enabled": False, "walk": False,
-                                 "food": "", "budget": None, "people": ""})
+    empty = {k: "" for k in PREF_FIELDS}
+    empty.update({"enabled": False, "walk": False, "budget": None})
+    return _write("prefs.json", {"version": VERSION, **empty})

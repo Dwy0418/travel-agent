@@ -182,7 +182,10 @@ def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoa
                 pois = []
                 for raw in (data.get("pois") or [])[:count]:
                     location = _text(raw.get("location")).split(",")
-                    if len(location) != 2 or (raw.get("cityname") and raw["cityname"].rstrip("市") != city.rstrip("市")):
+                    cn = _text(raw.get("cityname"))
+                    # citylimit=true 已限定城市；自治州/地区/盟下的县级市，高德返回地级 cityname，不按市名等值过滤
+                    same_city = (not cn) or cn.rstrip("市") == city.rstrip("市")
+                    if len(location) != 2 or (cn.endswith("市") and not same_city):
                         continue
                     biz = raw.get("biz_ext") if isinstance(raw.get("biz_ext"), dict) else {}
                     pois.append({"name": _text(raw.get("name")), "address": _text(raw.get("address")),

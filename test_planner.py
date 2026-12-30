@@ -7,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch, Mock
 
 from streamlit.testing.v1 import AppTest
+import app
 from travel_agent import agent, config, pdf_export, revisions, studio, tools, validator
 from selftest import GOOD_PLAN, as_text, install_fakes, START
 
@@ -248,9 +249,10 @@ class Interface(TestCase):
 
     def test_template_edit_roundtrip(self):
         a = self.a
-        self.click("choose_bj1")
-        self.assertEqual(a.session_state["f_days"], 4)
-        self.assertEqual(a.session_state["f_budget"], 6500)
+        self.click("choose_feat_0")
+        feat = app._monthly_featured(date.today().month)[0]["payload"]
+        self.assertEqual(a.session_state["f_days"], feat["days"])
+        self.assertEqual(a.session_state["f_budget"], feat["budget"])
         self.click("use_example")
         before = deepcopy(a.session_state["result"])
         self.click("pin_1")
@@ -267,16 +269,17 @@ class Interface(TestCase):
         self.assertEqual(items_of(a.session_state["result"])[0]["start"], "10:00")
 
     def test_routing(self):
-        self.click("top_filter")
+        self.click("top_dest")
         self.click("top_home")
         self.click("top_dest")
         self.click("top_home")
-        self.click("choose_hz2")
-        self.assertEqual(self.a.session_state["f_city"], "杭州市")
+        self.click("choose_feat_0")
+        feat = app._monthly_featured(date.today().month)[0]["payload"]
+        self.assertEqual(self.a.session_state["f_city"], feat["city"])
 
     def test_targeted_payload_and_error_recovery(self):
         a = self.a
-        self.click("choose_cd1")
+        self.click("choose_feat_0")
         self.click("use_example")
         result = deepcopy(a.session_state["result"])
         result.pop("example")
@@ -288,7 +291,8 @@ class Interface(TestCase):
             self.click("regen_day_2")
             self.assertTrue(run.called)
             self.assertEqual(run.call_args.args[1]["edit_day"], 2)
-            self.assertIn("人民公园", run.call_args.args[1]["edit_context"])
+            day2_name = result["itinerary"]["days"][1]["items"][0]["name"]
+            self.assertIn(day2_name, run.call_args.args[1]["edit_context"])
             if "_agent_job" in a.session_state:
                 a.session_state["_agent_job"].finished.wait(3)
                 a.run()

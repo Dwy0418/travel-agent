@@ -250,7 +250,7 @@ class Adjust(TestCase):
 class UI(TestCase):
     def test_timing_ui(self):
         page = AppTest.from_file(str(BASE / "app.py"), default_timeout=18).run()
-        page.button(key="choose_bj1").click().run()
+        page.button(key="choose_feat_0").click().run()
         page.button(key="use_example").click().run()
         before = deepcopy(page.session_state["result"]["itinerary"])
         page.button(key="quick_0").click().run()

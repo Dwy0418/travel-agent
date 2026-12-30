@@ -163,6 +163,8 @@ class SourcePrices(unittest.TestCase):
         self.assertEqual(official.extract("门票  成人票：60元", "attraction"), (60, "CNY"))
         self.assertIsNone(official.extract("儿童免费参观，资料免费发放", "attraction"))
         self.assertIsNone(official.extract("Gratuit pour les - de 26 ans", "attraction"))
+        self.assertEqual(official.extract("L’accès au Mémorial est gratuit sans réservation.", "attraction"), (0, "CNY"))
+        self.assertIsNone(official.extract("L’accès au musée est gratuit pour les enfants.", "attraction"))
         self.assertIsNone(official.extract("Plat du jour 22€ dessert 6€", "food"))
         self.assertIsNone(official.extract("人均：50元起", "food"))
         self.assertIsNone(official.extract("人均：40元 人均：80元", "food"))

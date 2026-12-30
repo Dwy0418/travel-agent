@@ -1382,6 +1382,153 @@ def test_config_secrets() -> None:
             sys.modules["streamlit"] = st_module
 
 
+def test_digest() -> None:
+    """小红书干货：页面解析 / 目的地过滤 / 抓不到时的结构化降级。"""
+    from tempfile import mkdtemp
+
+    from travel_agent import digest
+
+    html = (
+        "<script>window.__INITIAL_STATE__={\"note\":{\"noteDetailMap\":{\"n1\":{\"note\":"
+        "{\"title\":\"成都 3 天攻略\",\"desc\":\"第一天宽窄巷子\",\"imageList\":[{\"urlDefault\":\"https://img/1.jpg\"}],"
+        "\"user\":{\"nickname\":\"博主\"},\"interactInfo\":{\"likedCount\":\"1.2w\"},\"type\":\"normal\","
+        "\"pwaAddDesktopPrompt\":undefined,\"pendingNoteIds\":new Set([])}}}}}</script>"
+    )
+    state = digest._parse_state(html)
+    note = state["note"]["noteDetailMap"]["n1"]["note"] if state else {}
+    check("干货：笔记页 __INITIAL_STATE__ 可解析", note.get("title") == "成都 3 天攻略", str(state)[:80])
+    check("干货：点赞 1.2w 转成 12000", digest._to_int("1.2w") == 12000)
+    check("干货：点赞 1.2万 转成 12000", digest._to_int("1.2万") == 12000)
+
+    tokens = digest._city_tokens("成都市")
+    check("干货：成都市能拆出短地名", "成都" in tokens and digest._search_keyword("成都市") == "成都", str(tokens))
+    good = {"title": "成都 3 天 2 夜攻略", "desc": "路线与美食" * 20, "images": ["https://img/1.jpg"], "likes": 300}
+    bad = {"title": "西安 4 日游", "desc": "从成都出发去西安", "images": ["https://img/1.jpg"], "likes": 999}
+    check("干货：标题含目的地才算匹配", digest._score(good, tokens) >= 0)
+    check("干货：标题不含目的地直接淘汰", digest._score(bad, tokens) < 0)
+
+    # 搜索为空/被拦截时必须返回结构化状态，不能抛异常
+    original_dir = digest.CACHE_DIR
+    original_search = digest._search_note_ids
+    digest.CACHE_DIR = Path(mkdtemp())
+    try:
+        digest._search_note_ids = lambda session, queries: ([], {"requests": 2, "captcha": 1, "sources": []})
+        result = digest.fetch_digest("测试城", force=True)
+        check("干货：搜索被拦截时返回 blocked 而不是异常", result.get("status") == "blocked", str(result)[:80])
+        digest._search_note_ids = lambda session, queries: ([], {"requests": 2, "captcha": 0, "sources": []})
+        result = digest.fetch_digest("测试城", force=True)
+        check("干货：无结果时返回 empty 并带提示", result.get("status") == "empty" and bool(result.get("message")))
+
+        # 7 天缓存：命中不发请求；过期后只有允许刷新才重抓
+        import time as _time
+
+        now = _time.time()
+        payload = {
+            "version": digest.PAYLOAD_VERSION,
+            "status": "ok",
+            "message": "cached",
+            "items": [{"id": "n1", "title": "成都 3 天攻略", "bucket": "热门", "images": [], "cover": None}],
+            "stats": {"candidates": 3},
+            "source": "test",
+            "fetched_at": digest._fmt_ts(now - 3600),
+            "fetched_ts": now - 3600,
+            "expires_at": digest._fmt_ts(now + digest.CACHE_TTL - 3600),
+            "expires_ts": now + digest.CACHE_TTL - 3600,
+            "ttl_days": digest.CACHE_TTL_DAYS,
+        }
+        digest._write_cache(digest._cache_file("payloads", "缓存城"), payload)
+        calls = {"n": 0}
+
+        def fake_search(session, queries):
+            calls["n"] += 1
+            return ([], {"requests": 1, "captcha": 0, "sources": []})
+
+        digest._search_note_ids = fake_search
+        hit = digest.fetch_digest("缓存城")
+        check("干货：7 天内命中缓存且零网络请求", bool(hit["stats"].get("cached")) and calls["n"] == 0)
+        check("干货：缓存带抓取时间/下次更新时间", bool(hit.get("fetched_at")) and bool(hit.get("expires_at")))
+
+        expired = dict(payload, expires_ts=now - 10, fetched_ts=now - 8 * 86400)
+        digest._write_cache(digest._cache_file("payloads", "缓存城"), expired)
+        no_refresh = digest.fetch_digest("缓存城", allow_refresh=False)
+        check("干货：过期但未允许刷新时不发请求", bool(no_refresh.get("expired")) and calls["n"] == 0)
+        refreshed = digest.fetch_digest("缓存城")
+        check("干货：过期且允许刷新时会重新抓", calls["n"] == 1)
+        check("干货：重抓失败时回退旧缓存并标注 stale", bool(refreshed["stats"].get("stale")) and len(refreshed["items"]) == 1)
+
+        popular = {"id": "a", "title": "成都热门市集攻略", "desc": "路线" * 40, "images": ["https://img/1.jpg"], "likes": 800}
+        niche = {"id": "b", "title": "成都小众冷门公园", "desc": "人少" * 40, "images": ["https://img/1.jpg"], "likes": 30}
+        picked = digest._select_notes([popular, niche], tokens, 4)
+        check("干货：热门与小众都会各取若干", {item.get("bucket") for item in picked} == {"热门", "小众"})
+
+        # 正文：完整保留，不做 170 字截断；只清理表情占位符
+        long_body = "成都攻略第一段\n\n[偷笑R]第二段" + "很长的正文" * 80
+        cleaned = digest._clean_body(long_body)
+        check(
+            "干货：正文完整保留不截断",
+            ("很长的正文" * 80) in cleaned and "[偷笑R]" not in cleaned and len(cleaned) > 400,
+            str(len(cleaned)),
+        )
+
+        # 缩略图：整本图集每张都生成方形缩略图
+        try:
+            from PIL import Image as _Image
+
+            sample = Path(mkdtemp()) / "shot.png"
+            _Image.new("RGB", (400, 300), (200, 60, 60)).save(sample)
+            thumb = digest._make_thumb(str(sample), "note1", 0)
+            check("干货：缩略图生成成功且文件存在", bool(thumb) and Path(thumb).exists(), str(thumb))
+        except ImportError:
+            pass
+
+        # B 站补位：只认标题含目的地的视频，同批不重复，无相关就留空
+        original_bili = digest._bili_search
+        digest._bili_search = lambda session, keyword: [
+            {"bvid": "BV1xx", "title": "上海外滩夜景", "author": "up", "play": 9000, "tag": "上海", "description": ""},
+            {"bvid": "BV2yy", "title": "成都美食攻略合集", "author": "up2", "play": 300, "tag": "成都 美食", "description": ""},
+            {"bvid": "BV3zz", "title": "成都美食探店", "author": "up3", "play": 100, "tag": "美食", "description": ""},
+        ]
+        try:
+            video_items = [
+                {"id": "a", "title": "成都美食攻略", "body": "宽窄巷子"},
+                {"id": "b", "title": "成都美食合集", "body": "火锅"},
+                {"id": "c", "title": "成都住宿推荐", "body": "春熙路"},
+            ]
+            video_stats: dict[str, Any] = {}
+            digest._attach_videos(None, "成都市", video_items, video_stats)
+            check("干货：B 站视频按标题相关性挑选", video_items[0]["video"]["bvid"] == "BV2yy", str(video_items[0].get("video")))
+            check("干货：同批不重复用同一条视频", video_items[1]["video"]["bvid"] == "BV3zz")
+            check(
+                "干货：无关视频不硬凑且写明原因",
+                video_items[2]["video"] is None and "如实留空" in str(video_items[2].get("video_note")),
+            )
+            check("干货：补位数量写入 stats", video_stats.get("videos") == 2, str(video_stats))
+        finally:
+            digest._bili_search = original_bili
+
+        # 旧版结构（v3 只存 2 张图、字段是 excerpt）缓存必须自动失效
+        digest._write_cache(
+            digest._cache_file("payloads", "缓存城"),
+            dict(payload, version=digest.PAYLOAD_VERSION - 1),
+        )
+        check("干货：旧版本缓存自动失效", digest.peek_cache("缓存城") is None)
+
+    finally:
+        digest.CACHE_DIR = original_dir
+        digest._search_note_ids = original_search
+
+    # 页面层：不再出现「打开原笔记」外链，卡片用全文 + 缩略图 + 视频
+    app_source = Path(__file__).with_name("app.py").read_text(encoding="utf-8")
+    check(
+        "干货：页面已移除原笔记跳转链接",
+        "打开原笔记" not in app_source and "xhs-link" not in app_source,
+    )
+    check(
+        "干货：卡片用全文与整本图集渲染",
+        "xhs-body" in app_source and "_digest_gallery" in app_source and "_digest_video" in app_source,
+    )
+
+
 def main() -> int:
     install_fakes()
     tests = (
@@ -1412,6 +1559,7 @@ def main() -> int:
         test_agent_max_iterations,
         test_ui_apptest,
         test_config_secrets,
+        test_digest,
     )
     for test in tests:
         try:
