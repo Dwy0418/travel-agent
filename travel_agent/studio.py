@@ -9,7 +9,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from . import agent, config, long_haul, profile, regions, tools
+from . import agent, config, long_haul, profile, regions, store, tools
 
 ASSETS = Path(__file__).parent / "assets"
 LOCAL = "仅规划市内"
@@ -98,7 +98,7 @@ def nav(page, me: str | None = None):
                 )
         with cols[4]:
             if me is None:
-                st.button("🔑 登录", key="top_login", on_click=_open_login,
+                st.button("登录", key="top_login", on_click=_open_login,
                           type="tertiary", width="stretch")
             else:
                 st.button(f"👤 {me} · 退出", key="top_me", on_click=_logout,
@@ -112,7 +112,7 @@ def hero():
         '<div class="hero-kicker"><span></span>TRAVEL, AT YOUR PACE</div>'
         '<h1>去有风的地方，<br>把日子过慢一点。</h1>'
         "<p>住哪里、吃什么、怎么走，按你的喜好安排。</p>"
-        '<div class="hero-traits"><span>按你的预算</span><i></i><span>照你的节奏</span><i></i><span>境内外都能规划</span></div>'
+        '<div class="hero-traits"><span>免登录开始</span><i></i><span>费用状态看得见</span><i></i><span>不自动下单</span></div>'
         '</div><div class="hero-note"><span>PLAN LESS</span><b>把心思留给风景</b></div></div>',
         unsafe_allow_html=True,
     )
@@ -123,19 +123,19 @@ def service_strip():
     st.markdown(
         """<section class="service-strip" aria-label="规划之后的旅行服务">
         <div class="service-strip-head">
-          <div><span class="service-eyebrow">从计划，到出发</span>
-          <h2>行程之外，也替你多想一步</h2></div>
-          <span class="service-strip-note">店家与路线按目的地逐项核对 · 查不到的价格会明确留空</span>
+          <div><span class="service-eyebrow">先看清，再出发</span>
+          <h2>信息从哪来、哪些要确认，都写明白</h2></div>
+          <span class="service-strip-note">只做行程建议 · 不会替你下单或扣费</span>
         </div>
         <div class="service-grid">
           <article class="service-card"><span class="service-icon">⌖</span>
-            <div><b>门票、餐厅与酒店</b><p>按出行日期查询；官网和实时接口都查不到的项目单独列出。</p></div>
+            <div><b>地点和商家有出处</b><p>景点、餐厅、酒店来自地点检索；有官网或菜单链接时可直接查看。</p></div>
           </article>
           <article class="service-card"><span class="service-icon">↗</span>
-            <div><b>每日路线与天气</b><p>安排地点、营业时段和路程，遇到下雨或迟到可继续调整。</p></div>
+            <div><b>费用状态分开写</b><p>已查、估算、待核实分别标注；未知价格不会算成免费。</p></div>
           </article>
           <article class="service-card"><span class="service-icon">▤</span>
-            <div><b>出发时带在手机上</b><p>行程可加入日历，也能下载成断网可看的随身版。</p></div>
+            <div><b>计划由你确认</b><p>路线与预算供出发前参考；预订和购票由你确认后再进行。</p></div>
           </article>
         </div>
         </section>""",
@@ -184,8 +184,48 @@ def mark_rooms_custom():
     st.session_state["f_rooms_custom"] = True
 
 
+def _revive_form_value(key: str, value):
+    """磁盘里存的是 ISO 字符串，日期 / 时间控件要的是对象，按控件类型还原。"""
+    if key in ("f_start", "f_end") and isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            return None
+    if key == "f_return_time" and isinstance(value, str):
+        try:
+            return clock.fromisoformat(value)
+        except ValueError:
+            return None
+    return value
+
+
+def _persist_form(form: dict) -> None:
+    """条件改一次就落一次盘：刷新、关页面、换浏览器回来都还在。
+
+    只在内容真的变了才写，避免每次 rerun 都碰磁盘。
+    """
+    global _LAST_FORM
+    if form == _LAST_FORM:
+        return
+    ok, _ = store.save_last_form(form)
+    if ok:
+        _LAST_FORM = dict(form)
+
+
+_LAST_FORM: dict = {}
+
+
 def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     s = st.session_state
+    # 上次填的条件先带回来：已经有的（分享链接 / 取消返回 / 本轮改过）一律不覆盖
+    if not s.get("_form_restored"):
+        s["_form_restored"] = True
+        for key, value in store.last_form().items():
+            if key in s:
+                continue
+            restored = _revive_form_value(key, value)
+            if restored is not None:
+                s[key] = restored
     for name in ("idea", "people", "days", "budget"):
         s.setdefault("f_" + name, defaults[name])
     s.setdefault("f_start", date.today() + timedelta(days=1))
@@ -296,7 +336,10 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             f"{s['f_transport_priority']}」准备方案；预算 ¥{cap:,.0f}，可以直接开始规划。"
         )
         if overseas_dest:
-            st.caption("海外目的地：地点与路线来自 OpenStreetMap（仅步行/驾车），没有公交班次数据；费用为估算，汇率以实际为准。")
+            st.caption(
+                "海外目的地：地点与路线来自 OpenStreetMap / Geoapify，公交地铁班次来自 Transitous"
+                "（当地公开时刻表，覆盖有限）；查不到班次的段落按估算并标注，票价以当地为准。"
+            )
         if s["f_budget_custom"] and s["f_budget_style"] in ("舒适优先", "品质奢华") and cap < profile.suggested_budget(s["f_budget_style"], int(people), int(length)) * .6:
             st.caption("你填写的预算低于该消费档次的参考范围。本次会优先守住预算，并说明无法同时满足的部分。")
         s["f_end"] = d + timedelta(days=length - 1)
@@ -358,6 +401,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             st.caption("　·　".join(parts))
     # Widget keys disappear on pages that don't render them. Retain the draft separately.
     s["_form_draft"] = {k: s[k] for k in list(s) if k.startswith("f_")}
+    _persist_form(s["_form_draft"])
 
 
 def choose_template(card):
