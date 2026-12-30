@@ -1418,6 +1418,48 @@ def test_digest() -> None:
         digest._search_note_ids = lambda session, queries: ([], {"requests": 2, "captcha": 0, "sources": []})
         result = digest.fetch_digest("测试城", force=True)
         check("干货：无结果时返回 empty 并带提示", result.get("status") == "empty" and bool(result.get("message")))
+
+        # 7 天缓存：命中不发请求；过期后只有允许刷新才重抓
+        import time as _time
+
+        now = _time.time()
+        payload = {
+            "version": digest.PAYLOAD_VERSION,
+            "status": "ok",
+            "message": "cached",
+            "items": [{"id": "n1", "title": "成都 3 天攻略", "bucket": "热门", "images": [], "cover": None}],
+            "stats": {"candidates": 3},
+            "source": "test",
+            "fetched_at": digest._fmt_ts(now - 3600),
+            "fetched_ts": now - 3600,
+            "expires_at": digest._fmt_ts(now + digest.CACHE_TTL - 3600),
+            "expires_ts": now + digest.CACHE_TTL - 3600,
+            "ttl_days": digest.CACHE_TTL_DAYS,
+        }
+        digest._write_cache(digest._cache_file("payloads", "缓存城"), payload)
+        calls = {"n": 0}
+
+        def fake_search(session, queries):
+            calls["n"] += 1
+            return ([], {"requests": 1, "captcha": 0, "sources": []})
+
+        digest._search_note_ids = fake_search
+        hit = digest.fetch_digest("缓存城")
+        check("干货：7 天内命中缓存且零网络请求", bool(hit["stats"].get("cached")) and calls["n"] == 0)
+        check("干货：缓存带抓取时间/下次更新时间", bool(hit.get("fetched_at")) and bool(hit.get("expires_at")))
+
+        expired = dict(payload, expires_ts=now - 10, fetched_ts=now - 8 * 86400)
+        digest._write_cache(digest._cache_file("payloads", "缓存城"), expired)
+        no_refresh = digest.fetch_digest("缓存城", allow_refresh=False)
+        check("干货：过期但未允许刷新时不发请求", bool(no_refresh.get("expired")) and calls["n"] == 0)
+        refreshed = digest.fetch_digest("缓存城")
+        check("干货：过期且允许刷新时会重新抓", calls["n"] == 1)
+        check("干货：重抓失败时回退旧缓存并标注 stale", bool(refreshed["stats"].get("stale")) and len(refreshed["items"]) == 1)
+
+        popular = {"id": "a", "title": "成都热门市集攻略", "desc": "路线" * 40, "images": ["https://img/1.jpg"], "likes": 800}
+        niche = {"id": "b", "title": "成都小众冷门公园", "desc": "人少" * 40, "images": ["https://img/1.jpg"], "likes": 30}
+        picked = digest._select_notes([popular, niche], tokens, 4)
+        check("干货：热门与小众都会各取若干", {item.get("bucket") for item in picked} == {"热门", "小众"})
     finally:
         digest.CACHE_DIR = original_dir
         digest._search_note_ids = original_search

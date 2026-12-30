@@ -27,6 +27,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -41,9 +42,21 @@ logger = logging.getLogger("travel_agent.digest")
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 CACHE_DIR = BASE_DIR / "xhs_cache"
-SEARCH_CACHE_TTL = 6 * 3600
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        value = float((os.getenv(name) or "").strip())
+        return value if value > 0 else default
+    except ValueError:
+        return default
+
+
+# 一批链接的有效期：默认 7 天。测试时可用 XHS_CACHE_TTL_DAYS 调小，不影响线上默认。
+CACHE_TTL_DAYS = _env_float("XHS_CACHE_TTL_DAYS", 7)
+CACHE_TTL = CACHE_TTL_DAYS * 86400
 NOTE_CACHE_TTL = 7 * 24 * 3600
-PAYLOAD_VERSION = 2  # 字段结构变化时递增，旧缓存自动失效
+PAYLOAD_VERSION = 3  # 字段结构变化时递增，旧缓存自动失效
 
 SEARCH_URL = "https://www.so.com/s"
 SEARCH_URL_MOBILE = "https://m.so.com/s"
@@ -57,7 +70,7 @@ UA_MOBILE = (
     "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
 )
 TIMEOUT = 8
-MAX_CANDIDATES = 10
+MAX_CANDIDATES = 12
 MAX_IMAGES_PER_NOTE = 2
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
 
@@ -288,8 +301,20 @@ def _score(note: dict[str, Any], tokens: list[str]) -> int:
     return score
 
 
-def _download_image(session: requests.Session, note: dict[str, Any], index: int, url: str) -> str | None:
+def _download_image(
+    session: requests.Session,
+    note: dict[str, Any],
+    index: int,
+    url: str,
+    overwrite: bool = False,
+) -> str | None:
     folder = CACHE_DIR / "images" / note["id"]
+    if overwrite and folder.exists():
+        for old in folder.glob(f"{index}.*"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
     for existing in folder.glob(f"{index}.*") if folder.exists() else []:
         if existing.stat().st_size > 4096:
             return str(existing)
@@ -316,12 +341,17 @@ def _download_image(session: requests.Session, note: dict[str, Any], index: int,
         return None
 
 
-def _cover_of(note: dict[str, Any]) -> str | None:
+def _cover_of(note: dict[str, Any], refresh: bool = False) -> str | None:
     """把首图裁成 4:3 封面：竖图不把结果页拉长，也减小页面图片体积。"""
     first = (note.get("local_images") or [None])[0]
     if not first:
         return None
     target = CACHE_DIR / "images" / note["id"] / "cover.jpg"
+    if refresh and target.exists():
+        try:
+            target.unlink()
+        except OSError:
+            pass
     if target.exists() and target.stat().st_size > 4096:
         return str(target)
     try:
@@ -347,14 +377,17 @@ def _cover_of(note: dict[str, Any]) -> str | None:
         return first
 
 
-def _download_images(session: requests.Session, notes: list[dict[str, Any]]) -> None:
-    """并发下载每条笔记的配图；按原图顺序回填本地路径。"""
+def _download_images(session: requests.Session, notes: list[dict[str, Any]], refresh: bool = False) -> None:
+    """并发下载每条笔记的配图；按原图顺序回填本地路径。refresh=True 时整目录换新图。"""
     collected: dict[str, list[tuple[int, str | None]]] = {note["id"]: [] for note in notes}
+    if refresh:
+        for note in notes:
+            shutil.rmtree(CACHE_DIR / "images" / note["id"], ignore_errors=True)
     with ThreadPoolExecutor(max_workers=6) as pool:
         futures = {}
         for note in notes:
             for index, url in enumerate(note.get("images") or []):
-                futures[pool.submit(_download_image, session, note, index, url)] = (note["id"], index)
+                futures[pool.submit(_download_image, session, note, index, url, refresh)] = (note["id"], index)
         for future in as_completed(futures):
             note_id, index = futures[future]
             collected[note_id].append((index, future.result()))
@@ -376,10 +409,11 @@ def _dedupe_titles(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _queries(city: str) -> list[str]:
+    """一次更新同时覆盖「最热门」和「最小众」两拨笔记。"""
     keyword = _search_keyword(city)
     return [
-        f"{keyword} 旅游攻略",
-        f"{keyword} 避坑 美食",
+        f"{keyword} 旅游攻略 热门 必去",
+        f"{keyword} 小众 冷门 私藏",
     ]
 
 
@@ -387,29 +421,124 @@ def _now_text() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M")
 
 
+def _fmt_ts(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+
+
+_NICHE_WORDS = ("小众", "冷门", "私藏", "人少", "避开人流", "不挤", "本地人")
+
+
+def _select_notes(notes: list[dict[str, Any]], tokens: list[str], limit: int) -> list[dict[str, Any]]:
+    """按「热门若干 + 小众若干」挑；两边都不硬凑，凑不满再用其余高相关笔记补位。"""
+    matched = _dedupe_titles([note for note in notes if _score(note, tokens) >= 0])
+    matched.sort(key=lambda note: (_score(note, tokens), note.get("likes") or 0), reverse=True)
+    niche = [note for note in matched if any(word in f"{note['title']} {note.get('desc') or ''}" for word in _NICHE_WORDS)]
+    niche_ids = {note["id"] for note in niche}
+    popular = [note for note in matched if note["id"] not in niche_ids]
+
+    half = max(1, limit // 2)
+    picked: list[dict[str, Any]] = []
+    for note in popular[: limit - min(len(niche), half)]:
+        note["bucket"] = "热门"
+        picked.append(note)
+    for note in niche[:half]:
+        note["bucket"] = "小众"
+        picked.append(note)
+    for note in matched:
+        if len(picked) >= limit:
+            break
+        if note in picked:
+            continue
+        note["bucket"] = "小众" if (note.get("likes") or 0) < 500 else "热门"
+        picked.append(note)
+    return picked[:limit]
+
+
+def peek_cache(city: str) -> dict[str, Any] | None:
+    """只读本地缓存，不发任何网络请求；供页面判断「是否需要刷新」。"""
+    city = re.sub(r"\s+", "", str(city or ""))
+    if not city:
+        return None
+    cached = _read_cache(_cache_file("payloads", city), 5 * 365 * 86400)
+    if not cached or cached.get("version") != PAYLOAD_VERSION or not cached.get("items"):
+        return None
+    cached = dict(cached)
+    expires_ts = float(cached.get("expires_ts") or 0)
+    cached["expired"] = expires_ts <= time.time()
+    cached["stats"] = {**cached.get("stats", {}), "cached": True, "expired": cached["expired"]}
+    return cached
+
+
+def cache_for(city: str) -> tuple[str, dict[str, Any] | None]:
+    """兼容「成都 / 成都市」两种写法：返回实际命中的缓存键和内容。"""
+    city = re.sub(r"\s+", "", str(city or ""))
+    seen: list[str] = []
+    for name in (city, city if city.endswith("市") else city + "市", city.rstrip("市")):
+        if name and name not in seen:
+            seen.append(name)
+    for name in seen:
+        cached = peek_cache(name)
+        if cached:
+            return name, cached
+    return city, None
+
+
 def _empty(status: str, message: str, stats: dict[str, Any]) -> dict[str, Any]:
+    now = time.time()
     return {
         "status": status,
         "message": message,
         "items": [],
         "stats": stats,
         "source": "360 搜索 + 小红书笔记公开页",
-        "fetched_at": _now_text(),
+        "fetched_at": _fmt_ts(now),
+        "fetched_ts": now,
+        "expires_at": _fmt_ts(now + CACHE_TTL),
+        "expires_ts": now + CACHE_TTL,
+        "ttl_days": CACHE_TTL_DAYS,
     }
 
 
-def fetch_digest(city: str, *, limit: int = 3, force: bool = False) -> dict[str, Any]:
-    """抓取某目的地的小红书干货；任何失败都以 status 表达，不抛异常。"""
+def _stale_payload(cached: dict[str, Any], stats: dict[str, Any], message: str) -> dict[str, Any]:
+    cached = dict(cached)
+    cached["stats"] = {**cached.get("stats", {}), **stats, "cached": True, "stale": True}
+    cached["message"] = message
+    return cached
+
+
+def fetch_digest(
+    city: str,
+    *,
+    limit: int = 4,
+    allow_refresh: bool = True,
+    force: bool = False,
+) -> dict[str, Any]:
+    """读取/更新某目的地的小红书干货。
+
+    - 缓存 7 天内：直接返回缓存，不发任何请求；
+    - 缓存过期：只有调用方允许刷新（用户刷新网页/首次加载）时才重新抓，
+      否则把旧缓存原样返回并标记 expired；
+    - 抓取失败时优先回退旧缓存，并明确标注 stale，不编造内容。
+    """
     city = re.sub(r"\s+", "", str(city or ""))
     if not city:
         return _empty("empty", "缺少目的地，无法抓取小红书干货。", {})
 
     cache_path = _cache_file("payloads", city)
-    if not force:
-        cached = _read_cache(cache_path, SEARCH_CACHE_TTL)
-        if cached and cached.get("version") == PAYLOAD_VERSION and cached.get("items"):
-            cached["stats"] = {**cached.get("stats", {}), "cached": True}
+    cached = peek_cache(city)
+    if cached and not force:
+        if not cached.get("expired") or not allow_refresh:
+            if cached.get("expired"):
+                cached["message"] = (
+                    f"本批链接抓取于 {cached.get('fetched_at')}，已超过 {CACHE_TTL_DAYS:.0f} 天；"
+                    "刷新网页后会自动更新。"
+                )
+            logger.info(
+                "xhs_cache_hit city=%s fetched=%s expires=%s expired=%s",
+                city, cached.get("fetched_at"), cached.get("expires_at"), cached.get("expired"),
+            )
             return cached
+        logger.info("xhs_cache_expired city=%s fetched=%s", city, cached.get("fetched_at"))
 
     started = time.time()
     session = _session()
@@ -421,13 +550,10 @@ def fetch_digest(city: str, *, limit: int = 3, force: bool = False) -> dict[str,
         stats["candidates"] = len(note_ids)
         if not note_ids:
             stats["elapsed"] = round(time.time() - started, 1)
+            if cached:
+                reason = "360 验证码拦截" if search_stats.get("captcha") else "本次没拿到新的笔记链接"
+                return _stale_payload(cached, stats, f"{reason}，先展示上一批缓存；下次刷新页面再试。")
             if search_stats.get("captcha"):
-                stale = _read_cache(cache_path, SEARCH_CACHE_TTL * 12)
-                if stale and stale.get("version") == PAYLOAD_VERSION and stale.get("items"):
-                    stale = dict(stale)
-                    stale["stats"] = {**stale.get("stats", {}), **stats, "stale": True, "cached": True}
-                    stale["message"] = "实时搜索被 360 验证码拦截，以下是更早一次抓取的缓存结果。"
-                    return stale
                 return _empty(
                     "blocked",
                     "360 搜索对本机出口 IP 弹出了验证码（短时间内请求过多），"
@@ -453,13 +579,17 @@ def fetch_digest(city: str, *, limit: int = 3, force: bool = False) -> dict[str,
                 parsed.append(note)
         stats["parsed"] = len(parsed)
 
-        ranked = [note for note in parsed if _score(note, tokens) >= 0]
-        ranked.sort(key=lambda note: (_score(note, tokens), note.get("likes") or 0), reverse=True)
-        ranked = _dedupe_titles(ranked)[:limit]
+        ranked = _select_notes(parsed, tokens, limit)
         stats["matched"] = len(ranked)
 
         if not ranked:
             stats["elapsed"] = round(time.time() - started, 1)
+            if cached:
+                return _stale_payload(
+                    cached,
+                    stats,
+                    f"本次抓到 {len(parsed)} 篇但没有符合「{city} + 攻略」的带图笔记，先沿用上一批缓存。",
+                )
             if errors.get("blocked") and not parsed:
                 return _empty(
                     "blocked",
@@ -480,9 +610,9 @@ def fetch_digest(city: str, *, limit: int = 3, force: bool = False) -> dict[str,
                 stats,
             )
 
-        _download_images(session, ranked)
+        _download_images(session, ranked, refresh=bool(cached))
         for note in ranked:
-            note["cover"] = _cover_of(note)
+            note["cover"] = _cover_of(note, refresh=bool(cached))
         items = [
             {
                 "id": note["id"],
@@ -494,32 +624,43 @@ def fetch_digest(city: str, *, limit: int = 3, force: bool = False) -> dict[str,
                 "images": note.get("local_images") or [],
                 "cover": note.get("cover"),
                 "image_count": note.get("image_total") or len(note.get("images") or []),
+                "bucket": note.get("bucket") or "热门",
             }
             for note in ranked
             if note.get("local_images")
         ]
         stats["elapsed"] = round(time.time() - started, 1)
         if not items:
+            if cached:
+                return _stale_payload(cached, stats, "配图下载失败，先沿用上一批缓存。")
             return _empty(
                 "error",
                 "笔记文字抓到了，但配图下载失败（图床超时/防盗链），为避免展示无图内容本次先不显示。",
                 stats,
             )
 
+        now = time.time()
         payload = {
             "version": PAYLOAD_VERSION,
             "status": "ok",
             "message": f"抓到 {len(items)} 篇带图的小红书笔记。",
             "items": items,
-            "stats": {**stats, "cached": False},
+            "stats": {**stats, "cached": False, "expired": False},
             "source": "360 搜索 + 小红书笔记公开页",
-            "fetched_at": _now_text(),
+            "fetched_at": _fmt_ts(now),
+            "fetched_ts": now,
+            "expires_at": _fmt_ts(now + CACHE_TTL),
+            "expires_ts": now + CACHE_TTL,
+            "ttl_days": CACHE_TTL_DAYS,
         }
         _write_cache(cache_path, payload)
+        logger.info("xhs_digest_refreshed city=%s items=%s expires=%s", city, len(items), payload["expires_at"])
         return payload
     except Exception as exc:  # noqa: BLE001 - 兜底：绝不把异常抛给页面
         logger.exception("xhs_digest_failed")
         stats["elapsed"] = round(time.time() - started, 1)
+        if cached:
+            return _stale_payload(cached, stats, f"抓取异常（{type(exc).__name__}），先沿用上一批缓存。")
         return _empty("error", f"抓取过程异常：{type(exc).__name__}", stats)
 
 

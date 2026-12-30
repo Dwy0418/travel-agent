@@ -6894,11 +6894,43 @@ def _render_detail(preset: dict[str, Any]) -> None:
             "</div>",
             unsafe_allow_html=True,
         )
-    st.markdown(
-        f"<div class='dt-title'>{escape(preset['tag'])} {escape(preset['title'])}</div>"
-        f"<div class='dt-desc'>{escape(preset['desc'])}</div>",
-        unsafe_allow_html=True,
-    )
+    xhs_key, xhs = digest.cache_for(city)
+    if xhs and xhs.get("expired") and not st.session_state.get(f"_xhs_city_refreshed::{xhs_key}"):
+        st.session_state[f"_xhs_city_refreshed::{xhs_key}"] = True
+        with st.spinner("小红书干货超过 7 天，正在更新文案和配图…"):
+            st.session_state[f"_xhs_city_payload::{xhs_key}"] = digest.fetch_digest(
+                xhs_key, limit=4, allow_refresh=True
+            )
+        st.rerun()
+    if xhs is None:
+        xhs = st.session_state.get(f"_xhs_city_payload::{xhs_key}")
+    xhs_items = (xhs or {}).get("items") or []
+
+    if xhs_items:
+        top = xhs_items[0]
+        st.markdown(
+            f"<div class='dt-title'>{escape(str(top.get('title') or ''))}</div>"
+            f"<div class='dt-desc'>{escape(str(top.get('excerpt') or ''))}</div>",
+            unsafe_allow_html=True,
+        )
+        st.caption(
+            f"小红书 @{escape(str(top.get('author') or '博主'))}"
+            f" · ❤️ {int(top.get('likes') or 0):,}"
+            f" · 抓取于 {xhs.get('fetched_at')} · 下次更新 {xhs.get('expires_at')}"
+        )
+        _digest_link("打开原笔记 ↗", str(top.get("url") or ""))
+    else:
+        st.markdown(
+            f"<div class='dt-title'>{escape(preset['tag'])} {escape(preset['title'])}</div>"
+            f"<div class='dt-desc'>{escape(preset['desc'])}</div>",
+            unsafe_allow_html=True,
+        )
+        if xhs and xhs.get("status") not in (None, "ok"):
+            st.warning(str(xhs.get("message") or "小红书内容暂时没抓到，先保留原文案。"))
+        if full_width_button("📥 用小红书笔记更新本页文案与配图", key=f"xhs_city_load::{xhs_key}"):
+            with st.spinner("正在抓取小红书笔记并下载配图…"):
+                st.session_state[f"_xhs_city_payload::{xhs_key}"] = digest.fetch_digest(xhs_key, limit=4)
+            st.rerun()
 
     # 弹窗自带的 ✕ 太小，明确给一个「返回首页」：清掉行程数据重跑一轮，
     # 弹窗不再被打开，页面回到首页空态。key 沿用 detail_back，既有用例仍能点。
@@ -6922,16 +6954,27 @@ def _render_detail(preset: dict[str, Any]) -> None:
 
     with left:
         st.markdown("<div class='dt-sec'>这个地方长什么样</div>", unsafe_allow_html=True)
-        photos = _gallery(city, province, str(preset.get("img") or ""))
-        if photos:
-            st.markdown(
-                "<div class='dt-gal'>"
-                + "".join(f"<img src='{url}' loading='lazy'>" for url in photos)
-                + "</div>",
-                unsafe_allow_html=True,
-            )
+        if xhs_items:
+            photos = [img for item in xhs_items for img in (item.get("images") or [])][:6]
+            if photos:
+                gal = st.columns(3)
+                for index, image in enumerate(photos):
+                    with gal[index % 3]:
+                        _digest_image(image)
+                st.caption("以上图片来自小红书笔记，版权归原作者；已下载到本地 xhs_cache/ 后按文件引用。")
+            else:
+                st.info("这批小红书笔记的配图下载失败，先保留下方视频。")
         else:
-            st.info("这个目的地还没收录实拍图组，先用上方卡片封面顶着。")
+            photos = _gallery(city, province, str(preset.get("img") or ""))
+            if photos:
+                st.markdown(
+                    "<div class='dt-gal'>"
+                    + "".join(f"<img src='{url}' loading='lazy'>" for url in photos)
+                    + "</div>",
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.info("这个目的地还没收录实拍图组，先用上方卡片封面顶着。")
 
         st.markdown("<div class='dt-sec'>先看看视频</div>", unsafe_allow_html=True)
         _video_box(name, VIDEO_LIBRARY.get(name) or VIDEO_LIBRARY.get(province) or {})
@@ -9715,7 +9758,7 @@ def _render_export_hub(result, c, days):
 # ---------------------------------------------------------------------------
 # 小红书干货：真实博主笔记 + 原图，点击后才抓，拖慢不了行程首屏
 # ---------------------------------------------------------------------------
-_DIGEST_LIMIT = 3
+_DIGEST_LIMIT = 4
 
 
 def _digest_image(path: str) -> None:
@@ -9740,17 +9783,19 @@ def _digest_link(label: str, url: str) -> None:
 
 def _digest_status_line(data: dict[str, Any]) -> None:
     stats = data.get("stats") or {}
+    items = data.get("items") or []
+    niche = sum(1 for item in items if item.get("bucket") == "小众")
     parts = [
         f"来源：{data.get('source') or '小红书'}",
-        f"候选 {int(stats.get('candidates') or 0)} 篇",
-        f"入选 {len(data.get('items') or [])} 篇",
-        f"耗时 {stats.get('elapsed') or 0}s",
+        f"热门 {len(items) - niche} · 小众 {niche}",
+        f"抓取于 {data.get('fetched_at') or '-'}",
+        f"下次更新 {data.get('expires_at') or '-'}",
     ]
     if stats.get("stale"):
-        parts.append("旧缓存")
+        parts.append("更新失败·沿用旧缓存")
     elif stats.get("cached"):
-        parts.append("缓存命中")
-    st.caption("｜".join(parts) + f"｜抓取于 {data.get('fetched_at') or '-'}")
+        parts.append("缓存命中·本次未请求网络")
+    st.caption("｜".join(parts))
 
 
 def _digest_card(item: dict[str, Any]) -> None:
@@ -9759,9 +9804,10 @@ def _digest_card(item: dict[str, Any]) -> None:
         cover = item.get("cover") or (images[0] if images else None)
         if cover:
             _digest_image(cover)
+        bucket = "🧭 小众" if item.get("bucket") == "小众" else "🔥 热门"
         st.markdown(f"**{escape(str(item.get('title') or ''))}**")
         st.caption(
-            f"@{escape(str(item.get('author') or '小红书博主'))}"
+            f"{bucket} · @{escape(str(item.get('author') or '小红书博主'))}"
             f" · ❤️ {int(item.get('likes') or 0):,}"
             f" · 共 {int(item.get('image_count') or len(images))} 图"
             f"（本地缓存 {len(images)} 张）"
@@ -9774,53 +9820,71 @@ def _digest_card(item: dict[str, Any]) -> None:
 
 def _render_digest_body(city: str) -> None:
     key = f"_xhs_digest::{city}"
+    refreshed_key = f"_xhs_digest_refreshed::{city}"
     data = st.session_state.get(key)
-    if not data:
+    if data is None:
+        # 只读缓存，不发请求：7 天内打开结果页直接出内容
+        cached = digest.peek_cache(city)
+        if cached:
+            st.session_state[key] = cached
+            data = cached
+
+    if data is None:
         cols = st.columns([3, 1])
         with cols[0]:
             st.caption(
-                "内容来自小红书公开笔记（非 AI 生成）：抓取博主正文摘要 + 原笔记配图。"
-                "点按钮才抓，不影响行程首屏加载。"
+                "内容来自小红书公开笔记（非 AI 生成）：博主正文摘要 + 原笔记配图，每批链接固定 7 天。"
+                "首次加载才会抓取，之后直接读缓存。"
             )
         with cols[1]:
             if full_width_button("📥 加载干货", key=f"xhs_load::{city}"):
-                with st.spinner("正在搜索小红书笔记并下载配图…"):
+                with st.spinner("正在搜索热门 / 小众笔记并下载配图…"):
                     st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT)
                 st.rerun()
         return
 
+    # 缓存过期：只在本次页面会话里刷新一次；不刷新页面不会反复抓
+    if data.get("expired") and not st.session_state.get(refreshed_key):
+        st.session_state[refreshed_key] = True
+        with st.spinner("缓存超过 7 天，正在更新热门 / 小众笔记…"):
+            st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT, allow_refresh=True)
+        st.rerun()
+        return
+
     status = data.get("status")
     message = str(data.get("message") or "")
+    stats = data.get("stats") or {}
+    items = data.get("items") or []
     if status == "ok":
         _digest_status_line(data)
+        if stats.get("stale"):
+            st.warning(message or "本次更新失败，先展示上一批缓存。")
     elif status == "blocked":
         st.warning(
-            f"{message}\n\n降级方案：① 过几分钟再点「重新抓取」；"
+            f"{message}\n\n降级方案：① 过几分钟再重试；"
             "② 在进程环境设置 XHS_COOKIE（只在内存里用，不写仓库/不落盘）后重试。"
         )
     elif status == "empty":
         st.info(f"{message}\n\n这次不展示空板块，可以稍后重试或换个城市写法。")
     else:
-        st.warning(f"{message} 可稍后点「重新抓取」。")
+        st.warning(message or "抓取失败，可稍后重试。")
 
-    items = data.get("items") or []
-    stats = data.get("stats") or {}
     if status == "ok" and len(items) < 2 and int(stats.get("candidates") or 0) >= 5:
-        st.info("本次候选笔记里只有这一篇同时满足「目的地 + 攻略/避坑 + 带图」，不硬凑；可点「重新抓取」再试。")
+        st.info("本次候选里只有这一篇同时满足「目的地 + 攻略 + 带图」，不硬凑；7 天后刷新页面会自动换一批。")
     if items:
         columns = st.columns(2)
         for index, item in enumerate(items):
             with columns[index % 2]:
                 _digest_card(item)
         st.caption(
-            "内容与图片版权归原作者，仅做摘要展示；配图已下载到本地 xhs_cache/ 目录后按文件引用，"
-            "不直接外链图床。"
+            f"本批链接固定 7 天（下次更新 {data.get('expires_at') or '-'}），期间打开只读缓存、不重复抓；"
+            "内容与图片版权归原作者，配图缓存在本地 xhs_cache/ 后按文件引用。"
         )
-
-    if full_width_button("🔄 重新抓取", key=f"xhs_refresh::{city}"):
-        with st.spinner("正在重新抓取小红书笔记…"):
-            st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT, force=True)
-        st.rerun()
+    elif status != "ok":
+        if full_width_button("🔁 重试一次", key=f"xhs_retry::{city}"):
+            with st.spinner("正在重试抓取…"):
+                st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT)
+            st.rerun()
 
 
 def _digest_fragment(city: str) -> None:
@@ -9833,7 +9897,7 @@ if hasattr(st, "fragment"):
 
 
 def render_digest_block(result: dict[str, Any]) -> None:
-    """结果页「小红书干货」：只在用户点按钮时才发网络请求。"""
+    """结果页「小红书干货」：7 天内只读缓存；过期后刷新页面才更新一次。"""
     city = str((result.get("constraints") or {}).get("city") or "").strip()
     if not city:
         return
