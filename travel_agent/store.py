@@ -279,3 +279,34 @@ def clear_prefs() -> tuple[bool, str]:
     empty = {k: "" for k in PREF_FIELDS}
     empty.update({"enabled": False, "walk": False, "budget": None})
     return _write("prefs.json", {"version": VERSION, **empty})
+
+
+def _jsonable(value):
+    """Convert form values to the small JSON-safe set accepted by the store."""
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    iso = getattr(value, "isoformat", None)
+    if callable(iso):
+        try:
+            return iso()
+        except (TypeError, ValueError):
+            return None
+    if isinstance(value, (list, tuple)):
+        items = [_jsonable(item) for item in value]
+        return [item for item in items if item is not None]
+    return None
+
+
+def last_form() -> dict:
+    data = _read("form.json")
+    form = data.get("form")
+    return form if isinstance(form, dict) else {}
+
+
+def save_last_form(values: dict) -> tuple[bool, str]:
+    """Persist form fields only, converting date and time values to ISO text."""
+    form = {str(k): _jsonable(v) for k, v in (values or {}).items() if str(k).startswith("f_")}
+    form = {k: v for k, v in form.items() if v is not None and v != ""}
+    if not form:
+        return False, "没有可保存的条件。"
+    return _write("form.json", {"version": VERSION, "form": form})
