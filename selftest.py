@@ -1460,9 +1460,73 @@ def test_digest() -> None:
         niche = {"id": "b", "title": "成都小众冷门公园", "desc": "人少" * 40, "images": ["https://img/1.jpg"], "likes": 30}
         picked = digest._select_notes([popular, niche], tokens, 4)
         check("干货：热门与小众都会各取若干", {item.get("bucket") for item in picked} == {"热门", "小众"})
+
+        # 正文：完整保留，不做 170 字截断；只清理表情占位符
+        long_body = "成都攻略第一段\n\n[偷笑R]第二段" + "很长的正文" * 80
+        cleaned = digest._clean_body(long_body)
+        check(
+            "干货：正文完整保留不截断",
+            ("很长的正文" * 80) in cleaned and "[偷笑R]" not in cleaned and len(cleaned) > 400,
+            str(len(cleaned)),
+        )
+
+        # 缩略图：整本图集每张都生成方形缩略图
+        try:
+            from PIL import Image as _Image
+
+            sample = Path(mkdtemp()) / "shot.png"
+            _Image.new("RGB", (400, 300), (200, 60, 60)).save(sample)
+            thumb = digest._make_thumb(str(sample), "note1", 0)
+            check("干货：缩略图生成成功且文件存在", bool(thumb) and Path(thumb).exists(), str(thumb))
+        except ImportError:
+            pass
+
+        # B 站补位：只认标题含目的地的视频，同批不重复，无相关就留空
+        original_bili = digest._bili_search
+        digest._bili_search = lambda session, keyword: [
+            {"bvid": "BV1xx", "title": "上海外滩夜景", "author": "up", "play": 9000, "tag": "上海", "description": ""},
+            {"bvid": "BV2yy", "title": "成都美食攻略合集", "author": "up2", "play": 300, "tag": "成都 美食", "description": ""},
+            {"bvid": "BV3zz", "title": "成都美食探店", "author": "up3", "play": 100, "tag": "美食", "description": ""},
+        ]
+        try:
+            video_items = [
+                {"id": "a", "title": "成都美食攻略", "body": "宽窄巷子"},
+                {"id": "b", "title": "成都美食合集", "body": "火锅"},
+                {"id": "c", "title": "成都住宿推荐", "body": "春熙路"},
+            ]
+            video_stats: dict[str, Any] = {}
+            digest._attach_videos(None, "成都市", video_items, video_stats)
+            check("干货：B 站视频按标题相关性挑选", video_items[0]["video"]["bvid"] == "BV2yy", str(video_items[0].get("video")))
+            check("干货：同批不重复用同一条视频", video_items[1]["video"]["bvid"] == "BV3zz")
+            check(
+                "干货：无关视频不硬凑且写明原因",
+                video_items[2]["video"] is None and "如实留空" in str(video_items[2].get("video_note")),
+            )
+            check("干货：补位数量写入 stats", video_stats.get("videos") == 2, str(video_stats))
+        finally:
+            digest._bili_search = original_bili
+
+        # 旧版结构（v3 只存 2 张图、字段是 excerpt）缓存必须自动失效
+        digest._write_cache(
+            digest._cache_file("payloads", "缓存城"),
+            dict(payload, version=digest.PAYLOAD_VERSION - 1),
+        )
+        check("干货：旧版本缓存自动失效", digest.peek_cache("缓存城") is None)
+
     finally:
         digest.CACHE_DIR = original_dir
         digest._search_note_ids = original_search
+
+    # 页面层：不再出现「打开原笔记」外链，卡片用全文 + 缩略图 + 视频
+    app_source = Path(__file__).with_name("app.py").read_text(encoding="utf-8")
+    check(
+        "干货：页面已移除原笔记跳转链接",
+        "打开原笔记" not in app_source and "xhs-link" not in app_source,
+    )
+    check(
+        "干货：卡片用全文与整本图集渲染",
+        "xhs-body" in app_source and "_digest_gallery" in app_source and "_digest_video" in app_source,
+    )
 
 
 def main() -> int:

@@ -315,6 +315,11 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     s["_form_draft"] = {k: s[k] for k in list(s) if k.startswith("f_")}
 
 
+def open_detail(card):
+    """整卡点击进详情：先看图文与实拍，再在详情里决定要不要套用这条路线。"""
+    st.session_state["_open_detail"] = str(card.get("key") or "")
+
+
 def choose_template(card):
     s = st.session_state
     s["_pending_preset"] = card
@@ -345,6 +350,10 @@ def cards(find, demo_fn, missing):
             "全部路线", key="more_routes", on_click=go, args=("filter",), type="tertiary", width="stretch"
         )
     with st.container(key="trip_cards"):
+        st.markdown(
+            "<style>.route-detail{font-size:12px;font-weight:700;color:#0F8A72;margin:2px 0 6px}</style>",
+            unsafe_allow_html=True,
+        )
         for col, (key, (name, image, tagline, days)) in zip(st.columns(4), ROUTES.items()):
             item = find(key)
             data = item["payload"]
@@ -352,17 +361,21 @@ def cards(find, demo_fn, missing):
             with col, st.container(key="route_" + image):
                 src = image_uri("routes/" + image)
                 st.markdown(
+                    f'<div class="route-card">'
                     f'<div class="routephoto" style="background-image:url({src})">'
                     f"<span>{len(days)} 天 {len(days)-1} 晚</span></div>"
                     f'<div class="routename">{name}</div>'
                     f'<div class="routeline">{tagline}</div>'
-                    f'<div class="routeavg">参考人均 <strong>¥{avg:,.0f}</strong></div>',
+                    f'<div class="routeavg">参考人均 <strong>¥{avg:,.0f}</strong></div>'
+                    "<div class='route-detail'>👁 点卡片看详情</div></div>",
                     unsafe_allow_html=True,
                 )
+                # 这排卡片的按钮被 CSS 铺满整张卡（透明度 0），所以点卡片=进详情，
+                # 套用改由详情弹窗里的「套用路线并修改条件」完成，和「发现路线」保持一致
                 st.button(
-                    "套用" + name,
+                    "看详情 · " + name,
                     key="choose_" + image,
-                    on_click=choose_template,
+                    on_click=open_detail,
                     args=(item,),
                     width="stretch",
                 )

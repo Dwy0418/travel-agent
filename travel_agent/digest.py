@@ -1,10 +1,13 @@
-"""小红书「干货」抓取：真实博主笔记 + 实拍图，全部来自公开页面。
+"""小红书「干货」抓取：真实博主笔记 + 实拍图 + 相关视频，全部来自公开页面。
 
 链路（2026-12 实测可用，未使用任何模型生成内容）：
 1. 360 搜索 ``site:xiaohongshu.com <城市> 攻略`` 拿到真实笔记 URL；
 2. 直接打开笔记详情页，解析页面内嵌的 ``window.__INITIAL_STATE__``，
    取标题 / 正文 / 作者 / 点赞 / 图集；
-3. 把前两张图下载到本地 ``xhs_cache/<note_id>/``，页面用本地文件直接渲染。
+3. 正文完整保留（不截断），整本图集下载到 ``xhs_cache/images/<note_id>/``，
+   另生成方形缩略图 ``t*.jpg``，页面用缩略图排格子、点击再看原图；
+4. 小红书笔记本身没有可嵌入的视频，按「城市 + 笔记主题」在 B 站搜索公开接口
+   找 *相关* 视频补位；匹配不上就如实留空，不用无关视频凑数。
 
 为什么不用小红书站内搜索接口：
 - 网页搜索接口必须带 x-s / x-t 签名和登录 Cookie，本机出口 IP 还会直接被
@@ -56,11 +59,15 @@ def _env_float(name: str, default: float) -> float:
 CACHE_TTL_DAYS = _env_float("XHS_CACHE_TTL_DAYS", 7)
 CACHE_TTL = CACHE_TTL_DAYS * 86400
 NOTE_CACHE_TTL = 7 * 24 * 3600
-PAYLOAD_VERSION = 3  # 字段结构变化时递增，旧缓存自动失效
+NOTE_CACHE_VERSION = 4  # 笔记缓存结构变化时递增（v3 只存了前 2 张图）
+PAYLOAD_VERSION = 4  # 字段结构变化时递增，旧缓存自动失效
 
 SEARCH_URL = "https://www.so.com/s"
 SEARCH_URL_MOBILE = "https://m.so.com/s"
 NOTE_URL = "https://www.xiaohongshu.com/explore/{note_id}"
+BILI_SEARCH_URL = "https://api.bilibili.com/x/web-interface/search/type"
+BILI_CACHE_TTL = 7 * 24 * 3600
+BILI_VIDEO_URL = "https://www.bilibili.com/video/{bvid}"
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -71,12 +78,15 @@ UA_MOBILE = (
 )
 TIMEOUT = 8
 MAX_CANDIDATES = 12
-MAX_IMAGES_PER_NOTE = 2
+MAX_IMAGES_PER_NOTE = 18  # 小红书单篇图集最多 18 张，全量下载
+THUMB_SIDE = 150
 MAX_IMAGE_BYTES = 6 * 1024 * 1024
 
 # 小红书正文里常见的「非干货」笔记，直接排除，避免拿到广告 / 招募 / 打卡水贴
 _OFF_TOPIC = ("招聘", "招人", "兼职", "代理", "招商", "团购群", "互粉", "求关注")
 _SCENE_WORDS = ("攻略", "避坑", "路线", "行程", "美食", "住宿", "交通", "门票", "打卡", "自由行")
+# B 站补位的关键词：从笔记标题/正文里取一个主题词，再按「城市 主题」搜索
+_TOPIC_WORDS = ("攻略", "避坑", "美食", "路线", "行程", "景点", "住宿", "交通", "打卡", "小众", "亲子", "夜游", "门票")
 _CITY_SUFFIX = ("特别行政区", "自治区", "自治州", "地区", "市", "县", "区", "盟", "旗")
 
 
@@ -213,7 +223,7 @@ def _fetch_note(session: requests.Session, note_id: str) -> dict[str, Any]:
     """打开一条笔记详情页，返回结构化笔记；失败返回 {"error": ...}。"""
     cache_path = _cache_file("notes", note_id)
     cached = _read_cache(cache_path, NOTE_CACHE_TTL)
-    if cached and cached.get("title"):
+    if cached and cached.get("title") and cached.get("v") == NOTE_CACHE_VERSION:
         return cached
 
     url = NOTE_URL.format(note_id=note_id)
@@ -239,6 +249,7 @@ def _fetch_note(session: requests.Session, note_id: str) -> dict[str, Any]:
         ]
         images = [src for src in images if isinstance(src, str) and src.startswith("http")]
         payload = {
+            "v": NOTE_CACHE_VERSION,
             "id": key,
             "title": (note.get("title") or "").strip(),
             "desc": (note.get("desc") or "").strip(),
@@ -393,6 +404,160 @@ def _download_images(session: requests.Session, notes: list[dict[str, Any]], ref
             collected[note_id].append((index, future.result()))
     for note in notes:
         note["local_images"] = [path for _, path in sorted(collected[note["id"]]) if path]
+
+
+def _thumb_file(note_id: str, index: int) -> Path:
+    return CACHE_DIR / "images" / note_id / f"t{index}.jpg"
+
+
+def _make_thumb(source: str, note_id: str, index: int) -> str:
+    """方形缩略图：结果页按 74px 高排格子，点开才加载原图，页面不被 18 张大图拖慢。"""
+    target = _thumb_file(note_id, index)
+    if target.exists() and target.stat().st_size > 1024:
+        return str(target)
+    try:
+        from PIL import Image
+
+        with Image.open(source) as image:
+            image = image.convert("RGB")
+            width, height = image.size
+            side = min(width, height)
+            left = (width - side) // 2
+            top = (height - side) // 2
+            image = image.crop((left, top, left + side, top + side))
+            image = image.resize((THUMB_SIDE, THUMB_SIDE))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            image.save(target, "JPEG", quality=72, optimize=True)
+        return str(target)
+    except Exception:  # noqa: BLE001 - 缩略图失败不影响原图展示
+        logger.info("xhs_thumb_failed note=%s", note_id, exc_info=True)
+        return ""
+
+
+def _make_thumbs(note: dict[str, Any]) -> None:
+    note["thumbs"] = [
+        _make_thumb(path, note["id"], index)
+        for index, path in enumerate(note.get("local_images") or [])
+    ]
+
+
+def _clean_body(text: str) -> str:
+    """正文完整保留，只去掉表情占位符 / 零宽字符 / 多余空行，不做任何截断。"""
+    clean = str(text or "").replace("\r\n", "\n").replace("\u200b", "")
+    clean = re.sub(r"\[[^\]]{1,12}R\]", "", clean)  # 小红书表情占位符，如 [偷笑R]
+    clean = re.sub(r"[ \t]+\n", "\n", clean)
+    clean = re.sub(r"\n{3,}", "\n\n", clean)
+    return clean.strip()
+
+
+def _topic_word(*texts: Any) -> str:
+    blob = " ".join(str(text or "") for text in texts)
+    for word in _TOPIC_WORDS:
+        if word in blob:
+            return word
+    return ""
+
+
+def _bili_search(session: requests.Session, keyword: str) -> list[dict[str, Any]]:
+    """B 站公开搜索接口（免登录）；结果按关键词缓存 7 天，空结果也缓存。"""
+    path = _cache_file("bili", keyword)
+    cached = _read_cache(path, BILI_CACHE_TTL)
+    if cached is not None and isinstance(cached.get("videos"), list):
+        return cached["videos"]
+    try:
+        resp = session.get(
+            BILI_SEARCH_URL,
+            params={"search_type": "video", "keyword": keyword, "page": 1, "order": "totalrank"},
+            headers={"User-Agent": UA, "Referer": "https://www.bilibili.com/"},
+            timeout=TIMEOUT,
+        )
+        data = resp.json() if resp.status_code == 200 else {}
+    except Exception:  # noqa: BLE001 - 搜索失败当作没有结果，页面上如实说明
+        logger.info("bili_search_failed keyword=%s", keyword, exc_info=True)
+        return []
+    if not isinstance(data, dict) or data.get("code") != 0:
+        return []
+    videos: list[dict[str, Any]] = []
+    for row in ((data.get("data") or {}).get("result") or []):
+        if not isinstance(row, dict) or not row.get("bvid"):
+            continue
+        videos.append(
+            {
+                "bvid": str(row["bvid"]),
+                "title": re.sub(r"<[^>]+>", "", str(row.get("title") or "")).strip(),
+                "author": str(row.get("author") or "").strip(),
+                "play": _to_int(row.get("play")),
+                "tag": str(row.get("tag") or ""),
+                "description": re.sub(r"<[^>]+>", "", str(row.get("description") or ""))[:200],
+                "duration": str(row.get("duration") or ""),
+            }
+        )
+    _write_cache(path, {"keyword": keyword, "videos": videos, "fetched_ts": time.time()})
+    return videos
+
+
+def _bili_match(video: dict[str, Any], city_short: str, topic: str) -> bool:
+    """相关性：标题必须出现目的地，主题词出现在标题/标签/简介里；不相关的宁可不发。"""
+    title = video.get("title") or ""
+    if city_short not in title:
+        return False
+    if topic:
+        blob = f"{title} {video.get('tag') or ''} {video.get('description') or ''}"
+        if topic not in blob:
+            return False
+    return True
+
+
+def _attach_videos(
+    session: requests.Session,
+    city: str,
+    items: list[dict[str, Any]],
+    stats: dict[str, Any],
+) -> None:
+    """小红书笔记没有可嵌入的视频：按城市 + 笔记主题在 B 站找相关视频补位。
+
+    同一批里不重复用同一条视频；匹配不到就写清原因，绝不拿无关视频凑数。
+    """
+    city_short = _search_keyword(city)
+    used: set[str] = set()
+    requests_made = 0
+    for item in items:
+        topic = _topic_word(item.get("title"), item.get("body"))
+        keywords = [f"{city_short} {topic}" if topic else f"{city_short} 旅游攻略"]
+        fallback = f"{city_short} 旅游"
+        if fallback not in keywords:
+            keywords.append(fallback)
+        picked: dict[str, Any] | None = None
+        for keyword in keywords:
+            videos = _bili_search(session, keyword)
+            requests_made += 1
+            candidates = [video for video in videos if _bili_match(video, city_short, topic)]
+            candidates.sort(key=lambda video: video.get("play") or 0, reverse=True)
+            for video in candidates:
+                if video["bvid"] in used:
+                    continue
+                picked = dict(video)
+                picked["url"] = BILI_VIDEO_URL.format(bvid=video["bvid"])
+                picked["keyword"] = keyword
+                break
+            if picked:
+                break
+        if picked:
+            used.add(picked["bvid"])
+            item["video"] = picked
+            item["video_note"] = (
+                f"原笔记是图文、本身没有视频；按「{picked['keyword']}」在 B 站匹配到上面这条相关视频，"
+                "版权归原作者。"
+            )
+        else:
+            item["video"] = None
+            item["video_note"] = (
+                f"原笔记是图文、本身没有视频；B 站也没搜到标题同时包含「{city_short}」"
+                f"和「{topic or '旅游'}」的相关视频，这里如实留空，不拿无关视频凑数。"
+            )
+    stats["bili_requests"] = requests_made
+    stats["videos"] = sum(1 for item in items if item.get("video"))
+
 
 
 def _dedupe_titles(notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -613,22 +778,25 @@ def fetch_digest(
         _download_images(session, ranked, refresh=bool(cached))
         for note in ranked:
             note["cover"] = _cover_of(note, refresh=bool(cached))
+            _make_thumbs(note)
         items = [
             {
                 "id": note["id"],
                 "title": note["title"],
-                "excerpt": _excerpt(note.get("desc") or ""),
+                "body": _clean_body(note.get("desc") or ""),
                 "author": note.get("author") or "小红书博主",
                 "likes": note.get("likes") or 0,
-                "url": note["url"],
                 "images": note.get("local_images") or [],
+                "thumbs": note.get("thumbs") or [],
                 "cover": note.get("cover"),
                 "image_count": note.get("image_total") or len(note.get("images") or []),
                 "bucket": note.get("bucket") or "热门",
+                "note_type": note.get("note_type") or "normal",
             }
             for note in ranked
             if note.get("local_images")
         ]
+        _attach_videos(session, city, items, stats)
         stats["elapsed"] = round(time.time() - started, 1)
         if not items:
             if cached:
@@ -643,10 +811,13 @@ def fetch_digest(
         payload = {
             "version": PAYLOAD_VERSION,
             "status": "ok",
-            "message": f"抓到 {len(items)} 篇带图的小红书笔记。",
+            "message": (
+                f"抓到 {len(items)} 篇带图的小红书笔记（正文全文 + 全部配图），"
+                f"其中 {int(stats.get('videos') or 0)} 篇补上了 B 站相关视频。"
+            ),
             "items": items,
             "stats": {**stats, "cached": False, "expired": False},
-            "source": "360 搜索 + 小红书笔记公开页",
+            "source": "360 搜索 + 小红书笔记公开页 + B 站相关视频补位",
             "fetched_at": _fmt_ts(now),
             "fetched_ts": now,
             "expires_at": _fmt_ts(now + CACHE_TTL),
@@ -662,10 +833,3 @@ def fetch_digest(
         if cached:
             return _stale_payload(cached, stats, f"抓取异常（{type(exc).__name__}），先沿用上一批缓存。")
         return _empty("error", f"抓取过程异常：{type(exc).__name__}", stats)
-
-
-def _excerpt(text: str, limit: int = 170) -> str:
-    clean = re.sub(r"#\S+", "", text)
-    clean = re.sub(r"\[[^\]]{1,10}R?\]", "", clean)
-    clean = re.sub(r"\s+", " ", clean).strip()
-    return clean[:limit] + ("…" if len(clean) > limit else "")

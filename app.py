@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from copy import deepcopy
 import hashlib
 import json
@@ -4258,20 +4259,57 @@ div[data-testid="stDownloadButton"] > button:focus-visible {
 div[class*="st-key-xhs_card_"] [data-testid="stImage"] img {
     border-radius: 12px;
 }
-.xhs-link {
-    display: block;
-    text-align: center;
-    margin: 8px 0 2px;
-    padding: 8px 10px;
-    font-size: 13px;
-    font-weight: 600;
-    color: #0F8A72 !important;
-    text-decoration: none !important;
-    background: rgba(0, 169, 143, 0.08);
-    border: 1px solid rgba(0, 169, 143, 0.35);
-    border-radius: 10px;
+.xhs-body {
+    font-size: 13.5px;
+    line-height: 1.8;
+    color: #33475B;
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 2px 0 10px;
 }
-.xhs-link:hover { background: rgba(0, 169, 143, 0.16); }
+.xhs-sec {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    color: #0F8A72;
+    margin: 12px 0 6px;
+}
+/* 缩略图：把按钮当图块用，点一下才在下方加载原图 */
+div[class*="st-key-xhs_th_"] button,
+div[class*="st-key-detail_th_"] button {
+    height: 74px;
+    min-height: 74px;
+    padding: 0 !important;
+    border: 1px solid rgba(31, 42, 55, 0.12) !important;
+    border-radius: 8px;
+    background-size: cover;
+    background-position: center;
+    background-color: #E2E8F0;
+}
+div[class*="st-key-xhs_th_"] button p,
+div[class*="st-key-detail_th_"] button p {
+    display: none;
+}
+div[class*="st-key-xhs_th_"] button:hover,
+div[class*="st-key-detail_th_"] button:hover {
+    border-color: #0F8A72 !important;
+}
+.xhs-video {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #0B1220;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+}
+.xhs-video iframe {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    border: none;
+}
 __BG_LAYER_CSS__
 </style>
 """
@@ -6910,7 +6948,7 @@ def _render_detail(preset: dict[str, Any]) -> None:
         top = xhs_items[0]
         st.markdown(
             f"<div class='dt-title'>{escape(str(top.get('title') or ''))}</div>"
-            f"<div class='dt-desc'>{escape(str(top.get('excerpt') or ''))}</div>",
+            f"<div class='xhs-body'>{escape(str(top.get('body') or ''))}</div>",
             unsafe_allow_html=True,
         )
         st.caption(
@@ -6918,7 +6956,6 @@ def _render_detail(preset: dict[str, Any]) -> None:
             f" · ❤️ {int(top.get('likes') or 0):,}"
             f" · 抓取于 {xhs.get('fetched_at')} · 下次更新 {xhs.get('expires_at')}"
         )
-        _digest_link("打开原笔记 ↗", str(top.get("url") or ""))
     else:
         st.markdown(
             f"<div class='dt-title'>{escape(preset['tag'])} {escape(preset['title'])}</div>"
@@ -6955,13 +6992,13 @@ def _render_detail(preset: dict[str, Any]) -> None:
     with left:
         st.markdown("<div class='dt-sec'>这个地方长什么样</div>", unsafe_allow_html=True)
         if xhs_items:
-            photos = [img for item in xhs_items for img in (item.get("images") or [])][:6]
+            photos = top.get("images") or []
             if photos:
-                gal = st.columns(3)
-                for index, image in enumerate(photos):
-                    with gal[index % 3]:
-                        _digest_image(image)
-                st.caption("以上图片来自小红书笔记，版权归原作者；已下载到本地 xhs_cache/ 后按文件引用。")
+                st.caption(
+                    f"整本图集共 {len(photos)} 张，全部来自小红书笔记 @{top.get('author') or '博主'}；"
+                    "点缩略图看原图，图片版权归原作者。"
+                )
+                _digest_gallery(top, prefix="detail", per_row=6)
             else:
                 st.info("这批小红书笔记的配图下载失败，先保留下方视频。")
         else:
@@ -6977,7 +7014,10 @@ def _render_detail(preset: dict[str, Any]) -> None:
                 st.info("这个目的地还没收录实拍图组，先用上方卡片封面顶着。")
 
         st.markdown("<div class='dt-sec'>先看看视频</div>", unsafe_allow_html=True)
-        _video_box(name, VIDEO_LIBRARY.get(name) or VIDEO_LIBRARY.get(province) or {})
+        if xhs_items and (top.get("video") or {}).get("bvid"):
+            _digest_video(top)
+        else:
+            _video_box(name, VIDEO_LIBRARY.get(name) or VIDEO_LIBRARY.get(province) or {})
 
         st.markdown("<div class='dt-sec'>大概怎么走</div>", unsafe_allow_html=True)
         stops = _stops_of(preset)
@@ -9772,22 +9812,108 @@ def _digest_image(path: str) -> None:
         st.image(path, use_container_width=True)
 
 
-def _digest_link(label: str, url: str) -> None:
-    """原笔记外链：用统一样式的 <a>，避免 link_button 的默认对比度问题。"""
-    st.markdown(
-        f"<a class='xhs-link' href='{escape(url, quote=True)}' target='_blank' "
-        f"rel='noopener noreferrer'>{escape(label)}</a>",
-        unsafe_allow_html=True,
-    )
+# 小红书干货的样式：结果页由 GLOBAL_CSS 注入，首页/详情弹窗不一定走到那里，
+# 所以在渲染图集与视频时再随内容带一份，保证哪儿都能正常显示。
+_XHS_CSS = """
+.xhs-body{font-size:13.5px;line-height:1.8;color:#33475B;white-space:pre-wrap;
+    word-break:break-word;margin:2px 0 10px}
+.xhs-sec{font-size:12px;font-weight:700;letter-spacing:1px;color:#0F8A72;margin:12px 0 6px}
+div[class*="st-key-xhs_th_"] button,div[class*="st-key-detail_th_"] button{
+    height:74px;min-height:74px;padding:0!important;border:1px solid rgba(31,42,55,0.12)!important;
+    border-radius:8px;background-size:cover;background-position:center;background-color:#E2E8F0}
+div[class*="st-key-xhs_th_"] button p,div[class*="st-key-detail_th_"] button p{display:none}
+.xhs-video{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;
+    background:#0B1220;border:1px solid rgba(148,163,184,0.22)}
+.xhs-video iframe{position:absolute;inset:0;width:100%!important;height:100%!important;border:none}
+"""
+
+
+def _thumb_data_uri(path: str) -> str:
+    """缩略图直接内联成 data URI：不用起静态服务，渲染也不发额外请求。"""
+    try:
+        data = Path(str(path)).read_bytes()
+    except OSError:
+        return ""
+    if not data:
+        return ""
+    return "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii")
+
+
+def _digest_gallery(item: dict[str, Any], prefix: str = "xhs", per_row: int = 4) -> None:
+    """整本图集排成缩略图格子；点任意一张才在下方加载原图，避免首屏被大图拖慢。"""
+    images = [str(path) for path in (item.get("images") or [])]
+    thumbs = [str(path) for path in (item.get("thumbs") or [])]
+    if not images:
+        st.caption("配图缓存已失效，可点「重新抓取」重新下载。")
+        return
+    slug = hashlib.md5(str(item.get("id") or "").encode("utf-8")).hexdigest()[:10]
+    state_key = f"_xhs_big::{prefix}::{slug}"
+    style: list[str] = []
+    for index, thumb in enumerate(thumbs[: len(images)]):
+        uri = _thumb_data_uri(thumb)
+        if uri:
+            style.append(
+                f'div.st-key-{prefix}_th_{slug}_{index} button{{background-image:url("{uri}");}}'
+            )
+    st.markdown("<style>" + _XHS_CSS + "".join(style) + "</style>", unsafe_allow_html=True)
+    if not style:
+        # 旧缓存没生成缩略图：直接按小图铺出来，不摆一排空按钮
+        cols = st.columns(min(4, len(images)), gap="small")
+        for index, image in enumerate(images):
+            with cols[index % len(cols)]:
+                _digest_image(image)
+        st.caption(f"共 {len(images)} 张，缩略图缓存缺失，这里直接显示原图。")
+        return
+    for start in range(0, len(images), per_row):
+        stop = min(start + per_row, len(images))
+        row = st.columns(stop - start, gap="small")
+        for index in range(start, stop):
+            with row[index - start]:
+                if st.button(str(index + 1), key=f"{prefix}_th_{slug}_{index}"):
+                    st.session_state[state_key] = index
+    selected = st.session_state.get(state_key)
+    if isinstance(selected, int) and 0 <= selected < len(images):
+        _digest_image(images[selected])
+        foot = st.columns([3, 1])
+        foot[0].caption(
+            f"第 {selected + 1} / {len(images)} 张 · 点其它缩略图切换，图片版权归原作者"
+        )
+        if foot[1].button("收起大图", key=f"{prefix}_big_close_{slug}"):
+            st.session_state.pop(state_key, None)
+            st.rerun()
+
+
+def _digest_video(item: dict[str, Any]) -> None:
+    """B 站相关视频补位：有就内嵌播放器，没有就如实说明为什么留空。"""
+    video = item.get("video") or {}
+    bvid = str(video.get("bvid") or "")
+    if bvid:
+        st.markdown(
+            "<style>" + _XHS_CSS + "</style>"
+            "<div class='xhs-video'><iframe src='https://player.bilibili.com/player.html?"
+            f"bvid={quote(bvid)}&isWatchLater=1&autoplay=0&danmaku=0&high_quality=1' "
+            "scrolling='no' frameborder='0' allowfullscreen></iframe></div>",
+            unsafe_allow_html=True,
+        )
+        st.caption(
+            f"🎬 {escape(str(video.get('title') or ''))}"
+            f" · @{escape(str(video.get('author') or 'B 站 UP 主'))}"
+            f" · ▶ {int(video.get('play') or 0):,}"
+        )
+        st.caption(str(item.get("video_note") or ""))
+    else:
+        st.info(str(item.get("video_note") or "这条笔记没有视频，也没找到相关的 B 站视频。"))
 
 
 def _digest_status_line(data: dict[str, Any]) -> None:
     stats = data.get("stats") or {}
     items = data.get("items") or []
     niche = sum(1 for item in items if item.get("bucket") == "小众")
+    videos = sum(1 for item in items if (item.get("video") or {}).get("bvid"))
     parts = [
         f"来源：{data.get('source') or '小红书'}",
         f"热门 {len(items) - niche} · 小众 {niche}",
+        f"B 站补位 {videos}/{len(items)}",
         f"抓取于 {data.get('fetched_at') or '-'}",
         f"下次更新 {data.get('expires_at') or '-'}",
     ]
@@ -9801,45 +9927,50 @@ def _digest_status_line(data: dict[str, Any]) -> None:
 def _digest_card(item: dict[str, Any]) -> None:
     with st.container(border=True, key=f"xhs_card_{item.get('id')}"):
         images = item.get("images") or []
-        cover = item.get("cover") or (images[0] if images else None)
+        cover = item.get("cover")
         if cover:
             _digest_image(cover)
         bucket = "🧭 小众" if item.get("bucket") == "小众" else "🔥 热门"
+        has_video = bool((item.get("video") or {}).get("bvid"))
         st.markdown(f"**{escape(str(item.get('title') or ''))}**")
         st.caption(
             f"{bucket} · @{escape(str(item.get('author') or '小红书博主'))}"
             f" · ❤️ {int(item.get('likes') or 0):,}"
             f" · 共 {int(item.get('image_count') or len(images))} 图"
             f"（本地缓存 {len(images)} 张）"
+            f" · {'🎬 视频已配' if has_video else '🎬 暂无视频'}"
         )
-        excerpt = str(item.get("excerpt") or "").strip()
-        if excerpt:
-            st.write(excerpt)
-        _digest_link("打开原笔记 ↗", str(item.get("url") or ""))
+        body = str(item.get("body") or "").strip()
+        if body:
+            st.markdown(f"<div class='xhs-body'>{escape(body)}</div>", unsafe_allow_html=True)
+        st.markdown("<div class='xhs-sec'>实拍图集 · 点缩略图看原图</div>", unsafe_allow_html=True)
+        _digest_gallery(item, prefix="xhs", per_row=4)
+        st.markdown("<div class='xhs-sec'>视频</div>", unsafe_allow_html=True)
+        _digest_video(item)
 
 
 def _render_digest_body(city: str) -> None:
     key = f"_xhs_digest::{city}"
     refreshed_key = f"_xhs_digest_refreshed::{city}"
+    # 「成都 / 成都市」两种写法要能命中同一份缓存：抓取是按实际命中的键落盘的
+    cache_key, cached = digest.cache_for(city)
     data = st.session_state.get(key)
-    if data is None:
+    if data is None and cached:
         # 只读缓存，不发请求：7 天内打开结果页直接出内容
-        cached = digest.peek_cache(city)
-        if cached:
-            st.session_state[key] = cached
-            data = cached
+        st.session_state[key] = cached
+        data = cached
 
     if data is None:
         cols = st.columns([3, 1])
         with cols[0]:
             st.caption(
-                "内容来自小红书公开笔记（非 AI 生成）：博主正文摘要 + 原笔记配图，每批链接固定 7 天。"
-                "首次加载才会抓取，之后直接读缓存。"
+                "内容来自小红书公开笔记（非 AI 生成）：博主正文全文 + 整本实拍图集 + B 站相关视频，"
+                "每批链接固定 7 天。首次加载才会抓取，之后直接读缓存。"
             )
         with cols[1]:
             if full_width_button("📥 加载干货", key=f"xhs_load::{city}"):
-                with st.spinner("正在搜索热门 / 小众笔记并下载配图…"):
-                    st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT)
+                with st.spinner("正在搜索热门 / 小众笔记、下载全部配图与 B 站视频…"):
+                    st.session_state[key] = digest.fetch_digest(cache_key or city, limit=_DIGEST_LIMIT)
                 st.rerun()
         return
 
@@ -9847,7 +9978,9 @@ def _render_digest_body(city: str) -> None:
     if data.get("expired") and not st.session_state.get(refreshed_key):
         st.session_state[refreshed_key] = True
         with st.spinner("缓存超过 7 天，正在更新热门 / 小众笔记…"):
-            st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT, allow_refresh=True)
+            st.session_state[key] = digest.fetch_digest(
+                cache_key or city, limit=_DIGEST_LIMIT, allow_refresh=True
+            )
         st.rerun()
         return
 
@@ -9878,7 +10011,7 @@ def _render_digest_body(city: str) -> None:
                 _digest_card(item)
         st.caption(
             f"本批链接固定 7 天（下次更新 {data.get('expires_at') or '-'}），期间打开只读缓存、不重复抓；"
-            "内容与图片版权归原作者，配图缓存在本地 xhs_cache/ 后按文件引用。"
+            "正文与配图全文全量来自小红书原笔记，视频为 B 站公开视频补位，版权归各自原作者。"
         )
     elif status != "ok":
         if full_width_button("🔁 重试一次", key=f"xhs_retry::{city}"):
