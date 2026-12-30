@@ -108,8 +108,12 @@ def nav(page, me: str | None = None):
 def hero():
     st.markdown(
         f'<div class="lake" id="sec-top" style="background-image:url({image_uri("lake")})">'
-        '<div class="lake-text"><h1>下一站，去哪儿？</h1>'
-        "<p>说说你的旅行想法，一起安排每天的路线。</p></div></div>",
+        '<div class="lake-shade"></div><div class="lake-text">'
+        '<div class="hero-kicker"><span></span>TRAVEL, AT YOUR PACE</div>'
+        '<h1>去有风的地方，<br>把日子过慢一点。</h1>'
+        "<p>住哪里、吃什么、怎么走，按你的喜好安排。</p>"
+        '<div class="hero-traits"><span>按你的预算</span><i></i><span>照你的节奏</span><i></i><span>境内外都能规划</span></div>'
+        '</div><div class="hero-note"><span>PLAN LESS</span><b>把心思留给风景</b></div></div>',
         unsafe_allow_html=True,
     )
 
@@ -398,19 +402,30 @@ def cards(find, demo_fn, missing, featured=None):
             "全部路线", key="more_routes", on_click=go, args=("filter",), type="tertiary", width="stretch"
         )
     with st.container(key="trip_cards"):
+        st.markdown(
+            "<style>.route-link{display:block;color:inherit!important;text-decoration:none!important}"
+            ".route-link:hover .routename{text-decoration:underline}"
+            ".route-detail{font-size:12px;font-weight:700;color:#0F8A72;margin:2px 0 6px}</style>",
+            unsafe_allow_html=True,
+        )
         cols = st.columns(max(1, len(featured)))
         for i, col, item in zip(range(len(featured)), cols, featured):
             days = int((item["payload"] or {}).get("days") or 0)
             src = item.get("img") or ""
+            card_key = escape(str(item.get("key") or ""), quote=True)
             with col, st.container(key="route_feat_" + str(i)):
                 st.markdown(
+                    # 整卡是一颗链接：点照片 / 标题都进详情弹窗，和「发现路线」卡片同一套深链
+                    f"<a class='route-link' href='?c={card_key}' "
+                    f"title='打开「{escape(item['title'])}」详情'>"
                     f'<div class="route-card hot">'
                     f'<div class="routephoto" style="background-image:url({src})">'
                     f"<span>{days} 天 {max(days-1, 0)} 晚</span>"
                     f'<em class="route-badge">🔥 本月热门</em></div>'
                     f'<div class="routename">{item["title"]}</div>'
                     f'<div class="routeline">{item["desc"]}</div>'
-                    '<div class="routeavg">套用后按出行日期重新核价</div></div>',
+                    '<div class="routeavg">套用后按出行日期重新核价</div></div>'
+                    "<div class='route-detail'>👁 点卡片看详情</div></a>",
                     unsafe_allow_html=True,
                 )
                 st.button(
