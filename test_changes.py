@@ -3,7 +3,9 @@
 from copy import deepcopy
 from datetime import date
 import json
+import os
 from pathlib import Path
+import tempfile
 from unittest import TestCase
 from unittest.mock import patch, Mock
 from streamlit.testing.v1 import AppTest
@@ -248,6 +250,12 @@ class Adjust(TestCase):
 
 
 class UI(TestCase):
+    def setUp(self):
+        # 条件 / 偏好 / 历史会写进个人数据目录：测试用临时目录，避免读到上一次的存档
+        data = patch.dict(os.environ, {"TRAVEL_AGENT_DATA": tempfile.mkdtemp()})
+        data.start()
+        self.addCleanup(data.stop)
+
     def test_timing_ui(self):
         page = AppTest.from_file(str(BASE / "app.py"), default_timeout=18).run()
         page.button(key="choose_feat_0").click().run()

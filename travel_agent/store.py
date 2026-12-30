@@ -279,3 +279,86 @@ def clear_prefs() -> tuple[bool, str]:
     empty = {k: "" for k in PREF_FIELDS}
     empty.update({"enabled": False, "walk": False, "budget": None})
     return _write("prefs.json", {"version": VERSION, **empty})
+
+
+# ---------------------------------------------------------------------------
+# 最近生成过的行程（历史记录）：刷新 / 关页面 / 重启后都还在，
+# 与「已保存」分开——历史是自动留痕，保存是用户主动收藏。
+# ---------------------------------------------------------------------------
+HISTORY_LIMIT = 20
+
+
+def history() -> list[dict]:
+    """最近生成的行程，新的在前；只返回列表页需要的字段。"""
+    data = _read("history.json")
+    rows = data.get("trips")
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+
+def history_get(trip_id: str) -> dict | None:
+    for row in history():
+        if row.get("id") == trip_id:
+            return deepcopy(row)
+    return None
+
+
+def push_history(result: dict, params: dict | None = None) -> tuple[bool, str]:
+    """把一次生成结果记进历史；同 id 覆盖，最多留 20 条。"""
+    if not isinstance(result, dict) or not (result.get("itinerary") or {}).get("days"):
+        return False, "这份行程还没有内容。"
+    trip_id = str(result.get("_local_id") or uuid.uuid4().hex)
+    result["_local_id"] = trip_id
+    c = result.get("constraints") or {}
+    row = {
+        "id": trip_id,
+        "saved_at": time.strftime("%Y-%m-%d %H:%M"),
+        "name": f"{c.get('city', '行程')} {c.get('days', '')} 天",
+        "constraints": deepcopy(c),
+        "itinerary": deepcopy(result.get("itinerary") or {}),
+        "budget": deepcopy(result.get("budget") or {}),
+        "params": deepcopy(params or {}),
+        "source": "example" if result.get("example") else ("draft" if result.get("draft") else "model"),
+    }
+    rows = [row] + [r for r in history() if r.get("id") != trip_id]
+    return _write("history.json", {"version": VERSION, "trips": rows[:HISTORY_LIMIT]})
+
+
+def delete_history(trip_id: str) -> tuple[bool, str]:
+    rows = history()
+    left = [r for r in rows if r.get("id") != trip_id]
+    if len(left) == len(rows):
+        return False, "历史里没有这一条。"
+    return _write("history.json", {"version": VERSION, "trips": left})
+
+
+# ---------------------------------------------------------------------------
+# 上次填写的出行条件：下次打开（含刷新、重开浏览器）自动带回表单
+# ---------------------------------------------------------------------------
+def _jsonable(value):
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    iso = getattr(value, "isoformat", None)
+    if callable(iso):
+        try:
+            return iso()
+        except (TypeError, ValueError):
+            return None
+    if isinstance(value, (list, tuple)):
+        items = [_jsonable(item) for item in value]
+        return [item for item in items if item is not None]
+    return None
+
+
+def last_form() -> dict:
+    data = _read("form.json")
+    form = data.get("form")
+    return form if isinstance(form, dict) else {}
+
+
+def save_last_form(values: dict) -> tuple[bool, str]:
+    """只留 JSON 能表达的标量；控件里的 date / time 统一转成 ISO 字符串。"""
+    form = {str(k): _jsonable(v) for k, v in (values or {}).items() if str(k).startswith("f_")}
+    form = {k: v for k, v in form.items() if v is not None and v != ""}
+    if not form:
+        return False, "没有可保存的条件。"
+    return _write("form.json", {"version": VERSION, "form": form})

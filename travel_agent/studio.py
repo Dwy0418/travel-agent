@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 from datetime import date, time as clock, timedelta
 from html import escape
 from pathlib import Path
 
 import streamlit as st
 
-from . import agent, config, long_haul, profile, regions, store, tools
+from . import agent, config, long_haul, profile, regions, store, tools, voice
 
 ASSETS = Path(__file__).parent / "assets"
 LOCAL = "仅规划市内"
@@ -215,17 +216,151 @@ def _persist_form(form: dict) -> None:
 _LAST_FORM: dict = {}
 
 
+_VOICE_HTML = """<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#22312e}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button{cursor:pointer;border:1px solid #cfe0da;background:#f4faf7;color:#0f7a63;
+  border-radius:999px;padding:6px 14px;font-size:13px}
+button.rec{background:#e8452c;border-color:#e8452c;color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+#out{margin-top:8px;padding:8px 10px;background:#f6f8f7;border-radius:8px;min-height:34px;
+  color:#3a4a46;white-space:pre-wrap}
+</style></head><body>
+<div class="row">
+  <button id="mic">🎙 点一下开始说</button>
+  <button id="fill" disabled>填入旅行想法</button>
+  <span id="tip" style="color:#7b8a86">识别在浏览器里进行，说完会自动填进去</span>
+</div>
+<div id="out">还没有开始录音</div>
+<script>
+(function(){
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var mic = document.getElementById('mic'), out = document.getElementById('out');
+  var fillBtn = document.getElementById('fill'), tip = document.getElementById('tip');
+  var text = '', rec = null;
+  function say(s){ out.textContent = s; }
+  function push(text){
+    // 1) 直接写进主页面那个「旅行想法」输入框（同源 iframe，允许访问 parent）
+    try{
+      var p = window.parent, input = p.document.querySelector('input[aria-label="旅行想法"]');
+      if(input){
+        var setter = Object.getOwnPropertyDescriptor(p.HTMLInputElement.prototype,'value').set;
+        setter.call(input, text);
+        input.dispatchEvent(new p.Event('input',{bubbles:true}));
+        input.dispatchEvent(new p.KeyboardEvent('keydown',
+          {key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
+        input.blur();
+        tip.textContent = '已填入，看看对不对';
+        return true;
+      }
+    }catch(e){}
+    // 2) 兜底：写 Cookie，页面下次刷新 / 操作时由后端领走
+    try{
+      window.parent.document.cookie = 'ta_voice=' + encodeURIComponent(text) + ';path=/;max-age=120;SameSite=Lax';
+      tip.textContent = '已暂存，点页面任意按钮即可填入';
+      return false;
+    }catch(e){ say('填入失败，请用下面的录音上传'); return false; }
+  }
+  fillBtn.onclick = function(){ if(text) push(text); };
+  if(!SR){
+    mic.disabled = true;
+    say('这个浏览器不支持实时语音识别，请用下面的「录音上传转写」');
+    return;
+  }
+  rec = new SR();
+  rec.lang = 'zh-CN'; rec.interimResults = true; rec.continuous = false;
+  rec.onstart = function(){ mic.classList.add('rec'); mic.textContent = '🔴 正在听…'; say('请说：从哪出发、去哪、几天、几个人、预算'); };
+  rec.onresult = function(e){
+    var t = '';
+    for(var i=0;i<e.results.length;i++){ t += e.results[i][0].transcript; }
+    text = t.trim(); say(text || '…'); fillBtn.disabled = !text;
+  };
+  rec.onerror = function(e){
+    var map = {'not-allowed':'麦克风权限被拒绝','service-not-allowed':'浏览器语音服务不可用',
+               'network':'连不上浏览器语音服务','no-speech':'没有听到声音'};
+    say('识别失败：' + (map[e.error] || e.error) + '。可以改用下面的录音上传');
+  };
+  rec.onend = function(){
+    mic.classList.remove('rec'); mic.textContent = '🎙 再说一次';
+    if(text){ push(text); }
+  };
+  mic.onclick = function(){
+    text = ''; fillBtn.disabled = true; say('准备录音…');
+    try{ rec.start(); }catch(e){ say('麦克风启动失败：' + e.message); }
+  };
+})();
+</script></body></html>"""
+
+
+def _voice_fill(text: str) -> None:
+    """按钮回调：控件实例化之前写 f_idea，Streamlit 才允许。"""
+    st.session_state["f_idea"] = (text or "").strip()[:800]
+    st.session_state["_form_hint"] = "已填入语音识别结果，确认或改一下再开始规划。"
+
+
+def voice_panel() -> None:
+    """首页输入卡下的语音入口：浏览器实时识别 + 录音上传转写。"""
+    with st.expander("🎙 用语音说需求 · 可选", expanded=False):
+        ready = voice.status()
+        st.caption(
+            "两种方式：**浏览器实时识别**（Chrome / Edge，说完自动填进上面的输入框，"
+            "语音会经过浏览器厂商的语音服务）；**录音上传转写**（任何浏览器都能用，"
+            "音频经服务器识别：优先智谱 GLM-ASR，没有额度时用本机离线模型）。"
+        )
+        try:
+            frame = getattr(st, "iframe", None)
+            if callable(frame):
+                try:
+                    frame(_VOICE_HTML, height=170)
+                except TypeError:
+                    import streamlit.components.v1 as components
+
+                    components.html(_VOICE_HTML, height=170)
+            else:
+                import streamlit.components.v1 as components
+
+                components.html(_VOICE_HTML, height=170)
+        except Exception:  # noqa: BLE001 - 组件不可用不影响录音上传这条主路
+            st.caption("实时识别组件没能加载，请用下面的录音上传。")
+
+        st.markdown("<div style='height:6px'></div>", unsafe_allow_html=True)
+        audio = st.audio_input("录音上传（30 秒内）", key="voice_audio")
+        if audio is not None:
+            data = audio.getvalue()
+            digest = hashlib.sha1(data).hexdigest()
+            if st.session_state.get("_voice_hash") != digest:
+                with st.spinner("正在把录音转成文字…"):
+                    st.session_state["_voice_result"] = voice.transcribe(data)
+                st.session_state["_voice_hash"] = digest
+            result = st.session_state.get("_voice_result") or {}
+            if result.get("success"):
+                st.text_input("识别结果（可先改再填入）", value=str(result.get("text") or ""),
+                              key="voice_text")
+                st.button("填入旅行想法", key="voice_fill", type="primary",
+                          on_click=_voice_fill,
+                          args=(st.session_state.get("voice_text") or result.get("text"),))
+                engine = {"glm-asr": "智谱 GLM-ASR（云端，准确度高）",
+                          "vosk": "本机离线小模型（免费、不出网，口音和地名容易出错，请核对）"}
+                st.caption("识别引擎：" + engine.get(str(result.get("provider")), str(result.get("provider")))
+                           + f" · 音频 {result.get('seconds', 0)} 秒")
+            else:
+                st.warning(str(result.get("error") or "识别失败，请重试"))
+        if not (ready["cloud"] or ready["offline"]):
+            st.caption("当前没有可用的转写服务：未配置智谱 Key，也没装离线模型。")
+
+
 def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     s = st.session_state
-    # 上次填的条件先带回来：已经有的（分享链接 / 取消返回 / 本轮改过）一律不覆盖
+    # 上次填的条件先带回来（只对回访的浏览器；新访客从干净表单开始）
     if not s.get("_form_restored"):
         s["_form_restored"] = True
-        for key, value in store.last_form().items():
-            if key in s:
-                continue
-            restored = _revive_form_value(key, value)
-            if restored is not None:
-                s[key] = restored
+        if s.get("_returning_visitor"):
+            for key, value in store.last_form().items():
+                if key in s:
+                    continue
+                restored = _revive_form_value(key, value)
+                if restored is not None:
+                    s[key] = restored
     for name in ("idea", "people", "days", "budget"):
         s.setdefault("f_" + name, defaults[name])
     s.setdefault("f_start", date.today() + timedelta(days=1))
@@ -308,6 +443,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                     st.selectbox(
                         "交通方式", [long_haul.MODE_LABELS[x] for x in modes], key="f_transport_mode"
                     )
+        voice_panel()
         with st.expander("按我的习惯安排 · 可选", expanded=False):
             st.caption("这些选择会影响酒店、餐饮、交通和每天的节奏；不选就按均衡性价比安排。")
             row = st.columns(3)
@@ -331,6 +467,12 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 st.selectbox("旅行节奏", profile.PACES, key="f_pace")
             st.text_input("忌口或饮食要求", key="f_dietary", placeholder="例如：素食、不吃辣、花生过敏", max_chars=80)
             st.text_input("一定要安排", key="f_must_do", placeholder="例如：看日落、吃客家菜、住在老城区", max_chars=120)
+            s.setdefault("f_multi", False)
+            st.checkbox(
+                "并行生成 3 套方案对比", key="f_multi",
+                help="硬条件一致，取舍不同（经典稳妥 / 深度小众 / 省时省力）。"
+                     "三套同时查地点与路线，模型调用是单套的 3 倍，用时约等于最慢的一套。",
+            )
         st.caption(
             f"已按「{s['f_budget_style']} · {s['f_hotel_style']} · {s['f_food_style']} · "
             f"{s['f_transport_priority']}」准备方案；预算 ¥{cap:,.0f}，可以直接开始规划。"

@@ -504,8 +504,12 @@ def _unsupported_local_transit(itinerary: dict[str, Any]) -> bool:
 
 
 def _osm_only(c: dict[str, Any]) -> bool:
-    """当前用 OSM 或目的地是海外：没有公交线路数据，市内只能步行/驾车。"""
-    return config.map_provider() == "osm" or config.is_overseas(str(c.get("city") or ""))
+    """当前只有 OSM 一种地图服务：没有公交线路数据，市内只能步行/驾车。
+
+    海外不算：海外走 Transitous（真实班次）+ Geoapify，公交路线可以核实，
+    查不到班次时由路线层降级并标注估算。
+    """
+    return config.map_provider() == "osm" and not config.is_overseas(str(c.get("city") or ""))
 
 
 def constraint_lines(c: dict[str, Any]) -> str:
@@ -575,6 +579,12 @@ def constraint_lines(c: dict[str, Any]) -> str:
         lines.append(
             "- 当前地图仅能核实步行与驾车路线，没有公交/地铁线路数据。市内交通只安排 walking 或 driving；"
             "不得把直线距离估算写成公交线路、站名、票价或确切车程。短距离优先步行，远距离驾车费用标估算。"
+        )
+    elif config.is_overseas(str(c.get("city") or "")):
+        lines.append(
+            "- 市内公共交通（地铁/公交/城铁）可以安排：路线与班次由代码用当地公开时刻表核实，"
+            "transit 条目的车程以查到的结果为准。查不到班次的路段代码会自动改标注为估算，"
+            "你不得自行编造线路号、站名或票价；当地票价一律写「车费待核」。"
         )
     if config.is_overseas(str(c.get("city") or "")):
         lines.append(
@@ -1517,9 +1527,7 @@ class TravelAgent:
             ]
             for prev, cur in zip(stops, stops[1:]):
                 mode = cur.get("transport")
-                mode = mode if mode in ("driving", "walking", "transit") else "driving"
-                if config.is_overseas(self._city()) and mode == "transit":
-                    mode = cur["transport"] = "driving"
+                mode = mode if mode in ("driving", "walking", "transit", "bicycle") else "driving"
                 origin = (self._num(prev.get("lng")), self._num(prev.get("lat")))
                 dest = (self._num(cur.get("lng")), self._num(cur.get("lat")))
                 pairs.append((day_index, prev, cur, mode, origin, dest))
@@ -1557,6 +1565,11 @@ class TravelAgent:
             cur["route_minutes"] = minutes
             cur["route"] = {"from": prev["name"], "mode": mode, "minutes": minutes,
                             "distance_m": route.get("distance_m"), "provider": route.get("map_provider")}
+            if route.get("summary"):
+                # 海外公交的真实换乘链（如「步行 3 分 → 地铁 E 2 分」），结果页直接展示
+                cur["route"]["summary"] = str(route["summary"])
+            if route.get("transfers") is not None:
+                cur["route"]["transfers"] = int(route["transfers"])
             end, start = validator.parse_hm(prev.get("end")), validator.parse_hm(cur.get("start"))
             if end is not None and start is not None and start - end < minutes:
                 self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，交通时间不足")
@@ -2211,7 +2224,8 @@ class TravelAgent:
                 self._trace(f"代码已为 {extra_fare} 天补上估算车费（当天有付费出行但路线没报价）", "validation")
             if config.is_overseas(c["city"]):
                 for _, _, item in tools.iter_cost_items(parsed):
-                    if item.get("type") == "transport" and item.get("transport") != "walking":
+                    if (item.get("type") == "transport"
+                            and item.get("transport") not in ("walking", "bicycle")):
                         item.update(cost=None, cost_basis="unknown", price_pending=True,
                                     note="已查路线，未取得当地车费")
                 leg_cost, leg_notes = 0.0, []

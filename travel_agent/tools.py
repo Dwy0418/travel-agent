@@ -17,6 +17,7 @@ from . import config
 from . import osm_map
 from . import tencent_map
 from . import geo_map
+from . import transit
 
 AMAP_GEOCODE = "https://restapi.amap.com/v3/geocode/geo"
 AMAP_REGEO = "https://restapi.amap.com/v3/geocode/regeo"
@@ -28,7 +29,9 @@ ROUTE_URLS = {
     "transit": "https://restapi.amap.com/v5/direction/transit/integrated",
 }
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
-SPEED_KMH = {"driving": 40.0, "walking": 4.8, "transit": 20.0}
+#: 支持的市内交通方式；bicycle 只走海外（Geoapify / OSRM 骑行路网），国内仍用步行/驾车
+ROUTE_MODES = ("walking", "driving", "transit", "bicycle")
+SPEED_KMH = {"driving": 40.0, "walking": 4.8, "transit": 20.0, "bicycle": 15.0}
 
 _CITY_CACHE: dict[str, str] = {}
 
@@ -290,7 +293,7 @@ def get_weather(lng: float, lat: float, days: int = 3) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 def _route_cost(mode: str, distance_m: float, path: dict[str, Any]) -> float:
     km = distance_m / 1000.0
-    if mode == "walking":
+    if mode in ("walking", "bicycle"):
         return 0.0
     cost = path.get("cost") if isinstance(path.get("cost"), dict) else {}
     if mode == "driving":
@@ -323,8 +326,9 @@ def _path_duration(path: dict[str, Any]) -> float | None:
 
 #: 单段路线体检阈值：超出的时长/里程是跨城或定位错误造成的异常值，不能计入当天耗时与车费
 ROUTE_MAX_KM = 150.0
-ROUTE_MAX_MINUTES = {"driving": 180.0, "walking": 480.0, "transit": 300.0}
-ROUTE_SPEED_RANGE = {"driving": (4.0, 130.0), "walking": (0.8, 8.0), "transit": (3.0, 90.0)}
+ROUTE_MAX_MINUTES = {"driving": 180.0, "walking": 480.0, "transit": 300.0, "bicycle": 300.0}
+ROUTE_SPEED_RANGE = {"driving": (4.0, 130.0), "walking": (0.8, 8.0), "transit": (2.0, 90.0),
+                     "bicycle": (4.0, 35.0)}
 #: 太短的段速度受路口/堵车影响，没有参考意义，不做速度判定
 ROUTE_SPEED_CHECK_KM = 5.0
 
@@ -363,11 +367,15 @@ def plan_route(
     """Worldwide route with provider fallback; transit stays unknown when unsupported.
 
     海外使用 WGS-84，国内使用 GCJ-02。每次请求独立选择服务。
+    海外公共交通先问 Transitous（真实班次，覆盖当地公开时刻表的城市），
+    再退到 Geoapify 的 transit（同样依赖当地 GTFS），最后才按直线距离估算。
     """
     candidates = config.map_candidates(overseas=overseas)
     if prefer_geoapify and "geoapify" in candidates:
         candidates.remove("geoapify")
         candidates.insert(0, "geoapify")
+    if mode == "transit" and overseas:
+        candidates = ["transitous", *candidates]
     last = {"success": False, "mode": mode, "error": "没有可用地图服务"}
     for provider in candidates:
         if overseas and provider in ("amap", "tencent"):
@@ -395,10 +403,17 @@ def plan_route(
 
 
 def _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas):
-    mode = mode if mode in ROUTE_URLS else "driving"
+    mode = mode if mode in ROUTE_MODES else "driving"
     straight = haversine_m(origin_lng, origin_lat, dest_lng, dest_lat)
     degraded_distance = straight * 1.3
     degraded_duration = degraded_distance / (SPEED_KMH[mode] * 1000 / 3600) + (900 if mode == "transit" else 0)
+    if provider == "transitous":
+        return transit.plan(origin_lng, origin_lat, dest_lng, dest_lat)
+    if mode == "bicycle" and provider not in ("geoapify", "osm"):
+        # 高德 / 腾讯没有骑行路线接口：国内骑行不在本次范围内，按失败交回上层估算
+        return {"success": False, "mode": mode, "unknown": True, "estimated": False,
+                "distance_m": None, "duration_sec": None, "cost_yuan": None,
+                "error": f"{provider} 不提供骑行路线"}
     if provider == "geoapify":
         if not overseas:
             origin_lng, origin_lat = osm_map.gcj_to_wgs(origin_lng, origin_lat)

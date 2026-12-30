@@ -1,7 +1,8 @@
 """Worldwide Geoapify adapter.
 
 Geoapify uses OpenStreetMap data and provides one API surface for geocoding,
-places and walking/driving routes. Coordinates are WGS-84 (lon, lat).
+places and walking/driving/cycling routes (public transport only where GTFS is
+published). Coordinates are WGS-84 (lon, lat).
 """
 from __future__ import annotations
 
@@ -170,9 +171,9 @@ def search_poi(city: str, keyword: str, count: int, key: str, fetch: Fetch,
 
 def plan_route(origin_lng: float, origin_lat: float, dest_lng: float, dest_lat: float,
                mode: str, key: str, fetch: Fetch) -> dict[str, Any]:
-    if mode == "transit":
-        return {"success": False, "mode": mode, "error": "Geoapify 暂不提供公交路线", "unknown": True}
-    profile = {"walking": "walk", "driving": "drive"}.get(mode, "drive")
+    #: Geoapify 的 routing 一共这几种出行方式；transit 依赖当地 GTFS，没数据的城市会返回 400
+    profile = {"walking": "walk", "driving": "drive", "bicycle": "bicycle",
+               "transit": "transit"}.get(mode, "drive")
     try:
         data = fetch(f"{BASE}/v1/routing", {
             "waypoints": f"{origin_lat},{origin_lng}|{dest_lat},{dest_lng}",
@@ -180,14 +181,22 @@ def plan_route(origin_lng: float, origin_lat: float, dest_lng: float, dest_lat: 
         })
         result = (data.get("results") or [None])[0]
         if not isinstance(result, dict):
-            raise ValueError("没有可用路径")
+            message = str(data.get("message") or "").strip()
+            raise ValueError(message or "没有可用路径")
         distance = float(result.get("distance"))
         duration = float(result.get("time"))
         if distance <= 0 or duration <= 0:
             raise ValueError("路线长度或用时无效")
         cost = 0.0 if mode == "walking" else round(max(10.0, distance / 1000 * 2.5), 1)
+        if mode == "transit":
+            legs = [{"mode": str(leg.get("mode") or "")}
+                    for leg in (result.get("legs") or []) if isinstance(leg, dict)]
+            return {"success": True, "mode": mode, "distance_m": round(distance),
+                    "duration_sec": round(duration), "cost_yuan": round(max(2.0, distance / 1000 * 0.6), 1),
+                    "estimated": False, "cost_estimated": True, "provider": "geoapify",
+                    "legs": legs}
         return {"success": True, "mode": mode, "distance_m": round(distance),
                 "duration_sec": round(duration), "cost_yuan": cost,
-                "estimated": False, "cost_estimated": mode == "driving"}
+                "estimated": False, "cost_estimated": mode != "walking"}
     except Exception as exc:  # noqa: BLE001
         return {"success": False, "mode": mode, "error": f"Geoapify 路线失败：{type(exc).__name__}"}

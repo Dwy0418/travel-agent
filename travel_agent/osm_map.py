@@ -21,6 +21,8 @@ NOMINATIM = "https://nominatim.openstreetmap.org/search"
 PHOTON = "https://photon.komoot.io/api/"
 OVERPASS = "https://overpass-api.de/api/interpreter"
 ROUTING = "https://routing.openstreetmap.de/routed-{profile}/route/v1/driving/{points}"
+#: OSRM 在 routing.openstreetmap.de 上按出行方式分实例：foot / bike / car
+ROUTING_PROFILE = {"walking": "foot", "bicycle": "bike", "driving": "car"}
 HEADERS = {"User-Agent": "travel-agent/1.0 (+https://github.com/Dwy0418/travel-agent)"}
 _nominatim_lock = threading.Lock()
 _overpass_lock = threading.Lock()
@@ -234,7 +236,7 @@ def plan_route(origin_lng: float, origin_lat: float, dest_lng: float,
     try:
         w1 = gcj_to_wgs(origin_lng, origin_lat) if gcj else (origin_lng, origin_lat)
         w2 = gcj_to_wgs(dest_lng, dest_lat) if gcj else (dest_lng, dest_lat)
-        url = ROUTING.format(profile="foot" if mode == "walking" else "car",
+        url = ROUTING.format(profile=ROUTING_PROFILE.get(mode, "car"),
                              points=f"{w1[0]:.6f},{w1[1]:.6f};{w2[0]:.6f},{w2[1]:.6f}")
         with _routing_lock:
             pause = 1.1 - (time.monotonic() - _last_routing)
@@ -251,6 +253,7 @@ def plan_route(origin_lng: float, origin_lat: float, dest_lng: float,
         cost = 0.0 if mode == "walking" else round(max(10.0, distance / 1000 * 2.5), 1)
         return {"success": True, "mode": mode, "distance_m": round(distance),
                 "duration_sec": round(duration), "cost_yuan": cost,
-                "estimated": False, "cost_estimated": mode != "walking"}
+                "estimated": False, "cost_estimated": mode != "walking",
+                "provider": "osm"}
     except Exception as exc:  # noqa: BLE001
         return {"success": False, "error": f"OpenStreetMap 路线规划失败（{type(exc).__name__}）"}

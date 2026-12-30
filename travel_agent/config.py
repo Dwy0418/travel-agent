@@ -89,6 +89,8 @@ def is_overseas(name: str) -> bool:
     return bool(overseas_query(name))
 GEOAPIFY_API_KEY = _cfg("GEOAPIFY_API_KEY")
 GEOAPIFY_BASE_URL = _cfg("GEOAPIFY_BASE_URL", "https://api.geoapify.com")
+# 海外公共交通：Transitous（MOTIS）公开接口，免 Key；覆盖取决于当地是否公开时刻表
+TRANSITOS_BASE_URL = _cfg("TRANSITOS_BASE_URL", "https://api.transitous.org/api/v1/plan")
 AMAP_JS_KEY = _cfg("AMAP_JS_KEY")
 AMAP_JS_SECURITY = _cfg("AMAP_JS_SECURITY")
 LLM_LABEL = "智谱 GLM"

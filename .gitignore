@@ -19,6 +19,8 @@ results/
 _local_run.log
 tools/*
 !tools/probe_round*.py
+!tools/build_covers.py
+!tools/image_bench.py
 .specstory/
 .vscode/
 *.zip

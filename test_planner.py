@@ -2,7 +2,9 @@
 
 from copy import deepcopy
 from datetime import date, timedelta
+import os
 from pathlib import Path
+import tempfile
 from unittest import TestCase
 from unittest.mock import patch, Mock
 
@@ -185,6 +187,10 @@ class Interface(TestCase):
         p = patch.multiple(config, AMAP_KEY="", ZHIPU_API_KEY="")
         p.start()
         self.addCleanup(p.stop)
+        # 条件、偏好、历史都会落到个人数据目录；测试必须用临时目录，否则会读到上一次的存档
+        data = patch.dict(os.environ, {"TRAVEL_AGENT_DATA": tempfile.mkdtemp()})
+        data.start()
+        self.addCleanup(data.stop)
         self.a = AppTest.from_file(str(ROOT / "app.py"), default_timeout=18).run()
 
     def click(self, key):
