@@ -110,7 +110,7 @@ def hero():
     st.markdown(
         f'<div class="lake" id="sec-top" style="background-image:url({image_uri("lake")})">'
         '<div class="lake-shade"></div><div class="lake-text">'
-        '<div class="hero-kicker"><span></span>TRAVEL, AT YOUR PACE</div>'
+        '<div class="hero-kicker"><span></span>自由出发 · 安心规划</div>'
         '<h1>去有风的地方，<br>把日子过慢一点。</h1>'
         "<p>住哪里、吃什么、怎么走，按你的喜好安排。</p>"
         '<div class="hero-traits"><span>免登录开始</span><i></i><span>费用状态看得见</span><i></i><span>不自动下单</span></div>'
@@ -546,6 +546,11 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     _persist_form(s["_form_draft"])
 
 
+def open_detail(card):
+    """整卡点击进详情：先看图文与实拍，再在详情里决定要不要套用这条路线。"""
+    st.session_state["_open_detail"] = str(card.get("key") or "")
+
+
 def choose_template(card):
     s = st.session_state
     s["_pending_preset"] = card
@@ -589,35 +594,31 @@ def cards(find, demo_fn, missing, featured=None):
         )
     with st.container(key="trip_cards"):
         st.markdown(
-            "<style>.route-link{display:block;color:inherit!important;text-decoration:none!important}"
-            ".route-link:hover .routename{text-decoration:underline}"
-            ".route-detail{font-size:12px;font-weight:700;color:#0F8A72;margin:2px 0 6px}</style>",
+            "<style>.route-detail{font-size:12px;font-weight:700;color:#0F8A72;margin:2px 0 6px}</style>",
             unsafe_allow_html=True,
         )
         cols = st.columns(max(1, len(featured)))
         for i, col, item in zip(range(len(featured)), cols, featured):
             days = int((item["payload"] or {}).get("days") or 0)
             src = item.get("img") or ""
-            card_key = escape(str(item.get("key") or ""), quote=True)
             with col, st.container(key="route_feat_" + str(i)):
                 st.markdown(
-                    # 整卡是一颗链接：点照片 / 标题都进详情弹窗，和「发现路线」卡片同一套深链
-                    f"<a class='route-link' href='?c={card_key}' "
-                    f"title='打开「{escape(item['title'])}」详情'>"
                     f'<div class="route-card hot">'
                     f'<div class="routephoto" style="background-image:url({src})">'
                     f"<span>{days} 天 {max(days-1, 0)} 晚</span>"
                     f'<em class="route-badge">🔥 本月热门</em></div>'
                     f'<div class="routename">{item["title"]}</div>'
                     f'<div class="routeline">{item["desc"]}</div>'
-                    '<div class="routeavg">套用后按出行日期重新核价</div></div>'
-                    "<div class='route-detail'>👁 点卡片看详情</div></a>",
+                    '<div class="routeavg">套用后按出行日期重新核价</div>'
+                    "<div class='route-detail'>👁 点卡片看详情</div></div>",
                     unsafe_allow_html=True,
                 )
+                # 这排卡片的按钮被 CSS 铺满整张卡（透明度 0），所以点卡片=进详情，
+                # 套用改由详情弹窗里的「套用路线并修改条件」完成，和「发现路线」保持一致
                 st.button(
-                    "套用" + item["title"],
+                    "看详情 · " + item["title"],
                     key="choose_feat_" + str(i),
-                    on_click=choose_template,
+                    on_click=open_detail,
                     args=(item,),
                     width="stretch",
                 )

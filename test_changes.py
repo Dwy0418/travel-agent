@@ -258,7 +258,10 @@ class UI(TestCase):
 
     def test_timing_ui(self):
         page = AppTest.from_file(str(BASE / "app.py"), default_timeout=18).run()
+        # 首页卡片现在先进详情，再点「套用并修改」，跟真实用户路径一致
         page.button(key="choose_feat_0").click().run()
+        fill = next(b.key for b in page.button if b.key and b.key.startswith("fill_"))
+        page.button(key=fill).click().run()
         page.button(key="use_example").click().run()
         before = deepcopy(page.session_state["result"]["itinerary"])
         page.button(key="quick_0").click().run()

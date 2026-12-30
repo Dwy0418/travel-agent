@@ -331,10 +331,8 @@ def delete_history(trip_id: str) -> tuple[bool, str]:
     return _write("history.json", {"version": VERSION, "trips": left})
 
 
-# ---------------------------------------------------------------------------
-# 上次填写的出行条件：下次打开（含刷新、重开浏览器）自动带回表单
-# ---------------------------------------------------------------------------
 def _jsonable(value):
+    """Convert form values to the small JSON-safe set accepted by the store."""
     if isinstance(value, (str, int, float, bool)) or value is None:
         return value
     iso = getattr(value, "isoformat", None)

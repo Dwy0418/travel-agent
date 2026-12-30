@@ -197,6 +197,13 @@ class Interface(TestCase):
         self.a.button(key=key).click().run()
         self.assertFalse(self.a.exception, [x.value for x in self.a.exception])
 
+    def apply_featured(self, index=0):
+        """首页卡片现在先进详情再「套用并修改」：按当前交互走一遍，别绕过后端逻辑。"""
+        self.click(f"choose_feat_{index}")
+        fills = [b.key for b in self.a.button if b.key and b.key.startswith("fill_")]
+        self.assertTrue(fills, [b.key for b in self.a.button if b.key])
+        self.click(fills[0])
+
     def test_plain_text_and_local_only(self):
         a = self.a
         a.text_input(key="f_idea").set_value("从深圳出发去北京，2个人玩2天，预算4000元").run()
@@ -255,7 +262,7 @@ class Interface(TestCase):
 
     def test_template_edit_roundtrip(self):
         a = self.a
-        self.click("choose_feat_0")
+        self.apply_featured()
         feat = app._monthly_featured(date.today().month)[0]["payload"]
         self.assertEqual(a.session_state["f_days"], feat["days"])
         self.assertEqual(a.session_state["f_budget"], feat["budget"])
@@ -279,13 +286,13 @@ class Interface(TestCase):
         self.click("top_home")
         self.click("top_dest")
         self.click("top_home")
-        self.click("choose_feat_0")
+        self.apply_featured()
         feat = app._monthly_featured(date.today().month)[0]["payload"]
         self.assertEqual(self.a.session_state["f_city"], feat["city"])
 
     def test_targeted_payload_and_error_recovery(self):
         a = self.a
-        self.click("choose_feat_0")
+        self.apply_featured()
         self.click("use_example")
         result = deepcopy(a.session_state["result"])
         result.pop("example")

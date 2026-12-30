@@ -10845,6 +10845,22 @@ def _digest_image(path: str) -> None:
         st.image(path, use_container_width=True)
 
 
+# 小红书干货的样式：结果页由 GLOBAL_CSS 注入，首页/详情弹窗不一定走到那里，
+# 所以在渲染图集与视频时再随内容带一份，保证哪儿都能正常显示。
+_XHS_CSS = """
+.xhs-body{font-size:13.5px;line-height:1.8;color:#33475B;white-space:pre-wrap;
+    word-break:break-word;margin:2px 0 10px}
+.xhs-sec{font-size:12px;font-weight:700;letter-spacing:1px;color:#0F8A72;margin:12px 0 6px}
+div[class*="st-key-xhs_th_"] button,div[class*="st-key-detail_th_"] button{
+    height:74px;min-height:74px;padding:0!important;border:1px solid rgba(31,42,55,0.12)!important;
+    border-radius:8px;background-size:cover;background-position:center;background-color:#E2E8F0}
+div[class*="st-key-xhs_th_"] button p,div[class*="st-key-detail_th_"] button p{display:none}
+.xhs-video{position:relative;width:100%;aspect-ratio:16/9;border-radius:12px;overflow:hidden;
+    background:#0B1220;border:1px solid rgba(148,163,184,0.22)}
+.xhs-video iframe{position:absolute;inset:0;width:100%!important;height:100%!important;border:none}
+"""
+
+
 def _thumb_data_uri(path: str) -> str:
     """缩略图直接内联成 data URI：不用起静态服务，渲染也不发额外请求。"""
     try:
@@ -10876,8 +10892,15 @@ def _digest_gallery(item: dict[str, Any], prefix: str = "xhs", per_row: int = 4)
             style.append(
                 f'div.st-key-{prefix}_th_{slug}_{index} button{{background-image:url("{uri}");}}'
             )
-    if style:
-        st.markdown("<style>" + "".join(style) + "</style>", unsafe_allow_html=True)
+    st.markdown("<style>" + _XHS_CSS + "".join(style) + "</style>", unsafe_allow_html=True)
+    if not style:
+        # 旧缓存没生成缩略图：直接按小图铺出来，不摆一排空按钮
+        cols = st.columns(min(4, len(images)), gap="small")
+        for index, image in enumerate(images):
+            with cols[index % len(cols)]:
+                _digest_image(image)
+        st.caption(f"共 {len(images)} 张，缩略图缓存缺失，这里直接显示原图。")
+        return
     for start in range(0, len(images), per_row):
         stop = min(start + per_row, len(images))
         row = st.columns(stop - start, gap="small")
@@ -10903,6 +10926,7 @@ def _digest_video(item: dict[str, Any]) -> None:
     bvid = str(video.get("bvid") or "")
     if bvid:
         st.markdown(
+            "<style>" + _XHS_CSS + "</style>"
             "<div class='xhs-video'><iframe src='https://player.bilibili.com/player.html?"
             f"bvid={quote(bvid)}&isWatchLater=1&autoplay=0&danmaku=0&high_quality=1' "
             "scrolling='no' frameborder='0' allowfullscreen></iframe></div>",
@@ -10972,7 +10996,6 @@ def _render_digest_body(city: str) -> None:
         # 只读缓存，不发请求：7 天内打开结果页直接出内容
         st.session_state[key] = cached
         data = cached
-
     loaded_key = f"_xhs_digest_loaded::{city}"
     if data is None and not st.session_state.get(loaded_key):
         # 默认小红书：无缓存时打开结果页自动抓取一次，不再先点「加载干货」；失败走下方重试
