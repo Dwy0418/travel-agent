@@ -2583,6 +2583,10 @@ class TravelAgent:
                     poi_done=_poi_confirmed,
                 )
             leg_cost, leg_notes = self._leg_transport(parsed)
+            capacity_fixed=recovery.fit_cross_city_capacity(parsed,c)
+            if capacity_fixed:
+                leg_cost,leg_notes=self._leg_transport(parsed)
+                self._trace(f"已按实测跨城接驳和每日8小时上限微调 {capacity_fixed} 处游览停留，保留必去景点","validation")
             adjusted=recovery.fit_verified_route_gaps(parsed,c)
             if adjusted:
                 leg_cost,leg_notes=self._leg_transport(parsed)

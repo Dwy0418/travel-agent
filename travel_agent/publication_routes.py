@@ -34,4 +34,4 @@ def choose_option(pair,original,alternative,mode,people):
         return bool(old-new>=gain and new<=max(gap,old-gain) and y is not None and y>0)
     if x is None or y is None or (mode!="walking" and y<=0):return False
     if mode=="walking" and new>25:return False
-    return bool(x-y>=3 and new<=max(gap,old+15))
+    return bool(x-y>=3 and new<=max(gap,old+15) and new<=old+30)

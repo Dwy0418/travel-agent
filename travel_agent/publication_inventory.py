@@ -54,6 +54,14 @@ def localize_hotels(engine,c):
                 result=tools.search_poi(city,r["local_name"],3,exact_search=True)
                 found=next((q for q in result.get("pois") or [] if verified(q,city,r)),None)
             except Exception: pass
+        if found is None and r.get("address_full"):
+            # The published branch address is authoritative; accept a geocoded address only if all street/house-number tokens match.
+            try:
+                geo=tools.geocode(r["address_full"])
+                resolved=str(geo.get("name") or "")
+                if geo.get("success") and geo.get("lng") is not None and geo.get("lat") is not None and all(t in resolved for t in r["address_tokens"]):
+                    found=dict(name=r["local_name"],address=r["address_full"],lng=geo["lng"],lat=geo["lat"],type="酒店",query_city=city,photos=[r["remote_image"]] if r.get("remote_image") else [],map_provider=geo.get("map_provider"))
+            except Exception:pass
         return p,city,r,found
     if not jobs:return 0
     count=0

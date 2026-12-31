@@ -52,6 +52,9 @@ def day_title(day):
     names=list(dict.fromkeys(text(it.get("name")) for it in items if it.get("type")=="attraction" and text(it.get("name"))))
     if names:
         return " · ".join(names[:2])
+    region=text(day.get("_publication_region"))
+    if region:
+        return ("抵达 · "+region) if int(day.get("day") or 1)==1 else ("返程 · "+region) if not any(it.get("type")=="hotel" for it in items) else ("慢行 · "+region)
     names=list(dict.fromkeys(text(it.get("name")) for it in items if it.get("type") in ("food","meal","hotel") and text(it.get("name"))))
     return " · ".join(names[:2]) if names else "留白与出发"
 

@@ -345,7 +345,7 @@ def compile_slow_regional_plan(plan,c,candidates,hotel_rates,hotels):
     # Use the last interior day to return to the airport city when there was an overnight away.
     sequence=([base]*max(0,extra-1))+remote+([base] if extra else [])
     start=date.fromisoformat(c["start_date"]);used=set();out=[]
-    last_region=base
+    last_region=base;last_hotel=None
     for index,region in enumerate([base,*sequence,base]):
         when=(start+timedelta(days=index)).isoformat();boundary=index in (0,days-1)
         stay=base if boundary or index==days-2 or not region_hotels(region,when) else region
@@ -379,6 +379,10 @@ def compile_slow_regional_plan(plan,c,candidates,hotel_rates,hotels):
                 d=tools.haversine_m(anchor["lng"],anchor["lat"],p["lng"],p["lat"])/1000 if anchor else 0
                 return rate+min(d,20)*3
             h=min(choices,key=rank)
+            # Avoid moving hotels on consecutive nights just to save a small amount; the slow-trip preference matters.
+            if last_hotel in choices and stay==last_region and hotel_rates[publication_inventory.key(last_hotel)][when]<=hotel_rates[publication_inventory.key(h)][when]+100:
+                h=last_hotel
+            last_hotel=h
             items.append(dict(type="hotel",name=h["name"],start="19:30",end="20:00",lng=h["lng"],lat=h["lat"],query_city=h.get("query_city") or city,transport="transit",cost=0))
         items.sort(key=lambda it:validator.parse_hm(it.get("start")) or 1440)
         out.append(dict(day=index+1,date=when,items=items,_publication_region=region,_publication_stay_region=stay))
@@ -386,3 +390,35 @@ def compile_slow_regional_plan(plan,c,candidates,hotel_rates,hotels):
     if any(p["name"] not in used for ps in mandatory.values() for p in ps):return False
     plan["days"]=out;plan["_publication_clustered"]=True
     return True
+
+
+def fit_cross_city_capacity(plan,c):
+    """Trim only flexible dwell time using measured transfer minutes and the hard daily time cap.
+
+    A requested attraction still gets a substantive visit; we never delete a required visit or shorten a measured route.
+    """
+    from . import config
+    from math import ceil
+    if not c.get("_publication") or c.get("edit_day"):return 0
+    changed=0
+    for day in plan.get("days") or []:
+        items=day.get("items") or []
+        if not any((it.get("route") or {}).get("cross_city_access") for it in items):continue
+        visits=[it for it in items if it.get("type")=="attraction"]
+        dwell=sum(max(0,(validator.parse_hm(it.get("end")) or 0)-(validator.parse_hm(it.get("start")) or 0)) for it in visits)
+        travel=sum(max(0,float(it.get("route_minutes") or 0)) for it in items)
+        excess=dwell+travel+config.LUNCH_MINUTES-config.DAILY_HOURS*60
+        if excess<=0:continue
+        # Prefer an optional site, and always leave a meaningful 120-minute visit for the required scenic area.
+        for it in sorted(visits,key=lambda x:validator.required_place(x,c)):
+            if excess<=0:break
+            if it.get("locked") or it.get("reserved"):continue
+            a,b=validator.parse_hm(it.get("start")),validator.parse_hm(it.get("end"))
+            if a is None or b is None or b<=a:continue
+            floor=120 if validator.required_place(it,c) else 60
+            removable=max(0,b-a-floor)
+            trim=min(removable,ceil(excess/5)*5)
+            if trim<=0:continue
+            it["end"]=validator.fmt_hm(b-trim);it["dwell_fixed"]=True
+            excess-=trim;changed+=1
+    return changed

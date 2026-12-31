@@ -167,3 +167,28 @@ class ConvergenceTest(unittest.TestCase):
         a={"success":True,"map_provider":"amap","duration_sec":127*60,"cost_yuan":4,"mode":"transit"}
         b={"success":True,"map_provider":"amap","duration_sec":24*60,"cost_yuan":35,"mode":"driving"}
         self.assertEqual(r.option_mode(pair,a),"driving");self.assertTrue(r.choose_option(pair,a,b,"driving",2))
+
+    def test_cross_city_duration_is_trimmed_from_verified_dwell_not_route(self):
+        from travel_agent import recovery
+        c={"_publication":True,"visit_targets":[{"kind":"city","name":"吐鲁番","city":"吐鲁番市"}]}
+        route=[{"type":"food","route_minutes":184,"route":{"cross_city_access":True}},
+               {"type":"attraction","name":"交河故城","query_city":"吐鲁番市","_required_city_representative":True,"start":"13:28","end":"15:58","route_minutes":28},
+               {"type":"food","route_minutes":34},{"type":"hotel","route_minutes":35}]
+        p={"days":[{"items":route}]}
+        self.assertEqual(recovery.fit_cross_city_capacity(p,c),1)
+        self.assertEqual(route[1]["end"],"15:43");self.assertEqual(route[1]["route_minutes"],28)
+
+    def test_source_address_geocode_fallback_only_uses_exact_branch(self):
+        from travel_agent import publication_inventory as inv,tools
+        directory={"name":"Holiday Inn Express Urumqi Station","lng":87.6,"lat":43.8,"query_city":"乌鲁木齐市","hotel_key":"g1-d2"}
+        a=agent.TravelAgent(publication=True)
+        with patch.object(a,"_hotel_pool",return_value=[directory]),patch.object(tools,"search_poi",return_value={"success":False}),patch.object(tools,"geocode",return_value={"success":True,"name":"新疆乌鲁木齐市高铁南四路99号","lng":87.5,"lat":43.85,"map_provider":"amap"}):
+            self.assertEqual(inv.localize_hotels(a,{"city":"乌鲁木齐市"}),1)
+        self.assertEqual(directory["name"],"乌鲁木齐站智选假日酒店");self.assertEqual(directory["lng"],87.5);self.assertEqual(directory["hotel_key"],"g1-d2")
+
+    def test_cheap_transit_cannot_reintroduce_excessive_cross_city_day_time(self):
+        from travel_agent import publication_routes as r
+        pair=(0,{"end":"15:45"},{"start":"18:00"},"driving",(89.1,42.9),(89.2,42.9))
+        a={"success":True,"map_provider":"amap","duration_sec":34*60,"cost_yuan":30,"mode":"driving"}
+        b={"success":True,"map_provider":"amap","duration_sec":123*60,"cost_yuan":4,"mode":"transit"}
+        self.assertFalse(r.choose_option(pair,a,b,"transit",2))
