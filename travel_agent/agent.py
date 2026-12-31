@@ -562,6 +562,7 @@ def constraint_lines(c: dict[str, Any]) -> str:
         lines.append(f"- 住宿硬要求：{c['hotel_requirements']}；地图无法验证设施时标注待向酒店确认，不得声称已核实")
     if c.get("visit_targets"):
         lines.append("- 用户点名的去处（不得无声省略）：" + "、".join(t["name"] for t in c["visit_targets"]) + "；跨城单独安排并核实交通。")
+        lines.append("- 按地理片区聚合路线：同一片区连排，不在不同方向反复折返；到达日与返程日只安排交通节点附近短活动，跨城日减少站数并留足实际接驳。")
     if c.get("must_do"):
         lines.append(f"- 一定要安排：{c['must_do']}；若无法查到真实地点，明确说明未满足，不要杜撰")
     if c.get("budget_conflict"):
@@ -690,29 +691,26 @@ class TravelAgent:
             names[key] = str(point["name"])
 
     def _attach_poi_photos(self, itinerary: dict[str, Any]) -> None:
-        """把工具缓存里同名 POI 的实拍图挂到行程条目上，供片头 Marker 轮播。
-
-        高德 place/text 在 extensions=all 时会返回 photos，是该地点自己的图库；
-        缓存里找不到同名地点就不补图，由前端灰色占位，绝不跨城市借用照片。
-        """
-        gallery: dict[str, list[str]] = {}
+        """Attach only exact-name, nearby-coordinate photo sources (not same-name branches)."""
+        gallery={}
         for result in (self.state.get("tool_results_cache") or {}).values():
-            if not isinstance(result, dict):
-                continue
+            if not isinstance(result,dict): continue
             for poi in result.get("pois") or []:
-                if not isinstance(poi, dict):
-                    continue
-                name = str(poi.get("name") or "")
-                pics = [str(url) for url in (poi.get("photos") or []) if url]
-                if name and pics:
-                    gallery.setdefault(name, pics[:4])
-        if not gallery:
-            return
+                if isinstance(poi,dict) and poi.get("name") and poi.get("photos"):
+                    gallery.setdefault(str(poi["name"]).strip().casefold(),[]).append(poi)
         for day in itinerary.get("days") or []:
             for item in day.get("items") or []:
-                pics = gallery.get(str(item.get("name") or ""))
-                if pics:
-                    item["photos"] = list(pics)
+                candidates=gallery.get(str(item.get("name") or "").strip().casefold(),[])
+                matched=[]
+                for poi in candidates:
+                    try:
+                        dist=tools.haversine_m(float(item["lng"]),float(item["lat"]),float(poi["lng"]),float(poi["lat"]))
+                    except (KeyError,TypeError,ValueError): continue
+                    if dist<=500: matched.append((dist,poi))
+                if matched:
+                    _,poi=min(matched,key=lambda row:row[0])
+                    item["photos"]=list(dict.fromkeys(str(u) for u in poi["photos"] if u))[:4]
+                    if poi.get("query_city"): item["query_city"]=poi["query_city"]
 
     def _annotate_cost_basis(self, itinerary: dict[str, Any]) -> None:
         """Keep unknown tickets out of the 'free' bucket and mark unsourced prices."""

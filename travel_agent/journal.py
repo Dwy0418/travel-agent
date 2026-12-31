@@ -105,7 +105,7 @@ def overview(result):
     status=("离线样册 · 示例数据" if result.get("example") else "规划草稿 · 待核实" if result.get("draft")
             else "出发前需核对" if issues or missing or missing_stays or result.get("status") in ("max_iterations","needs_adjustment","failed") else "行程已整理")
     return {"city":text(it.get("city") or c.get("city"),"目的地"),"days":days,"count":len(days),
-        "people":c.get("people") or 1,"start":text(c.get("start_date"),"日期待定"),"origin":text(c.get("origin")),
+        "people":c.get("people") or 1,"start":text(c.get("start_date") or (days[0].get("date") if days else None),"日期待定"),"origin":text(c.get("origin")),
         "pace":text(c.get("pace") or c.get("preferences"),"随心而行"),"budget":budget,"total":total,"cap":cap,
         "pending":missing,"missing_stays":missing_stays,"status":status,"issues":issues,"summary":text(it.get("summary")),
         "tips":list(dict.fromkeys(text(t) for t in it.get("tips") or [] if text(t)))}
@@ -149,6 +149,8 @@ def hero_html(photo, *, src=None, empty="暂无地点实拍"):
 
 def cover_html(result, *, featured=None, embedded=None):
     v=overview(result)
+    cover_weather=weather(v["days"][0]) if v["days"] else ""
+    if result.get("release_checked") and cover_weather=="天气待核实": cover_weather="临行看预报"
     photo=featured if embedded is not None else None
     meta=" · ".join([v["start"],f'{v["count"]} 天 / {v["people"]} 人',v["pace"]])
     route=escape(v["origin"]+" → "+v["city"]) if v["origin"] else escape(v["city"])
@@ -158,7 +160,7 @@ def cover_html(result, *, featured=None, embedded=None):
       <div class="journal-sub">你的私人旅行杂志 · {escape(meta)}</div><div class="journal-summary">{route}</div>
       <span class="journal-status">{escape(v["status"])}</span>
       <div class="journal-metrics"><div><span class="journal-label">目的地</span><span class="journal-value">{escape(title)}</span></div>
-      <div><span class="journal-label">天气</span><span class="journal-value">{escape(weather(v["days"][0]) if v["days"] else "待核实")}</span></div>
+      <div><span class="journal-label">天气</span><span class="journal-value">{escape(cover_weather)}</span></div>
       <div><span class="journal-label">已计价小计</span><span class="journal-value">{money(v["total"])}</span></div></div>
       <div class="journal-summary">{escape(budget_caption(v))}</div>
       </div>{hero_html(photo,src=embedded) if photo else ""}</article></div>"""
@@ -188,7 +190,9 @@ def chapter_html(day, *, featured=None, embedded=None, extra=None, place_images=
                     '<div class="journal-price '+("pending" if price_pending(item) else "")+'">'+escape(value)+'</div>'+photo_row+extras+'</div></div>')
     photo_html=hero_html(photo,src=embedded,empty="本日暂无可用地点实拍") if embedded is not None and place_images is None else ""
     dc=tools.summarize_cost({"days":[day]})
-    day_head=f'<div class="journal-day-head"><div class="journal-day-number">{n:02d}</div><div><div class="journal-kicker">DAY {n:02d} / THE ROUTE</div><div class="journal-day-title">{escape(day_title(day))}</div><div class="journal-day-meta">{escape(text(day.get("date"),"日期待定"))} · {escape(weather(day))}</div></div></div>'
+    day_weather=weather(day)
+    if (published or any(it.get("photo_checked") for it in day.get("items") or [])) and day_weather=="天气待核实": day_weather="临行看预报"
+    day_head=f'<div class="journal-day-head"><div class="journal-day-number">{n:02d}</div><div><div class="journal-kicker">DAY {n:02d} / THE ROUTE</div><div class="journal-day-title">{escape(day_title(day))}</div><div class="journal-day-meta">{escape(text(day.get("date"),"日期待定"))} · {escape(day_weather)}</div></div></div>'
     return f'<div class="journal"><section class="journal-chapter" id="travel-day-{n}">{day_head}{photo_html}<div class="journal-timeline">{"".join(rows) or "<p>本日暂无可执行安排</p>"}<div class="journal-detail">当日小计 {money(dc.get("total",0))} · 详见费用手账</div></div></section></div>'
 
 def lodging_html(result):
@@ -198,7 +202,7 @@ def lodging_html(result):
         hotels=[i for i in d.get("items") or [] if i.get("type") in ("hotel","accommodation")]
         if hotels:
             for item in hotels:
-                rows.append((text(d.get("date")),text(item.get("name"),"住宿待确认"),item_notes(item),price(item)))
+                rows.append((text(d.get("date")),text(item.get("name"),"住宿安排"),item_notes(item),price(item)))
         elif int(d.get("day") or 0)<v["count"]:
             rows.append((text(d.get("date")),"住宿待确认","该晚尚无住宿安排，房费和入住条件待核对。","待核实"))
     return panel_html("02 / STAYS","住宿","每晚单独查看 · 不代表已完成预订",rows)
@@ -208,7 +212,7 @@ def expense_html(result):
     for code,amount in v["budget"].get("breakdown",{}).items():
         rows.append(("费用分类",zh_labels.budget_item(code),"",money(amount)))
     for _,day,it in tools.iter_cost_items({"days":v["days"]}):
-        rows.append((f'第 {day.get("day")} 天',text(it.get("name"),"费用待核实"),text(it.get("price_note") or it.get("price_source")),price(it)))
+        if not result.get("release_checked") or accounting(it): rows.append((f'第 {day.get("day")} 天',text(it.get("name"),"费用待核实"),text(it.get("price_note") or it.get("price_source")),price(it)))
     return panel_html("03 / EXPENSES","费用手账",f'已计价小计 {money(v["total"])} / 预算 {money(v["cap"])} · {budget_caption(v)}',rows)
 
 def guide_html(result):
@@ -267,9 +271,10 @@ def release_problems(result):
                     problems.append(f"接驳时间不足：{previous.get('name')} → {it.get('name')}")
             previous=it
     seen=set()
-    for it in visits:
+    restaurants=[it for day in v["days"] for it in day.get("items") or [] if it.get("type") in ("food","meal","restaurant")]
+    for it in visits+restaurants:
         key=(text(it.get("name")).casefold(),it.get("lng"),it.get("lat"))
-        if key in seen: problems.append("重复景点："+text(it.get("name")))
+        if key in seen: problems.append("重复游览或餐厅："+text(it.get("name")))
         seen.add(key)
     return list(dict.fromkeys(problems))
 

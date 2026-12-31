@@ -313,7 +313,7 @@ def _cover(pdf, result, v, feature):
 def _chapter(pdf, day, index, photos):
     _section(pdf,f"DAY {index:02d}  /  THE ROUTE",
              journal.day_title(day),
-             f'第 {index} 天 · {journal.text(day.get("date"),"日期待定")} · {journal.weather(day)}')
+             f'第 {index} 天 · {journal.text(day.get("date"),"日期待定")}'+(" · "+journal.weather(day) if journal.weather(day)!="天气待核实" else ""))
     _kicker(pdf,"YOUR TIMELINE")
     for row,item in enumerate(day.get("items") or []):
         if journal.accounting(item):
@@ -373,7 +373,7 @@ def _guide(pdf,result,v):
         for i,tip in enumerate(v["tips"],1):
             _record(pdf,f"{i:02d}","行前提示",tip)
     else:
-        _record(pdf,"01","核对实际情况","出发前确认预约、营业时间、天气、交通和住宿。")
+        _record(pdf,"01","出发准备","保存离线手册及购票订单，出发日查看天气预报。")
     for entry in result.get("guide_tips") or []:
         if isinstance(entry,dict):
             _record(pdf,"攻略",journal.text(entry.get("title") or entry.get("category"),"旅行提示"),journal.text(entry.get("text") or entry.get("body") or entry.get("note")))
