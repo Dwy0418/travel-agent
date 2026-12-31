@@ -16,11 +16,13 @@ import json
 import os
 import re
 import sys
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from travel_agent import agent, config, long_haul, schemas, studio, tools, validator, zh_labels
+from travel_agent import agent, config, digest, long_haul, schemas, studio, tools, validator, zh_labels
 
 TODAY = date.today()
 START = (TODAY + timedelta(days=1)).isoformat()
@@ -779,7 +781,14 @@ def test_agent_max_iterations() -> None:
 
 
 def test_ui_apptest() -> None:
-    """界面冒烟：用 Streamlit AppTest 跑一遍 app.py（不联网）。缺 Key 时应优雅报错而非白屏。"""
+    """界面冒烟只测页面，不触发干货网络；仍用真实后台加载和渲染逻辑。"""
+    with patch.object(digest, "cache_for", side_effect=lambda city: (city, None)), \
+            patch.object(digest, "fetch_digest", return_value={"status": "empty", "items": [], "message": "离线自检"}):
+        _test_ui_apptest()
+
+
+def _test_ui_apptest() -> None:
+    """缺 Key 时应优雅报错而非白屏。"""
     try:
         from streamlit.testing.v1 import AppTest
     except Exception:  # noqa: BLE001 - 未安装 streamlit 时跳过，不算失败
@@ -1531,6 +1540,12 @@ def test_digest() -> None:
 
 
 def main() -> int:
+    # 测试必须与用户本机的已保存表单、偏好和行程完全隔离。
+    with TemporaryDirectory(prefix="travel-agent-selftest-") as data, patch.dict(os.environ, {"TRAVEL_AGENT_DATA": data}):
+        return _run_selftests()
+
+
+def _run_selftests() -> int:
     install_fakes()
     tests = (
         test_budget,

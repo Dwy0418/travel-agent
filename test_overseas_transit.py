@@ -61,7 +61,7 @@ class OverseasRouteOrderTest(unittest.TestCase):
             return {"success": True, "mode": "transit", "distance_m": 2400,
                     "duration_sec": 900, "cost_yuan": 2.0, "summary": "地铁 E 8 分"}
 
-        with patch.object(config, "GEOAPIFY_API_KEY", "k"), \
+        with patch.multiple(config, MAP_PROVIDER="auto", GEOAPIFY_API_KEY="k"), \
                 patch.object(transit, "plan", side_effect=fake_plan), \
                 patch.object(geo_map, "plan_route", side_effect=AssertionError("不该走到 Geoapify")):
             result = tools.plan_route(139.7671, 35.6812, 139.7454, 35.6586, "transit", overseas=True)
@@ -71,7 +71,7 @@ class OverseasRouteOrderTest(unittest.TestCase):
         self.assertEqual(result["summary"], "地铁 E 8 分")
 
     def test_overseas_transit_falls_back_to_geoapify(self):
-        with patch.object(config, "GEOAPIFY_API_KEY", "k"), \
+        with patch.multiple(config, MAP_PROVIDER="auto", GEOAPIFY_API_KEY="k"), \
                 patch.object(transit, "plan", return_value={"success": False, "mode": "transit",
                                                             "unknown": True, "error": "无班次"}), \
                 patch.object(geo_map, "plan_route",
@@ -88,7 +88,7 @@ class OverseasRouteOrderTest(unittest.TestCase):
         self.assertFalse(result["success"])
 
     def test_overseas_bicycle_uses_cycle_routing(self):
-        with patch.object(config, "GEOAPIFY_API_KEY", "k"), \
+        with patch.multiple(config, MAP_PROVIDER="auto", GEOAPIFY_API_KEY="k"), \
                 patch.object(geo_map, "plan_route",
                              return_value={"success": True, "mode": "bicycle", "distance_m": 4868,
                                            "duration_sec": 1172, "cost_yuan": 0.0}) as fake:
@@ -102,6 +102,17 @@ class OverseasRouteOrderTest(unittest.TestCase):
                 patch.object(config, "AMAP_KEY", "key"):
             result = tools.plan_route(116.12, 24.29, 116.13, 24.30, "bicycle")
         self.assertFalse(result["success"])
+
+    def test_explicit_osm_does_not_use_geoapify(self):
+        with patch.multiple(config, MAP_PROVIDER="osm", GEOAPIFY_API_KEY="k"), \
+                patch.object(transit, "plan", return_value={"success": False, "error": "无班次"}), \
+                patch.object(geo_map, "plan_route", side_effect=AssertionError("显式 OSM 不得走 Geoapify")), \
+                patch.object(osm_map, "plan_route", return_value={"success": True, "mode": "bicycle", "distance_m": 4868,
+                                                                  "duration_sec": 1172, "cost_yuan": 0.0}):
+            result = tools.plan_route(139.7671, 35.6812, 139.7454, 35.6586, "bicycle", overseas=True)
+            self.assertEqual(result["map_provider"], "osm")
+            result = tools.plan_route(139.7671, 35.6812, 139.7454, 35.6586, "transit", overseas=True)
+            self.assertFalse(result["success"])
 
     def test_osm_keeps_refusing_transit(self):
         with patch.object(config, "MAP_PROVIDER", "osm"):
