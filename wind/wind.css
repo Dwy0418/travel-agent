@@ -89,3 +89,5 @@
 .pj-row time{color:#a24431;font:600 12px Georgia}.pj-row h3{margin:1px 0!important;font-size:17px}.pj-row small,.pj-row p{font-size:12px;color:#68695f;overflow-wrap:anywhere}.pj-row strong{font-size:12px;color:#4d6653}
 .pj-note{border-left:2px solid #a24431;padding-left:12px;margin:12px 0}.pj-missing::before{content:'暂无可用地点实拍';display:block;padding:20px}
 @media print{@page{size:A4;margin:15mm}.printout.private-journal{display:block;background:#faf7f0;print-color-adjust:exact;-webkit-print-color-adjust:exact}.printout .pj-cover{min-height:235mm;break-after:page;padding:14mm 7mm}.printout .pj-page{break-before:page;break-inside:auto;padding:7mm}.printout .pj-row{break-inside:avoid}.printout .pj-cover h1{font-size:40pt}.printout .pj-page h2{font-size:23pt}.printout .journal-day-photo img{height:62mm;max-height:none}.printout .pj-cover .journal-day-photo img{height:94mm}.printout .journal-day-photo{break-inside:avoid}.printout .pj-row h3{font-size:13pt}}
+
+.pj-demo-photo{height:clamp(130px,22vh,260px);background-image:var(--day-art);background-size:870% auto;background-position:49.5% var(--day-pos)}@media print{.printout .pj-demo-photo{height:62mm}}

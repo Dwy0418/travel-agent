@@ -281,7 +281,10 @@ function openMap(x=selected()){
 function journalPhoto(d){
  const pick=d.items.find(x=>x.type==='attraction'&&(x.photos||[]).some(u=>/^https:\/\//i.test(u)));
  const url=pick?.photos?.find(u=>/^https:\/\//i.test(u));
- return url?'<figure class="journal-day-photo"><img src="'+safe(url)+'" alt="'+safe(pick.name)+'" referrerpolicy="no-referrer"><figcaption>地点配图 · '+safe(pick.name)+'</figcaption></figure>':'<div class="journal-day-photo journal-empty"><span>DAY / FIELD NOTES</span><small>本日暂无地点实拍</small></div>'
+ if(url)return '<figure class="journal-day-photo"><img src="'+safe(url)+'" alt="'+safe(pick.name)+'" referrerpolicy="no-referrer" onerror="this.closest(\'figure\').classList.add(\'pj-missing\');this.remove()"><figcaption>地点配图 · '+safe(pick.name)+'</figcaption></figure>';
+ const art=d.items.find(x=>x.art!=null),k=idx();
+ if(plan.demo&&art&&k>=0&&k<=2){const pos=[38.7,53.3,68.9,83.9][art.art]||38.7;return '<figure class="journal-day-photo"><div class="pj-demo-photo" style="--day-art:var(--art'+(k+1)+');--day-pos:'+pos+'%"></div><figcaption>城市样册 · 氛围图（非地点实拍）</figcaption></figure>'}
+ return '<div class="journal-day-photo journal-empty"><span>DAY / FIELD NOTES</span><small>本日暂无地点实拍</small></div>'
 }
 function journalMarkup(){
  const t=total(plan),a=tripAudit(plan),sum=budgetSummary(plan,t),cover=plan.days.find(d=>d.items.some(x=>x.type==='attraction'&&(x.photos||[]).some(u=>/^https:\/\//i.test(u))))||plan.days[0];
