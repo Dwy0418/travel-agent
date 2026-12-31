@@ -299,18 +299,19 @@ def _section(pdf, kicker, title, subtitle=""):
     _rule(pdf)
 
 
-def _record(pdf, left, title, detail="", price=None, photo=None):
+def _record(pdf, left, title, detail="", price=None, photo=None, compact=False):
     """A split timeline / ledger row with measured wrapping and natural page breaks."""
     x=pdf.l_margin
     right=x+36
     width=pdf.epw-36
     pw=ph=0
+    photo_w,photo_h=(62,36) if compact else (68,52)
     if photo:
         with Image.open(io.BytesIO(photo[1])) as im:
             iw,ih=im.size
-        scale=min(68/iw,52/ih)
+        scale=min(photo_w/iw,photo_h/ih)
         pw,ph=iw*scale,ih*scale
-        width-=72
+        width-=photo_w+4
     pdf.set_font("noto",size=13)
     title_lines=pdf.multi_cell(width,6.7,_clean(title),dry_run=True,output="LINES")
     pdf.set_font("noto",size=9)
@@ -329,7 +330,7 @@ def _record(pdf, left, title, detail="", price=None, photo=None):
         _text(pdf,price,9,RUST if "待核实" in price else OLIVE,5.3,right,width)
     text_end=pdf.get_y()
     if photo:
-        pdf.image(io.BytesIO(photo[1]),x=pdf.w-pdf.r_margin-68+(68-pw)/2,y=y,w=pw,h=ph)
+        pdf.image(io.BytesIO(photo[1]),x=pdf.w-pdf.r_margin-photo_w+(photo_w-pw)/2,y=y,w=pw,h=ph)
     pdf.set_y(max(ly,text_end,y+ph)+3)
     _rule(pdf)
 
@@ -341,7 +342,7 @@ def _cover(pdf, result, v, feature):
     _text(pdf,f'{v["count"] or 1} 天 · 私人旅行杂志',21,RUST,10)
     _text(pdf, "  /  ".join(filter(None,(v["start"],str(v["people"])+" 人同行",v["pace"]))),10,MUTED,5.5)
     pdf.ln(6)
-    if feature: _photo_block(pdf,feature,height=110)
+    if feature: _photo_block(pdf,feature,height=135)
     _kicker(pdf,"THE JOURNEY")
     if v['issues'] or v['pending']: _text(pdf,'内部草稿 · 非成稿',11,RUST,6)
     if v["origin"]:
@@ -362,11 +363,14 @@ def _chapter(pdf, day, index, photos):
     items=day.get("items") or []
     choices=[(row,photos[(index-1,row)]) for row,it in enumerate(items) if (index-1,row) in photos]
     hero=min(choices,key=lambda x:(items[x[0]].get("type")!="attraction",x[0])) if choices else None
-    if hero and pdf.will_page_break(108):pdf.add_page()
+    # Each day opens its own spread; never orphan a new day under yesterday.
+    pdf.add_page()
     _section(pdf,f"DAY {index:02d}  /  THE ROUTE",
              journal.day_title(day),
              f'第 {index} 天 · {journal.text(day.get("date"),"日期待定")}'+(" · "+journal.weather(day) if journal.weather(day)!="天气待核实" else ""))
-    if hero:_photo_block(pdf,hero[1],height=64)
+    count=sum(not journal.accounting(it) for it in items)
+    hero_height=112 if count<=2 else 85 if count==3 else 52 if count==4 else 42
+    if hero:_photo_block(pdf,hero[1],height=hero_height)
     _kicker(pdf,"YOUR TIMELINE")
     for row,item in enumerate(day.get("items") or []):
         if journal.accounting(item):
@@ -378,7 +382,7 @@ def _chapter(pdf, day, index, photos):
         if mode and mode!="无需移动":
             detail=mode+(" · "+detail if detail else "")
         photo=None if hero and row==hero[0] else photos.get((index-1,row))
-        _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,photo=photo)
+        _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,photo=photo,compact=count>=4)
 
 
 def _lodging(pdf,v):
@@ -586,6 +590,7 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
     _cover(pdf,result,v,feature)
     for n,d in enumerate(v["days"]):
         _chapter(pdf,d,n+1,photos)
+    pdf.add_page()
     _lodging(pdf,v)
     _ledger(pdf,v)
     _guide(pdf,result,v)
