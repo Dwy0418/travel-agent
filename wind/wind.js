@@ -1,0 +1,556 @@
+'use strict';
+const $=q=>document.querySelector(q),root=$('#app'),sheet=$('#sheet'),live=location.protocol==='http:'&&location.host==='127.0.0.1:8516';
+const safe=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const paths={
+ back:'M20 12H4m7-7-7 7 7 7',next:'M4 12h16m-7-7 7 7-7 7',arrow:'M5 19 19 5M6 5h13v13',down:'m5 9 7 7 7-7',
+ mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3',sliders:'M3 7h9m5 0h4M3 17h4m5 0h9M17 7a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0M12 17a2.5 2.5 0 1 0-5 0 2.5 2.5 0 1 0 5 0',
+ compass:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-3 5-5 3 3-5z',search:'M18 10.5a7.5 7.5 0 1 0-15 0 7.5 7.5 0 1 0 15 0M16 16l6 6',close:'M5 5l14 14M19 5 5 19',check:'M3 12l6 6L21 5',clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',
+ book:'M12 6Q8 3 2 5v15q5-2 10 0 5-2 10 0V5q-6-2-10 1v14',hotel:'M2 4v16m0-5h20v5m0-5v-4q0-3-3-3h-8v7M9 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+ cost:'M3 7l15-4v4M4 7h17v13H4q-2 0-2-2V9q0-2 2-2zm17 5h-6v4h6m-4-2h.1',swap:'M3 7h18l-4-4M21 17H3l4 4',save:'M5 3h14v19l-7-5-7 5z',print:'M12 3v12m-5-5 5 5 5-5M3 15v6h18v-6',
+ point:'M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0M15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',fly:'M2 10 22 2l-8 20-3-9-9-3zM11 13 22 2',
+ lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3',person:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 21a9 8 0 0 1 18 0',food:'M5 3v6q0 2 3 2t3-2V3M8 3v18m11 0V3q-5 3-4 11h4',undo:'M3 10h12a6 6 0 0 1 0 12h-5M9 4l-6 6 6 6'};
+const icon=(id,n=20)=>'<svg aria-hidden="true" width="'+n+'" height="'+n+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[id]+'"/></svg>';
+const b=(a,label,cls='',title='')=>`<button type="button" data-a="${safe(a)}" class="${cls}" ${title?'aria-label="'+safe(title)+'" title="'+safe(title)+'"':''}>${label}</button>`;
+const ib=(a,id,title)=>b(a,icon(id),'ico',title);
+const logo=b('home','<svg viewBox="0 0 54 40" aria-hidden="true" fill="currentColor"><path d="M0 2 33 15 23 23zM26 23 40 7l13 2-6 3-5 12zM23 25l18 1L5 39zM9 10l11 5 1 5z"/></svg>随风','logo');
+const stamp=k=>`<svg class="stamp" viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="48" cy="48" r="45"/><circle cx="48" cy="48" r="41"/><path d="M18 61q8-6 15 0t15 0 15 0 15 0M22 68q6-5 13 0t13 0 13 0 13 0M44 16l4 4 4-4M21 34l6 3 4-4M65 30l4 4 7-4"/><path d="${['M45 54Q18 41 33 32Q46 21 61 31Q78 41 51 54zM47 54 36 31m13 23 10-24m-11 24V27','M32 55Q46 41 48 23Q50 41 64 55H54Q48 44 42 55zM37 47h22M42 37h12','M48 22v8m-17 8q9-2 17-9 8 7 17 9zM28 46l12-8h16l12 8zM25 54l13-8h20l13 8z','M22 55l16-20 7 9 10-16 21 27z'][k]||'M22 55l16-20 7 9 10-16 21 27z'}"/></svg>`;
+const cities=[
+ {name:'珠海',en:'ZHUHAI',title:'沿海骑行',country:'中国',blurb:'骑过海风，再去老街吃晚饭。',tag:'海边',alt:['海天公园','香山湖公园','景山公园'],tip:'海边路线留出避雨时间。出发前先看风力，再决定骑车还是乘车。',area:'香洲 · 情侣路沿线',stay:'想看海就选海滨一带，第二天逛老城也方便。',days:[
+ ['情侣路','野狸岛|日月贝|香洲渔港|城市阳台','09:00 10:30 12:00 15:30','骑行',8,'1.6 公里'],
+ ['老城慢游','圆明新园|白莲洞公园|夏湾美食街|拱北口岸','09:00 10:45 12:30 15:30']]},
+ {name:'巴黎',en:'PARIS',title:'左岸散步',country:'法国',blurb:'从街角的咖啡馆，走到塞纳河边。',tag:'人文',alt:['杜伊勒里花园','罗丹美术馆','橘园美术馆'],tip:'博物馆分时段入场，先确认预约时间。把沿河散步留作机动安排。',area:'巴黎第六区 · 圣日耳曼',stay:'左岸步行方便，先比较附近地铁站和酒店的距离。',days:[
+ ['塞纳河畔','夏约宫|埃菲尔铁塔|克莱尔街|战神广场','09:00 10:45 12:30 15:00'],
+ ['左岸','卢森堡公园|先贤祠|花神咖啡馆|奥赛博物馆','09:00 10:30 12:00 14:30','步行',10,'700 米'],
+ ['艺术漫游','卢浮宫|皇家宫殿花园|蒙托盖街|蓬皮杜中心外广场','09:00 11:30 12:30 15:30'],
+ ['蒙马特','圣心大教堂|小丘广场|阿贝斯街|爱墙','09:00 10:30 12:00 14:00']]},
+ {name:'京都',en:'KYOTO',title:'雨后漫游',country:'日本',blurb:'穿过木町小巷，听见檐下的雨声。',tag:'人文',alt:['高台寺','八坂神社','圆山公园'],tip:'东山有石阶和坡路，雨后建议穿防滑鞋。寺院与餐厅的开放时间请提前确认。',area:'四条河原町一带',stay:'晚餐与交通方便，怕吵可以优先看背街客房。',days:[
+ ['抵达京都','京都站|东本愿寺|京都拉面小路|京都塔','09:00 10:30 12:00 15:00'],
+ ['东山','清水寺|二年坂与三年坂|奥丹清水|祇园','09:00 10:45 12:00 14:00','步行',12,'800 米'],
+ ['岚山','竹林小径|天龙寺|岚山吉兆|渡月桥','08:30 10:00 12:30 15:00'],
+ ['宇治','宇治桥|平等院|中村藤吉本店|宇治川','09:00 10:00 12:00 14:00']]}];
+const kinds={food:'餐饮',restaurant:'餐饮',meal:'用餐',hotel:'住宿',accommodation:'住宿',transport:'交通',attraction:'景点',rest:'休息',shopping:'购物',other:'其他'};
+const modes={walking:'步行',driving:'驾车',transit:'公交',bicycle:'骑行',taxi:'打车',auto:'自动选择',flight:'飞机',train:'火车',high_speed:'高铁',self_drive:'自驾',coach:'长途汽车'};
+const money=n=>'¥'+Number(n).toLocaleString('zh-CN',{maximumFractionDigits:2});
+const pad=n=>String(n).padStart(2,'0'),iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()),dateAt=(s,n)=>{let d=new Date(s+'T12:00:00');d.setDate(d.getDate()+n);return iso(d)},tomorrow=()=>dateAt(iso(new Date),1),short=s=>s.slice(5).replace('-','.');
+const tm=s=>/^([01]\d|2[0-3]):[0-5]\d$/.test(s)?Number(s.slice(0,2))*60+Number(s.slice(3)):NaN,clock=m=>pad(Math.floor(m/60))+':'+pad(m%60);
+let timer;
+function say(msg){let el=$('#toast');el.textContent=msg;el.hidden=false;clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,3500)}
+function read(k,fallback){try{return JSON.parse(localStorage.getItem('wind4.'+k))??fallback}catch{return fallback}}
+function write(k,v){try{localStorage.setItem('wind4.'+k,JSON.stringify(v));return true}catch{say('浏览器空间不足或未开放存储，请导出行程。');return false}}
+const prefs=read('prefs',{}),saved=read('saved',[]),copy=v=>JSON.parse(JSON.stringify(v));
+let paused=read('paused',null);
+let form={idea:'',city:live?'':'珠海',origin:'',start_date:tomorrow(),days:2,people:2,rooms:1,budget:3000,transport_mode:'auto',multi:false,...prefs,...(paused?.form||{})};
+let page='home',cover=0,active=0,day=0,plan=null,choices=[],past=null,delay=30,query='',filter='全部',limit=12,job='',client='',turn=0,loading=false,prevIdea=form.idea;
+if(paused?.status==='进行中'){
+ paused.status='已暂停';write('paused',paused);
+ if(live&&paused.client)api('cancel',{client:paused.client}).catch(()=>{});
+}
+const cityIndex=n=>cities.findIndex(c=>c.name===String(n).replace(/市$/,'')),idx=()=>cityIndex(plan.city),D=()=>plan.days[day],items=()=>D().items,selected=()=>items()[active];
+function view(name,html){sheet.close();page=name;root.innerHTML=html;window.scrollTo(0,0)}
+function modal(title,body){sheet.innerHTML='<div class="between"><h2 id="sheetTitle">'+safe(title)+'</h2>'+ib('close','close','关闭')+'</div><div class="body">'+body+'</div>';if(!sheet.open)sheet.showModal();sheet.scrollTop=0}
+function nav(n){return '<header class="nav">'+logo+b('explore','探索目的地',n==='explore'?'current':'')+b('mine','我的行程',n==='mine'?'current':'')+b('prefs',icon('person')+'<span class="desktop">旅行偏好</span>','inline push','旅行偏好')+'</header>'}
+function book(k){const c=cities[k];return b('city:'+k,`<span class="photo"></span><span class="titleprint"><b>${c.name}</b><em>${c.en}</em></span><span class="number">No.0${k+1}</span>${stamp(k)}`,'book c'+k,'翻阅'+c.name+'样册')}
+function stack(){return [2,1,0].map(i=>book((cover+i)%3)).join('')}
+function pageNames(){return cities.map((c,k)=>b('cover:'+k,c.name,cover===k?'selected':'' )).join('')}
+function home(){
+ view('home',`<div class="home screen">${nav('home')}<section class="hero"><div class="compose"><div class="kicker inline">${icon('compass',28)} &nbsp; TRAVEL JOURNAL &nbsp; / &nbsp; 随风手册</div><h1>想去哪里，<br>透透气？<i></i></h1>
+ <div class="idea"><textarea rows="1" maxlength="500" aria-label="旅行想法" id="idea" placeholder="比如，两个人去珠海玩两天，想看海，别太赶。">${safe(form.idea)}</textarea>${ib('voice','mic','语音输入')}</div>
+ <div class="conditions" id="conditions">${conditions()}</div><div class="actions">${b('confirm',(live?'帮我安排':'预览行程')+icon('arrow',24),'cta')}${b('prefs',icon('sliders')+'旅行偏好','inline linkbtn')}</div>
+ <div class="samples">${live?'先确认安排，再生成行程':'样册体验 · 不查询实时价格'}${b('compareSample','试试三套方案')}${plan?b('trip','继续上次行程'):''}</div></div>
+ <section class="shelf" aria-label="精选旅行手册"><div class="stack">${stack()}</div><div class="row turn">${ib('prev','back','上一本')}<span id="count">${pageNames()}</span>${ib('next','next','下一本')}</div></section></section></div>`);
+ const input=$('#idea');input.oninput=()=>{if(form.idea!==input.value)form.fromRoute=false;form.idea=input.value;input.style.height='auto';input.style.height=Math.min(160,input.scrollHeight+1)+'px'};input.oninput();if(!input.value)input.style.height='';
+ input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();document.querySelector('[data-a=confirm]').click()}};
+}
+function conditions(){return [form.origin?form.origin+'出发':'仅市内',short(form.start_date)+' – '+short(dateAt(form.start_date,form.days-1)),money(form.budget)+' / '+form.people+'人'].map(t=>b('confirm',safe(t)+icon('down',15))).join('<i></i>')}
+async function api(op,data={}){
+ const response=await fetch('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+ if(!response.ok)throw Error('暂时连不上本机规划服务，请重新打开新版。');
+ let obj=await response.json();if(obj.error)throw Error(obj.error);return obj;
+}
+
+function field(name,label,value,type='text',attr=''){return `<label class="field">${label}<input name="${name}" type="${type}" value="${safe(value)}" ${attr}></label>`}
+function select(k,label,list){return '<label class="field">'+label+'<select name="'+k+'">'+list.map(v=>'<option value="'+safe(v)+'" '+(form[k]===v?'selected':'')+'>'+safe(modes[v]||v||'按这次需求')+'</option>').join('')+'</select></label>'}
+const prefOptions={companion:['同行人','','独自出行','情侣/夫妻','朋友结伴','带小孩','带老人','亲子家庭','公司团建','携带宠物','孕妇','需要无障碍设施'],pace:['旅行节奏','','适中','轻松慢游','多玩几处'],budget_style:['消费偏好','','省钱优先','均衡性价比','舒适优先','品质奢华'],hotel_style:['选住处','','交通方便','省钱实用','安静休息','品质酒店','特色民宿'],food_style:['选餐厅','','本地特色','清淡健康','省钱简餐','精致餐饮'],transport_priority:['市内出行','','少折腾','省钱优先','时间优先','舒适优先']};
+function prefsPanel(back=false){
+ modal('按你的习惯安排',`<form id="prefs"><div class="pair">${Object.entries(prefOptions).map(([key,[label,...vals]])=>select(key,label,vals)).join('')}</div>
+ ${field('dietary','饮食禁忌',form.dietary,'text','maxlength="80" placeholder="例如，海鲜过敏"')}
+ ${field('hotel_requirements','住宿要求',form.hotel_requirements,'text','maxlength="120" placeholder="例如，带电梯、双床房"')}
+ ${field('must_do','一定要安排',form.must_do,'text','maxlength="120" placeholder="例如，想在海边看日出"')}
+ <label class="check"><input type="checkbox" name="remember" ${Object.keys(prefs).length?'checked':''}>记在这个浏览器，下次沿用</label>
+ <button class="cta wide">应用偏好</button></form>`);
+ $('#prefs').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));let remember=d.remember;delete d.remember;Object.assign(form,d);for(let k in prefs)delete prefs[k];if(remember)Object.assign(prefs,d);write('prefs',prefs);sheet.close();if(back)confirmPlan();else say('已应用到这趟旅行')};
+}
+async function parse(){
+ if(prevIdea===form.idea)return;
+ let text=form.idea, found={};
+ if(live){found=await api('parse',{idea:text});if(form.idea!==text||page!=='home')return false}
+ let names=[...new Set([...cities.map(c=>c.name),...routes.map(r=>r.city)])].sort((a,b)=>text.lastIndexOf(b)-text.lastIndexOf(a));
+ if(!found.city)found.city=names.find(n=>text.includes(n)&&n!==String(found.origin||'').replace(/市$/,''))||'';
+ if(!live){
+  let num=s=>Number(s)||'零一二三四五六七八九十'.indexOf(s.replace('两','二'));
+  for(const [k,re] of [['days',/(\d+|[一二两三四五六七八九十])天/],['people',/(\d+|[一二两三四五六七八九十])个?人/],['budget',/预算\s*(\d+)/]]){let m=text.match(re);if(m)found[k]=num(m[1])}
+ }
+ for(const k of ['days','people','budget','origin','city','start_date'])if(found[k]||k==='city')form[k]=found[k];
+ form.destination_note=found.destination_note||'';
+ if(found.dietary)form.dietary=found.dietary;
+ if(found.per_person)form.budget=Math.round(found.per_person*form.people);
+ for(const k of Object.keys(prefOptions))if(found[k])form[k]=found[k];
+ if(found.city&&cityIndex(found.city)>=0)cover=cityIndex(found.city);
+ prevIdea=text;
+}
+function confirmPlan(){
+ modal(live?'确认这趟旅行':'试读城市样册',`<form id="confirm">
+ ${form.idea?'<label class="field">补充想法（以下方填写的条件为准）<textarea name="idea" rows="2" maxlength="500">'+safe(form.idea)+'</textarea></label>':''}
+ <div class="pair">${field('origin','出发地',form.origin,'text','placeholder="留空仅规划市内" maxlength="36"')}${field('city','目的地',form.city,'text','required maxlength="36" list="cities"')}
+ ${field('start_date','出发日期',form.start_date,'date','required min="'+iso(new Date)+'"')}${field('days','旅行天数',form.days,'number','min="1" max="10" required')}
+ ${field('people','出行人数',form.people,'number','min="1" max="50" required')}${field('rooms','房间数',form.rooms,'number','min="1" max="50" required')}
+ ${field('budget','总预算（元）',form.budget,'number','required min="1" max="100000000"')}${select('transport_mode','往返交通',['auto','high_speed','flight','train','coach','self_drive'])}</div>
+ ${form.destination_note?'<p class="hint small">'+safe(form.destination_note)+'</p>':''}
+ <datalist id="cities">${[...new Set([...cities.map(x=>x.name),...routes.map(r=>r.city)])].map(x=>'<option value="'+safe(x)+'"></option>').join('')}</datalist>
+ <div class="between">${b('moreprefs',icon('sliders')+' '+safe([form.companion,form.pace,form.budget_style].filter(Boolean).join(' · ')||'住宿、饮食和其他偏好'),'inline linkbtn')}<small id="per"></small></div>
+ <label class="check"><input type="checkbox" name="multi" ${form.multi?'checked':''}>比较三套方案 ${live?'<small>会增加模型和地图调用</small>':''}</label>
+ ${live?'':'<p class="hint small">离线样册提供珠海、巴黎和京都的示范路线。可改日期、天数、人数和预算，实际按偏好选店和查价需打开本机规划版。</p>'}
+ <button class="cta wide">${live?'开始规划':'打开样册'} ↗</button></form>`);
+ const f=$('#confirm');f.oninput=()=>{$('#per').textContent='人均 '+money(Math.round(f.budget.value/Math.max(1,f.people.value)))};f.oninput();
+ f.onsubmit=e=>{e.preventDefault();readFields();if(!form.city||form.rooms>form.people){f.elements[!form.city?'city':'rooms'].focus();$('#per').textContent=!form.city?'请填写目的地':'房间数不能多于人数';return}
+ if(!live){let k=cityIndex(form.city);if(k<0||form.days>cities[k].days.length){$('#per').textContent=k<0?'请选择珠海、巴黎或京都':'此样册最多 '+cities[k].days.length+' 天';return}sheet.close();examples(k,form.multi,true)}
+ else{sheet.close();generate()}};
+}
+function readFields(){const f=$('#confirm'),vals=Object.fromEntries(new FormData(f));if(vals.idea&&form.city&&form.city.replace(/市$/,'')!==vals.city.trim().replace(/市$/,'')&&vals.idea===form.idea&&form.fromRoute)vals.idea='';for(let k of ['days','people','rooms','budget'])vals[k]=Number(vals[k]);Object.assign(form,vals,{city:vals.city.trim(),origin:vals.origin.trim(),multi:!!vals.multi});prevIdea=form.idea;if($('#idea'))$('#idea').value=form.idea;if($('#conditions'))$('#conditions').innerHTML=conditions()}
+function voice(){
+ const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!Rec)return say('浏览器不支持语音输入，可以使用键盘听写。');
+ const r=new Rec();r.lang='zh-CN';r.onresult=e=>{form.idea=e.results[0][0].transcript;form.fromRoute=false;home();say('已填入，请核对地名和日期')};
+ r.onerror=()=>say('没有听清，请检查麦克风权限或改用文字。');r.start();say('正在听，说说你的旅行想法…')
+}
+function explore(reset=false){
+ if(reset){query='';filter='全部';limit=12}
+ view('explore',`<div class="screen">${nav('explore')}<section class="wrap"><div class="between"><div><div class="kicker">THE COLLECTION &nbsp; / &nbsp; 目的地</div><h1>这次，想怎么过？</h1></div><label class="search">${icon('search')}<input id="search" type="search" placeholder="搜城市、景点或玩法" value="${safe(query)}"></label></div><div class="filters" id="filters"></div><div id="results"></div></section></div>`);$('#search').oninput=e=>{query=e.target.value.trim();limit=12;discover()};discover()
+}
+function discover(){
+ const filters={'全部':/./,'去看海':/看海|海边|沙滩|海岸|沿海|滨海|海岛|海滨|海湾/,'逛老街':/古|街|历史|人文|老城|文化/,'吃当地':/美食|餐|小吃|早茶/,'带家人':/亲子|小孩|老人|家庭/,'慢慢走':/慢|少走|休闲|轻松/};
+ $('#filters').innerHTML=Object.keys(filters).map(k=>b('filter:'+k,k,'chip '+(k===filter?'on':''))).join('');
+ function match(t){return t.toLowerCase().includes(query.toLowerCase())&&filters[filter].test(t)}
+ const picked=cities.map((c,k)=>match([c.name,c.en,c.title,c.country,c.blurb,c.tag,c.days.map(a=>a[1])].join(' '))?`<article>${book(k)}<h3>${c.name} · ${c.days.length} 日</h3><small>${c.blurb}</small></article>`:'').join('');
+ const list=routes.map((r,i)=>({...r,i})).filter(r=>match([r.city,r.title,r.desc,r.tags,r.stops,r.request].join(' ')));
+ $('#results').innerHTML=(picked?'<div class="library">'+picked+'</div>':'')+`<div class="rule between"><h2>旅行路线</h2><small>${list.length} 条</small></div><div class="routes">${list.slice(0,limit).map(r=>b('route:'+r.i,`<span>${safe(r.city)}<br><small>${r.days} 天</small></span><span><b>${safe(r.title)}</b><small>${safe(r.desc)}</small></span>${icon('arrow')}`,'route')).join('')}</div>`+(list.length>limit?b('more','再看 12 条 ↓','plain wide'):'')+(!list.length?'<div class="rule">暂时没有匹配的路线。'+b('custom',live?'为我定制 ↗':'查看全部路线 →','red linkbtn')+'</div>':'')
+}
+function details(v){
+ const magazine=typeof v==='number',k=magazine?v:cityIndex(v.city),c=cities[k],name=magazine?c.name:v.city;
+ const title=magazine?c.title:v.title,stops=magazine?c.days.map(t=>[t[0],t[1].split('|').join(' → ')]):[['沿途看点',v.stops.join(' → ')||v.desc],['适合的玩法',[v.tags].flat().join(' · ')||v.request]];
+ view('details',`<section class="detail screen">${poster(k,name,title,v.photo)}<div class="paper"><div class="between bar">${b('explore',icon('back')+'目的地','inline')}${b('mine','我的行程','linkbtn')}</div><div class="head"><div class="kicker">${safe(name)} &nbsp; / &nbsp; ${magazine?'城市样册':'路线灵感'} &nbsp; · &nbsp; ${magazine?c.days.length:v.days} 天</div><h1>${safe(title)}</h1><p>${safe(magazine?c.blurb:v.desc)}</p></div><div class="line"></div>${stops.map(([heading,line],i)=>`<div class="rule"><h3>${magazine?'<span class="red">'+pad(i+1)+'</span>　':''}${safe(heading)}</h3><p class="muted">${safe(line)}</p></div>`).join('')}
+ ${magazine?'<div class="hint">'+c.tip+'</div>':''}<div class="actions" style="margin-top:30px">${magazine?b('sample:'+k,'翻开样册 '+icon('arrow'),'cta')+b('three:'+k,'比较三条路线','plain'):''}${b('use',live?'用这条路线规划':'带回首页修改',magazine?'linkbtn':'cta')}</div></div></section>`);
+ $('[data-a=use]').onclick=()=>{form.city=name;form.fromRoute=true;form.days=magazine?c.days.length:v.days;form.idea=magazine?'去'+name+'，'+title+'。想去'+c.days.map(d=>d[1].split('|')[0]).join('、')+'。':'去'+name+'，'+v.request+'。'+v.desc;prevIdea=form.idea;cover=k<0?cover:k;home();if(live)confirmPlan()}
+}
+function poster(k,name,title,photo){const c=cities[k];const image=live&&!c&&(photo||routes.find(r=>r.photo&&r.city===String(name).replace(/市$/,''))?.photo);return `<aside class="poster c${k} ${c?'':'unknown'}"><span class="photo">${image?'<img alt="" src="/cover/'+safe(image)+'">':''}</span><div>${logo}</div><div class="between"><div><h2>${safe(title?.startsWith(name)?title:(name+(title?'，'+title:'')))}</h2><span class="roman">${c?.en||'TRAVEL JOURNAL'} &nbsp; / &nbsp; ${c?'NO.0'+(k+1):'随风'}</span></div>${stamp(k)}</div></aside>`}
+
+function example(k,style,use){
+ const c=cities[k],start=use?form.start_date:tomorrow();
+ const days=c.days.slice(0,use?form.days:c.days.length).map(([title,names,times,mode,minutes,dist],di)=>{
+  let rows=names.split('|').map((name,i)=>{
+   let start=times.split(' ')[i],end=clock(tm(start)+[60,45,60,85][i]);
+   return {name,start,end,type:i===2?'food':'attraction',note:i===2?'样册中的用餐区域仅作示意，尚未选定真实餐厅。':'',done:!use&&!!minutes&&i===0&&style!==2,locked:i===2,route:minutes&&i===1?{mode,minutes,dist}:{},art:minutes?i:null};
+  });
+  if(style===1){rows[3].name=c.alt[di%c.alt.length];rows[3].art=null}
+  if(style===2)rows.splice(1,1);
+  return {title,items:rows,date:dateAt(start,di),note:''}
+ });
+ return {city:c.name,start,days,people:use?form.people:2,budget:use?form.budget:null,origin:use?form.origin:'',label:['经典稳妥','深度小众','省时省力'][style],demo:true,source:'城市样册',tips:[c.tip],issues:[],abroad:k!==0};
+}
+function examples(k,multi,use=false){
+ compareDiff=false;
+ choices=(multi?[0,1,2]:[0]).map(i=>example(k,i,use));if(multi)compare();else enter(choices[0],!use&&k>0?1:0);
+}
+function price(x){
+ const v=Number(x.cost),basis=x.cost_basis||'';
+ if(/票价未核实|价格未核实|价格未知/.test(x.note||"")&&!x.manualCost||x.price_pending||/unknown|未核实|待核实/.test(basis)||x.cost==null||!isFinite(v)||v<0)return ['待核实',null];
+ if(v===0)return /free|免费/.test(basis)||/免费/.test(x.note||'')?['免费',0]:['待核实',null];
+ return [basis==='confirmed'?(x.price_source==='手动填写'?'手动填写':'来源价格'):'估算',v]
+}
+function total(p){
+ let all=p.days.flatMap(d=>[...d.items,...(d.extra||[])]),unknown=0,estimate=0,known=0;
+ for(let x of all){let [label,v]=price(x);if(v===null)unknown++;else if(label==='估算')estimate+=v;else known+=v}
+ return {unknown,known,estimate,sum:known+estimate,all}
+}
+function budgetSummary(p,t=total(p)){
+ const a=tripAudit(p);
+ const missing=[];
+ if(a.lodging.some(v=>!v.items.length))missing.push('住宿');
+ if(a.dining.some(v=>!v.items.length)||p.issues?.some(s=>/缺少午餐|缺少晚餐|没有任何餐饮/.test(s)))missing.push('餐食');
+ if(p.origin&&p.origin!==p.city&&a.unresolved.some(s=>/^(去程|返程)交通尚未列明/.test(s)))missing.push('往返交通');
+ for(const {x} of a.unknown){
+  const label=x.long_haul?'往返交通':({hotel:'住宿',accommodation:'住宿',food:'餐食',meal:'餐食',restaurant:'餐食',attraction:'门票',transport:'市内交通'})[x.type]||'其他费用';
+  if(!missing.includes(label))missing.push(label);
+ }
+ const partial=missing.length>0;
+ const description=partial?'全程费用待核实 · 缺 '+missing.join('、'):'全程预计费用';
+ const amount=t.all.length===t.unknown?'暂无可计入金额':(partial?'已计入部分 ':'')+money(t.sum);
+ return {partial,description,amount};
+}
+let compareDiff=false;
+function compare(){
+ const descriptions={'经典稳妥':'优先保留招牌景点','深度小众':'换个角度逛本地街区','省时省力':'减少赶路，留点空闲'};
+ const p0=choices[0],groups=choices.map(p=>new Set(p.days.flatMap(d=>d.items.map(x=>x.name))));
+ const common=name=>groups.every(group=>group.has(name));
+ function line(d,n){
+  const stops=d.items.filter(x=>!compareDiff||!common(x.name));
+  const parts=stops.map(x=>common(x.name)?safe(x.name):'<mark>'+safe(x.name)+'</mark>');
+  return '<div class="routepoint"><span class="red">DAY '+pad(n+1)+'</span><br>'+(parts.join(compareDiff?' · ':' → ')||'<small>这天的站点其他方案也有</small>')+'</div>'
+ }
+ function option(p,i){
+  const t=total(p),visits=t.all.filter(x=>x.type==='attraction').length,meals=t.all.filter(x=>['food','restaurant','meal'].includes(x.type)).length;
+  const summary=budgetSummary(p,t),subtotal=summary.description+' · '+summary.amount;
+  const cost=p.demo?'':'<div class="small">'+subtotal+' · '+t.unknown+' 项待核实'+(p.budget&&t.sum>p.budget?' · 已超预算':'')+'</div>';
+  return '<article class="option"><span class="kicker">PLAN &nbsp; '+pad(i+1)+'</span><h2>'+safe(p.label)+'</h2><span>'+safe(descriptions[p.label]||'按本次需求安排')+'</span><strong>'+visits+' 处游览 · '+meals+' 次用餐</strong>'+cost+p.days.map(line).join('')+b('pick:'+i,'用这套 '+icon('arrow'),'cta')+'</article>'
+ }
+ view('compare','<div class="screen">'+nav('')+'<section class="wrap"><div class="kicker">ROUTE SELECTION &nbsp; / &nbsp; '+safe(p0.city)+'</div><h1>哪一种节奏更适合你？</h1><div class="between compareinfo"><p>'+p0.days.length+' 天 · '+safe(p0.people)+' 人 · '+(p0.demo?'示例路线，未核价':'已生成 '+choices.length+' 套，小计含估算，待核实项另计')+'</p>'+b('diff',compareDiff?'显示完整路线':'只看不同地点','chip '+(compareDiff?'on':''))+'</div><div class="compare">'+choices.map(option).join('')+'</div></section></div>')
+}
+function enter(p,n=0){
+ if(!p?.days?.length){say('这份行程里还没有日程。');return}
+ plan=copy(p);day=n;past=null;plan.id ||= crypto.randomUUID?.()||String(Date.now());plan.days.forEach((d,i)=>{if(!d.date)d.date=dateAt(plan.start,i);d.items.forEach(x=>{x.route ||= {}})});
+ if(choices.includes(p))p.id=plan.id;
+ active=firstStop();if(!plan.demo&&!plan.fromArchive)save(false);trip()
+}
+function firstStop(){let i=items().findIndex(x=>!x.done);return i<0?Math.max(0,items().length-1):i}
+function imageOf(x,k=idx()){
+ const y=[[38.7,53.3,68.9,83.9],[38.7,53.3,68.9,83.9],[38.7,53.3,68.9,83.9]];
+ if(x.art!=null&&y[k])return '<span class="thumb" aria-hidden="true" style="--y:'+y[k][x.art]+'%"></span>';
+ if(x.type==='attraction'&&plan.demo&&k>=0)return '<span class="thumb wiki-photo" data-name="'+safe(x.name)+'" title="城市氛围图，非该景点实拍" style="--y:'+y[k][items().indexOf(x)%4]+'%"><small>城市图</small></span>';
+ const cityPhoto=routes.find(r=>r.city===String(plan.city).replace(/市$/,'')&&r.photo)?.photo;
+ return '<span class="symbol wiki-photo" data-name="'+safe(x.name)+'" title="'+(cityPhoto?'城市氛围图，非该景点实拍':'暂无实景照片')+'">'+(cityPhoto?'<img src="/cover/'+safe(cityPhoto)+'" alt="城市氛围图"><small>城市图</small>':'<span class="photo fallback-cover"></span><small>旅行配图</small>')+'</span>'
+}
+const photos=new Map();
+async function fillPhotos(){
+ for(const tile of document.querySelectorAll('.wiki-photo')){
+  const name=tile.dataset.name;
+  const item=items().find(x=>x.name===name);
+  const sources=(item?.photos||[]).filter(url=>/^https:\/\//i.test(url));
+  if(sources.length){
+   const img=new Image();
+   img.onload=()=>{tile.replaceChildren(img);tile.title=name+' · 地点配图'};
+   img.onerror=()=>{if(sources.length)img.src=sources.shift()};
+   img.alt=name;img.referrerPolicy='no-referrer';img.src=sources.shift();continue
+  }
+  if(!name||item?.type!=='attraction')continue;
+  if(!photos.has(name)){
+   const url='https://zh.wikipedia.org/w/api.php?'+new URLSearchParams({action:'query',format:'json',formatversion:'2',prop:'pageimages',pithumbsize:'320',redirects:'1',titles:name,origin:'*'});
+   photos.set(name,fetch(url).then(r=>r.ok?r.json():null).then(data=>{
+    const page=data?.query?.pages?.[0];
+    return page&&!page.missing&&page.thumbnail?.source&&page.title===name?{src:page.thumbnail.source}:null
+   }).catch(()=>null));
+  }
+  photos.get(name).then(photo=>{
+   if(!photo||!tile.isConnected||tile.dataset.name!==name)return;
+   const image=document.createElement('img');
+   image.src=photo.src;image.alt=name+'的维基百科配图';image.loading='lazy';
+   image.referrerPolicy='no-referrer';image.onerror=()=>image.remove();
+   tile.replaceChildren(image);tile.title='图片来源：维基百科 · '+name;
+  })
+ }
+}
+function routeText(x){
+ let r=x.route||{};return r.summary||[modes[r.mode]||r.mode||'',r.minutes?r.minutes+' 分钟':'',r.dist|| (r.distance_m?Math.round(r.distance_m)+' 米':'')].filter(Boolean).join(' · ')
+}
+const hasCoord=x=>x&&x.lat!=null&&x.lng!=null&&x.lat!==''&&x.lng!==''&&Number.isFinite(Number(x.lat))&&Number.isFinite(Number(x.lng))&&Math.abs(Number(x.lat))<=90&&Math.abs(Number(x.lng))<=180;
+function mapURL(x){
+ const q=encodeURIComponent(plan.city+' '+x.name+' '+(x.address||''));
+ if(!plan.abroad)return 'https://www.amap.com/search?query='+q;
+ return 'https://www.google.com/maps/search/?api=1&query='+(hasCoord(x)?x.lat+','+x.lng:q)
+}
+let mapTarget=null;
+function openMap(x=selected()){
+ if(!x)return;
+ mapTarget=x;
+ const q=encodeURIComponent(plan.city+' '+x.name+' '+(x.address||''));
+ const providers=[
+  
+  ['百度地图','https://map.baidu.com/search/'+q],
+  ['高德地图','https://www.amap.com/search?query='+q],
+  ['Google 地图',hasCoord(x)?'https://www.google.com/maps/search/?api=1&query='+x.lat+','+x.lng:'https://www.google.com/maps/search/?api=1&query='+q]
+ ];
+ const nearby=(plan.days.flatMap(d=>d.items)).filter(v=>hasCoord(v)&&hasCoord(x)&&Math.abs(v.lat-x.lat)<0.3&&Math.abs(v.lng-x.lng)<0.3);
+ const markers=nearby.filter(v=>v!==x);
+ const radius=Math.max(0.006,...markers.map(v=>Math.max(Math.abs(v.lng-x.lng),Math.abs(v.lat-x.lat))));
+ const sketch=hasCoord(x)?'<div class="place-sketch" aria-label="附近行程站点相对位置">'+markers.map(v=>'<i style="left:'+(50+42*(v.lng-x.lng)/radius)+'%;top:'+(50-42*(v.lat-x.lat)/radius)+'%" title="'+safe(v.name)+'"></i>').join('')+'<b>📍 '+safe(x.name)+'</b></div><small>行程站点位置示意 · 北向上</small>':'';
+ const embed=hasCoord(x)&&plan.abroad?'<iframe class="place-map" title="地点地图" src="https://www.openstreetmap.org/export/embed.html?bbox='+[+x.lng-.012,+x.lat-.008,+x.lng+.012,+x.lat+.008].join(',')+'&amp;layer=mapnik&amp;marker='+x.lat+','+x.lng+'"></iframe>':'';
+ modal('查看「'+x.name+'」的位置',sketch+embed+'<p>'+safe(x.address||plan.city+' · '+x.name)+'</p>'+
+ '<div class="mapchoices">'+providers.map(([name,url])=>'<a class="plain" target="_blank" rel="noopener noreferrer" href="'+safe(url)+'">'+safe(name)+' ↗</a>').join('')+'</div>'+
+ b('copyPlace','复制地点名称','plain wide'))
+}
+function trip(){
+ const k=idx(),c=cities[k],d=D(),x=selected(),rt=x?.route||{},sample=!!plan.demo;
+ const navbox=x?`<div><div class="kicker inline">${icon('fly',19)} ${x.done?'已去过':active===firstStop()?'下一站':'选中站点'} &nbsp; / &nbsp; ${safe(x.start)}</div>
+ <h2>${safe(x.name)}</h2>${rt.minutes?'<span class="duration">'+safe(rt.minutes)+'<span>分钟</span></span> ':''}
+ <div class="guide">${safe([modes[rt.mode]||rt.mode,rt.dist||(rt.distance_m?Math.round(rt.distance_m)+' 米':''),!rt.minutes&&!x.done?'到达时间待核实':''].filter(Boolean).join(' · '))}</div></div>
+ ${sample&&x.art===1?'<div class="mapart"><small>路线示意</small></div>':'<div class="onroute"><small>'+safe(rt.from||'目的地')+'</small><b>'+safe(x.address||plan.city+' · '+x.name)+'</b><small>'+safe(rt.summary||rt.provider||(sample?'样册示意':'请在地图中确认路线'))+'</small></div>'}
+ <div class="nextactions">${b('map','打开地图 '+icon('arrow'),'cta wide')}${b('adjust','晚点了','mobile plain')}</div>`:'<p>当天暂无站点，试试其他日期。</p>';
+ view('trip',`<section class="journey screen c${k}">${poster(k,plan.city,sample?c.title:'')}
+ <section class="agenda"><div class="bar between">${b(choices.length>1?'compare':'mine',icon('back')+(choices.length>1?'方案对比':'我的行程'),'inline')}<div class="row">${ib('save','save','存到我的行程')}${ib('export','print','导出与分享')}</div></div>
+ <div class="days">${plan.days.map((z,i)=>b('day:'+i,safe(short(z.date)),day===i?'on':'')).join('')}</div>
+ <div class="summary"><h1>第${'一二三四五六七八九十'[day]||day+1}天 · ${safe(d.title||plan.city)}</h1>
+ <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${items().length} 站 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${b('prep','查看行前总览 →','red')} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
+ <div class="stops">${items().map((it,i)=>b('stop:'+i,`<time>${safe(it.start||'—')}</time><span class="dot"><i>${it.done?icon('check',14):''}</i></span>${imageOf(it)}<span class="legend"><b>${safe(it.name)} ${isFixed(it)?icon('lock',14):''}</b><small>${it.done?'已完成':i===active?'查看详情 ↗':safe(kinds[it.type]||'行程')}</small></span>`,'stop '+(i===active?'active ':'')+(it.done?'done':''))).join('')}</div>
+ <div class="bottom">${b('adjust',icon('clock')+'调整时间','inline')}${b('swap',icon('swap')+'换一站','inline')}${past?ib('undo','undo','撤销上次修改'):''}</div></section>
+ <aside class="next">${navbox}<div class="tools">${b('trip',icon('clock',27)+'行程','mobile')}${['hotel','food','cost','prep'].map((a,i)=>b(a,icon(['hotel','food','cost','book'][i],27)+['住宿','餐食','费用','准备'][i])).join('')}</div></aside></section>`);
+ const tabs=$('.days');if(tabs.querySelector('.on'))tabs.scrollLeft=Math.max(0,tabs.querySelector('.on').offsetLeft-tabs.offsetLeft-tabs.clientWidth/2+38)
+ fillPhotos()
+}
+function isFixed(x){return x.locked||x.reserved||x.type==='transport'}
+function priceText(x){let [label,v]=price(x);return (v!=null&&v>0?money(v)+' · ':'')+label}
+function external(s,label){try{let u=new URL(s);return ['http:','https:'].includes(u.protocol)?`<a target="_blank" rel="noopener noreferrer" href="${safe(u.href)}">${label} ↗</a>`:''}catch{return ''}}
+function stop(i){
+ active=i;let x=selected();trip();modal(x.name,`<div class="between"><b>${safe(x.start)}${x.end?' – '+safe(x.end):''} · ${kinds[x.type]||'行程'}</b><span>${priceText(x)}</span></div>
+ ${[x.address,x.open_time,routeText(x),x.note,x.price_source].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
+ <div class="actions">${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
+ <div class="actions rule">${b('done',icon('check')+(x.done?'标为未去':'标为已去'),'inline')}${x.type==='transport'?'<small>固定车次</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
+ <div class="actions" style="margin-top:20px">${b('swap','换一站','plain')}${b('map','在地图中查看 ↗','cta')}</div>`)
+}
+function save(notify=true){
+ let list=[copy(plan),...saved.filter(x=>x.id!==plan.id)].slice(0,20);
+ if(write('saved',list)){saved.splice(0,saved.length,...list);if(notify)say('已存至这个浏览器的「我的行程」')}
+}
+function snapshot(){past=copy(plan)}
+function commit(msg){const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);if(saved.some(p=>p.id===plan.id))save(false);trip();say(msg)}
+function costs(){
+ const t=total(plan),limit=plan.budget,summary=budgetSummary(plan,t);
+ modal('费用手册',`<small>${safe(plan.people)} 人 · 人民币</small><h3>${safe(summary.description)}</h3><div class="between"><span class="cost">${safe(summary.amount)}</span><span>${limit?'预算 '+money(limit):'未设预算'}</span></div>
+ ${limit&&!summary.partial?'<div class="meter"><span style="width:'+Math.min(t.sum/limit*100,100)+'%"></span></div>':''}
+ <p>来源价格与手动填写 ${money(t.known)}　估算 ${money(t.estimate)}</p>
+ ${limit&&t.sum>limit?'<b class="red">当前明细超出预算 '+money(t.sum-limit)+'</b>':''}
+ <div class="hint">${t.unknown} 项待核实，不计入小计。${!t.all.some(x=>['hotel','accommodation'].includes(x.type))&&plan.days.length>1?'未含住宿。':''}${!t.all.some(x=>x.type==='transport')?'未单列交通费用。':''}点击条目可填写整组花费。</div>
+ ${plan.days.map((d,n)=>'<h3>第 '+(n+1)+' 天</h3>'+[...d.items,...(d.extra||[])].map((x,i)=>b('amount:'+n+','+i,'<span>'+safe(x.name)+'</span><span class="red">'+priceText(x)+' ↗</span>','wide between rule')).join('')).join('')}${b('add','＋ 添加开支','wide plain')}`)
+}
+function amount(key){
+ let [n,i]=key?key.split(',').map(Number):[day,active],x=[...plan.days[n].items,...(plan.days[n].extra||[])][i];
+ modal(x.name+' · 整组费用',`<form id="price">${field('value','人民币金额，留空恢复原值',x.manualCost?x.cost:'','number','step=".01" min="0" max="10000000" placeholder="0 表示免费"')}<button class="cta wide">保存</button></form>${i>=plan.days[n].items.length?b('deleteCost:'+n+','+(i-plan.days[n].items.length),'移除此笔开支','plain wide'):''}`);
+ $('#price').onsubmit=e=>{e.preventDefault();let v=e.target.elements.value.value;snapshot();
+ if(v!==''){if(!x.manualCost)x.manualCost={cost:x.cost??null,cost_basis:x.cost_basis||'',price_pending:!!x.price_pending,price_source:x.price_source||''};Object.assign(x,{cost:+v,cost_basis:+v?'confirmed':'free',price_pending:false,price_source:'手动填写'})}
+ else if(x.manualCost){Object.assign(x,x.manualCost);delete x.manualCost}commit('费用已更新');costs()}
+}
+
+function projection(){
+ const rows=copy(items()),changed=new Set();
+ let extra=delay,failure='',notes=[],adjusted=[];
+ for(let i=active;i<rows.length&&extra>0;i++){
+  const x=rows[i],z=rows[i+1],a=tm(x.start),end=tm(x.end);
+  if(isFixed(x)||x.done){failure='「'+x.name+'」时间固定，不能顺延。请选另一站或减少晚到时长。';break}
+  if(!isFinite(a)||!isFinite(end)||end<=a){failure='「'+x.name+'」的起止时间不完整，无法安全顺延。';break}
+  const start=a+extra;let finish=end+extra;
+  if(z){
+   let travel=Number(z.route?.minutes||z.route_minutes||0);
+   if(!travel){travel=plan.demo?15:Math.max(0,tm(z.start)-end);notes.push(plan.demo?'样册的未查询路段按 15 分钟预留。':'未查到的路段保留原有间隔，实际用时待确认。')}
+   const deadline=tm(z.start)-travel;
+   if(!isFinite(deadline)){failure='下一站缺少时间，无法计算间隔。';break}
+   if(finish>deadline&&(isFixed(z)||z.done)){
+    if(deadline-start<Math.min(20,end-a)){failure='会赶不上「'+z.name+'」。原安排已保留，可以减少晚到时长，或跳过未锁定的景点。';break}
+    finish=deadline;adjusted.push(x.name+'缩短 '+(end-a-(finish-start))+' 分钟')
+   }
+   extra=Math.max(0,finish-deadline)
+  }
+  if(finish>=1440){failure='顺延后会跨天，请调整当天安排。';break}
+  x.start=clock(start);x.end=clock(finish);changed.add(i);
+ }
+ return {rows,changed,failure,notes:[...new Set(notes)],adjusted}
+}
+function adjust(){
+ let k=idx(),p=projection();
+ view('delay',`<div class="detail screen c${k}">${poster(k,plan.city,plan.demo?cities[k].title:'')}<div class="paper">
+ <div class="bar between">${b('trip',icon('back')+'返回行程','inline')}${ib('trip','close','关闭')}</div>
+ <div class="head"><div class="kicker">${safe(D().date)} / 第 ${day+1} 天</div><h1>${p.failure?'这次需要换个安排':'从这一站晚到 '+delay+' 分钟'}</h1>
+ <p>${safe(p.failure||p.adjusted.join('，')||'保留原来的游玩时长，只顺延受影响的站点。')}</p></div>
+ <div class="days">${[15,30,60].map(v=>b('delay:'+v,'晚 '+v+' 分钟',v===delay?'on':'')).join('')}</div>
+ <div class="delayrow small"><span>地点</span><span>原计划</span><span>调整后</span><span>变化</span></div>
+ ${items().map((x,i)=>{const changed=!p.failure&&p.changed.has(i);return '<div class="delayrow '+(changed?'changed':'')+'"><b>'+safe(x.name)+'</b><span>'+safe(x.start)+'</span><mark>'+safe(changed?p.rows[i].start:x.start)+'</mark><span>'+(changed?'+'+(tm(p.rows[i].start)-tm(x.start))+' 分钟':x.done?'已完成':isFixed(x)?'已锁定':'不变')+'</span></div>'}).join('')}
+ <p class="small rule">${safe(p.notes.join(''))}时间调整不重新核价，营业和预约时段需复核。</p>
+ <div class="actions rule">${b('trip','保留原计划','plain')}${p.failure?(canSkip()?b('skip','跳过当前站 →','cta'):''):b('apply','采用调整 '+icon('check'),'cta')}</div></div></div>`)
+}
+function canSkip(){
+ const x=selected(),z=items()[active+1];
+ return x&&x.type==='attraction'&&!isFixed(x)&&!x.done&&z&&!z.done;
+}
+function skipPreview(){
+ if(!canSkip())return;
+ const x=selected(),z=items()[active+1],minutes=tm(z.start)-tm(x.start)-delay;
+ const gap=minutes>0?'从预计晚到的时间算起，距下一站还有 '+minutes+' 分钟。':'下一站的时间可能已到，请先核实预约。';
+ const fee=price(x)[1]>0?'<label class="check"><input id="carry" type="checkbox" checked>保留这笔 '+money(x.cost)+' 的费用（如有退款可取消）</label>':'';
+ modal('跳过「'+x.name+'」？','<p>下一站 · '+safe(z.start)+' '+safe(z.name)+'</p><p class="hint">'+gap+'不会改动后面的时间。路程有变化，请在地图中确认能否赶到。</p>'+fee+'<div class="actions rule">'+b('close','先不改','plain')+b('skipOK','跳过并查看下一站','cta')+'</div>')
+}
+function forgetRoute(x){
+ if(!x)return;
+ x.route={};delete x.route_minutes;
+ if(x.art===1)x.art=null;
+}
+function skipConfirmed(){
+ if(!canSkip())return;
+ snapshot();
+ const [removed]=items().splice(active,1);
+ if($('#carry')?.checked){
+  D().extra ||= [];
+  D().extra.push({...removed,name:removed.name+'（已跳过）',type:'other',route:{},needs_booking:false})
+ }
+ forgetRoute(selected());
+ plan.issues=[...new Set([...(plan.issues||[]),'第 '+(day+1)+' 天跳过了「'+removed.name+'」，到「'+selected().name+'」的路程请重新核对。'])];
+ commit('已跳过，后续时间不变。可撤销。')
+}
+function swap(){
+ const x=selected();if(!x||isFixed(x)||x.done){modal('这站已固定','<p>请先从时间轴选择未完成、未锁定的站点。车次和预约不能直接替换。</p>'+b('trip','返回行程','cta wide'));return}
+ const variants=plan.days.flatMap(d=>d.items.map(a=>a.name)),picks=[...new Set(plan.demo&&x.type==='attraction'?cities[idx()].alt:choices.filter(p=>p.id!==plan.id&&p.city===plan.city).flatMap(p=>p.days[day]?.items.filter(y=>y.type===x.type).map(y=>y.name)||[]))].filter(n=>!variants.includes(n)).slice(0,5);
+ modal('换掉「'+x.name+'」',`<p>保留 ${safe(x.start)} – ${safe(x.end)} 的时间。换站后需要重新确认票价、营业时间和前后路程。</p>
+ <form id="replace">${field('place','替换地点','','text','maxlength="80" required placeholder="输入同城的具体地点"')}${picks.map((n,i)=>b('alt:'+i,safe(n),'chip')).join(' ')}
+ <p class="small" id="problem"></p><div class="line"></div><button class="cta wide">替换这一站</button></form>`);
+ sheet.querySelectorAll('[data-a^="alt:"]').forEach((bt,i)=>bt.onclick=()=>{$('#replace').place.value=picks[i]});
+ $('#replace').onsubmit=e=>{e.preventDefault();let name=e.target.place.value.trim();if(!name||variants.includes(name)){$('#problem').textContent='请填入还没安排过的地点。';return}
+ snapshot();items()[active]={name,type:x.type,start:x.start,end:x.end,route:{},note:'手动替换，位置和价格待核实。',cost_basis:'unknown'};const after=items()[active+1];forgetRoute(after);
+ plan.issues=Array.from(new Set([...(plan.issues||[]),'第 '+(day+1)+' 天有手动换站，前后交通、餐饮和票价需复核。']));commit('已换站，可用撤销恢复')}
+}
+function hotel(){
+ const list=total(plan).all.filter(x=>x.type==='hotel'||x.type==='accommodation'),c=cities[idx()];
+ modal('住在哪里',`<p>${plan.days.length} 天 · ${Math.max(0,plan.days.length-1)} 晚</p>${list.map(x=>`<div class="rule"><h3>${safe(x.name)}</h3><p>${safe(x.address||x.note)}</p><p>${priceText(x)}　${external(x.price_url||x.venue_url||x.website,'酒店与价格来源')}</p>${external(mapURL(x),'地图位置')}</div>`).join('')}
+ ${list.length?'':plan.days.length===1?'<div class="hint">当天往返，无过夜安排。</div>':`<div class="hint">${c?'建议区域 · '+c.area+'<br>'+c.stay:''}<p>这份行程没有可核实的酒店房价，住宿未计入预算。</p></div>${external(mapURL({name:(c?.area||'')+' 酒店'}),'在地图上看附近酒店')}`}
+ ${b('cost','查看整趟费用','cta wide')}`)
+}
+function tips(){
+ const entries=[D().note,...(plan.issues||[]),...(plan.tips||[])].filter(Boolean);
+ const visits=plan.days.flatMap(d=>d.items);
+ const due=visits.filter(x=>x.needs_booking&&!x.reserved);
+ const list=[...(plan.days.length>1?['确认住宿日期和入住时间']:[]),'核对往返交通时间',...(due.length?due.map(x=>'确认预约 · '+x.name):['核对景点预约时段']),'保存离线行程单'];
+ modal('出发前看一眼',`${entries.length?entries.map(t=>'<p class="rule">'+safe(t)+'</p>').join(''):'<p>暂无额外提醒。</p>'}<h3>准备清单</h3>${list.map((s,i)=>'<label class="check"><input type="checkbox" data-task="'+i+'" '+(plan.checked?.[s]?'checked':'')+'>'+safe(s)+'</label>').join('')}
+ <small>${plan.demo?'样册仅展示玩法和布局，图片、路线、时间均为示意。':'地图来源 · '+safe((plan.sources||[]).join(' / ')||'未记录')+'。请在出发前核实营业和班次。'}</small>${b('export','导出随身行程','cta wide')}`);
+ sheet.querySelectorAll('[data-task]').forEach(input=>input.onchange=()=>{plan.checked ||= {};plan.checked[list[input.dataset.task]]=input.checked;if(saved.some(x=>x.id===plan.id))save(false)})
+}
+function addCost(){
+ modal('添加开支',`<form id="costform">${field('note','开支名称','','text','required maxlength="60"')}${field('amount','合计金额（元）','','number','min=".01" max="10000000" step=".01" required')}<p class="small">记入第 ${day+1} 天。如果是已有站点，请直接在对应条目填写。</p><button class="cta wide">记入费用</button></form>`);
+ $('#costform').onsubmit=e=>{e.preventDefault();snapshot();D().extra ||= [];D().extra.push({name:e.target.note.value,type:'other',cost:+e.target.amount.value,cost_basis:'confirmed',price_source:'手动填写'});commit('已添加，可撤销');costs()}
+}
+function exportView(){
+ const t=total(plan),a=tripAudit(plan),summary=budgetSummary(plan,t);
+ const header=[plan.city+' · '+plan.days.length+' 天 · '+plan.people+' 人',plan.start+' 出发'+(plan.origin?' · '+plan.origin+'出发':''),plan.demo?'城市样册 · 地点、时间、费用为示意':'规划结果 · 出发前核实营业、预约和班次',summary.description,summary.amount+'（来源价格与手动填写 '+money(t.known)+'，估算 '+money(t.estimate)+'）',t.unknown+' 项费用待核实'];
+ const days=plan.days.map((d,i)=>'\n第 '+(i+1)+' 天 '+d.date+(d.note?' · '+d.note:'')+'\n'+[...d.items,...(d.extra||[])].map(x=>[(x.start||'时间待定')+(x.end?'–'+x.end:''),x.name+'（'+(kinds[x.type]||x.type||'行程')+'）',priceText(x),x.note||'',x.price_source||'',x.address?'地址 '+x.address:'',routeText(x)?'路程 '+routeText(x):'',[...new Set([x.price_url,x.venue_url,x.menu_url,x.website,x.menu].filter(Boolean))].join('  ')].filter(Boolean).join('  ')).join('\n'));
+ const closing=['\n出发前还要确认',...(a.unresolved.length?a.unresolved:['核对营业时间与交通班次']),'\n费用待核实项',...a.unknown.map(v=>'第 '+(v.di+1)+' 天 · '+v.x.name)];
+ const text=[...header,...days,...closing].join('\n');
+ modal('带上这份行程','<p>包含每日时间、地点、住宿餐饮、费用状态和需要确认的事项。</p><div class="actions">'+b('copy','复制文字','plain')+b('print','打印 / 存为 PDF','plain')+b('download','下载行程单','cta')+'</div><div class="result-text">'+safe(text)+'</div>');
+ const get=a=>sheet.querySelector('[data-a='+a+']');
+ get('copy').onclick=async()=>{try{await navigator.clipboard.writeText(text);sheet.close();say('行程已复制')}catch{get('copy').textContent='请选中下方文字复制'}};
+ get('print').onclick=()=>{sheet.close();const el=document.createElement('div');el.className='printout';el.innerHTML='<h1>随风 · '+safe(plan.city)+'</h1><p class="result-text">'+safe(text)+'</p>';document.body.append(el);window.print();setTimeout(()=>el.remove(),500)};
+ get('download').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/plain;charset=utf-8'}));a.download=plan.city+'旅行手册.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
+}
+
+function tripRow(x,i){return '<div class="between rule">'+b('saved:'+i,'<h3>'+safe(x.city)+' · '+(Array.isArray(x.days)?x.days.length:x.days)+' 天</h3><small>'+safe(x.start||x.start_date)+'　'+safe(x.label||x.name)+'</small>','wide')+ib('remove:'+i,'close','移出我的行程')+'</div>'}
+async function mine(){
+ view('mine',`<div class="screen">${nav('mine')}<section class="wrap"><div class="kicker">MY JOURNEYS &nbsp; / &nbsp; 旅行书架</div><div class="between"><h1>我的行程</h1>${b('home','＋ 新建计划','cta')}</div><p class="muted">最近 20 份保存在此浏览器。</p>
+ ${plan?'<div class="between hint"><span>正在查看 · '+safe(plan.city)+'</span>'+b('trip','回到行程 →','red linkbtn')+'</div>':''}
+ ${saved.length?saved.map((r,i)=>tripRow(r,i)).join(''):'<div class="rule">这里还没有手册。'+b('explore','去挑一条喜欢的路线 ↗','red linkbtn')+'</div>'}
+ ${paused?'<div class="hint"><b>上次规划已暂停</b><p>'+safe(paused.form.city||'目的地')+' · '+safe(paused.form.days)+' 天。条件已保留，可以重新开始。</p>'+b('resume','重新规划','plain')+' '+b('discardPaused','清除暂停记录','plain')+'</div>':''}
+ <h2 style="margin:38px 0 24px">翻阅城市样册</h2><div class="library">${cities.map((c,i)=>'<article>'+book(i)+'</article>').join('')}</div></section></div>`);
+}
+function cityQuiz(){
+ const host=$('#city-quiz');
+ const city=cities[Math.floor(Math.random()*cities.length)];
+ const places=city.days.flatMap(d=>d[1].split('|'));
+ const place=places[Math.floor(Math.random()*places.length)];
+ host.innerHTML='<h3>'+safe(place)+'在哪座城市？</h3><div class="quiz-answers"></div><p role="status"></p>';
+ const answers=host.querySelector('div');
+ for(const option of cities){
+  const button=document.createElement('button');
+  button.className='chip';button.textContent=option.name;answers.append(button);
+  button.onclick=()=>{
+   host.querySelector('p').textContent=option===city?'答对了！':'这站在'+city.name+'。';
+   answers.replaceChildren();
+   const next=document.createElement('button');next.className='plain';next.textContent='下一站';next.onclick=cityQuiz;answers.append(next);
+  };
+ }
+}
+document.addEventListener('visibilitychange',()=>{
+ if(loading&&job)api('poll',{job,background:document.hidden}).catch(()=>{});
+ else if(!document.hidden)document.title='随风 · 旅行手册';
+});
+async function generate(){
+ if(loading)return;loading=true;const id=++turn;
+ client=crypto.randomUUID?.()||String(Date.now());
+ paused={form:copy(form),client,status:'进行中'};write('paused',paused);
+ view('progress',`<section class="wrap saving"><div aria-hidden="true">${stamp(cityIndex(form.city))}</div><div class="kicker">TRAVEL JOURNAL &nbsp; / &nbsp; ${safe(form.city)}</div><h1>正在编排你的 ${form.days} 天</h1><p id="progress" role="status">正在准备旅行条件…</p><p class="muted">可以切到其他标签页，保留此页即可继续规划。</p><details class="wait-quiz"><summary>等车小游戏 · 猜城市</summary><div id="city-quiz"></div></details>${b('cancel','取消规划','plain')}</section>`);
+ try{
+  cityQuiz();
+  const response=await api('plan',{...form,client});
+  if(id!==turn){await api('cancel',{client});return}
+  job=response.job;
+  while(id===turn){
+   const r=await api('poll',{job,background:document.hidden});if(id!==turn)return;
+   if(r.plans){if(document.hidden)document.title="行程已排好 · 随风";compareDiff=false;choices=r.plans;job='';paused=null;write('paused',null);if(choices.length>1)compare();else{enter(choices[0]);if(form.multi)say('这次只有一套完整行程。')}return}
+   $('#progress').textContent=r.progress+(r.outline?.length?'　·　已找到 '+r.outline.join('、'):'')+(form.multi?'　·　已处理 '+r.count+' / 3 套':'');
+   await new Promise(resolve=>setTimeout(resolve,1400))
+  }
+ }catch(e){if(id===turn){paused=null;write('paused',null);home();modal('这次没排好','<p>'+safe(e.message)+'</p><p>刚才的条件已保留。</p>'+b('confirm','重新确认','cta wide')+b('explore','先看看目的地','wide plain'))}}
+ finally{if(id===turn)loading=false}
+}
+async function act(token){
+ const [cmd,val]=token.split(':'),n=Number(val);
+ switch(cmd){
+ case 'close':sheet.close();break;
+ case 'home':home();break;
+ case 'prefs':prefsPanel();break;
+ case 'moreprefs':if(!$('#confirm').reportValidity())break;readFields();prefsPanel(true);break;
+ case 'voice':voice();break;
+ case 'confirm':if(await parse()===false)break;if(page==='home'){$('#conditions').innerHTML=conditions();confirmPlan()};break;
+ case 'cover':case 'prev':case 'next':cover=cmd==='cover'?n:(cover+(cmd==='prev'?2:1))%3;$('.stack').innerHTML=stack();$('#count').innerHTML=pageNames();if(!live&&!form.idea)form.city=cities[cover].name;if(cmd==='cover')$('#count .selected').focus({preventScroll:true});break;
+ case 'explore':explore();break;
+ case 'filter':filter=val;limit=12;discover();break;
+ case 'more':limit+=12;discover();break;
+ case 'custom':if(live){form.fromRoute=false;form.city=query;form.idea=query?'想去'+query:'';prevIdea=form.idea;home();confirmPlan()}else explore(true);break;
+ case 'city':details(n);break;
+ case 'route':details(routes[n]);break;
+ case 'sample':case 'three':examples(n,cmd==='three');break;
+ case 'compareSample':examples(cover,true);break;
+ case 'compare':compare();break;
+ case 'diff':compareDiff=!compareDiff;compare();break;
+ case 'pick':enter(choices[n]);break;
+ case 'cancel':turn++;loading=false;job='';if(paused){paused.status='已暂停';write('paused',paused)}home();if(client)await api('cancel',{client});break;
+ case 'resume':Object.assign(form,paused.form);home();confirmPlan();break;
+ case 'discardPaused':paused=null;write('paused',null);mine();break;
+ case 'mine':mine();break;
+ case 'saved':choices=[];enter(saved[n]);break;
+ case 'remove':modal('移出旅行书架？','<p>只移除浏览器中这份「'+safe(saved[n].city)+'」手册。</p>'+b('delete:'+n,'确认移除','plain')+' '+b('close','取消','cta'));break;
+ case 'delete':saved.splice(n,1);write('saved',saved);mine();break;
+ case 'save':save();break;
+ case 'trip':trip();break;
+ case 'day':day=n;active=firstStop();trip();break;
+ case 'stop':stop(n);break;
+ case 'done':snapshot();selected().done=!selected().done;active=firstStop();commit('进度已更新');break;
+ case 'lock':snapshot();selected().locked=!selected().locked;commit(selected().locked?'已锁定时间':'已解除锁定');break;
+ case 'booking':snapshot();selected().reserved=!selected().reserved;commit(selected().reserved?'已标记预订完成':'已取消预订标记');break;
+ case 'swap':if(selected())swap();else say('这一天没有可换的站点');break;
+ case 'map':openMap();break;
+ case 'mapAt':{const [di,ni]=val.split(',').map(Number);openMap(plan.days[di]?.items[ni]);break}
+ case 'copyPlace':{const x=mapTarget||selected();try{await navigator.clipboard.writeText(plan.city+' '+x.name+' '+(x.address||''));say('已复制地点名称')}catch{say('请手动复制地点名称')}}break;
+ case 'skip':skipPreview();break;
+ case 'skipOK':skipConfirmed();break;
+ case 'adjust':if(!selected())return say('当天没有可调整的站点');delay=30;adjust();break;
+ case 'delay':delay=n;adjust();break;
+ case 'apply':{const p=projection();if(!p.failure){snapshot();D().items=p.rows;commit('时间已更新，可撤销')}break}
+ case 'undo':if(past){plan=past;past=null;active=firstStop();commit('已撤销上次修改')}break;
+ case 'hotel':hotel();break;
+ case 'food':food();break;
+ case 'prep':prep();break;
+ case 'jump':{const [di,ni]=val.split(',').map(Number);prepJump(di,ni);break}
+ case 'copyPrep':await copyPrep();break;
+ case 'cost':costs();break;
+ case 'amount':amount(val);break;
+ case 'deleteCost':{const [di,ei]=val.split(',').map(Number);snapshot();plan.days[di].extra.splice(ei,1);commit('已移除开支');costs();break}
+ case 'add':addCost();break;
+ case 'tips':tips();break;
+ case 'export':exportView();break;
+ }
+}
+document.addEventListener('click',e=>{let btn=e.target.closest('[data-a]');if(btn)act(btn.dataset.a).catch(error=>modal('暂时无法完成','<p>'+safe(error.message)+'</p>'+b('close','知道了','cta')))});
+sheet.addEventListener('click',e=>{if(e.target===sheet){let r=sheet.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)sheet.close()}});
+window.addEventListener('pagehide',()=>{
+ if(!loading||!paused)return;
+ paused.status='已暂停';write('paused',paused);
+ if(live&&client)navigator.sendBeacon('/api/cancel',new Blob([JSON.stringify({client})],{type:'application/json'}));
+});
+home();
+
+
+
+
+

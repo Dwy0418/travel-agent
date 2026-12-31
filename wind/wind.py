@@ -1,0 +1,260 @@
+"""Local web companion to travel-agent; serves only the bundled page and API."""
+import os, sys, json, secrets, threading, time, base64, webbrowser
+from pathlib import Path
+from datetime import date
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = Path(__file__).resolve().parent
+SITE = HERE.parent / 'suifeng.html'
+ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
+import app as base
+from travel_agent import config, profile, covers
+from rail import add_rail
+
+# Bound repeated waits in the interactive local edition.
+config.HTTP_RETRIES = min(config.HTTP_RETRIES, 1)
+config.LLM_RETRIES = min(config.LLM_RETRIES, 1)
+config.HTTP_TIMEOUT = min(config.HTTP_TIMEOUT, 8)
+
+config.MAX_ITERATIONS = min(config.MAX_ITERATIONS, 3)
+
+def cover_match(row):
+    value=row.get('img') or ''
+    return covers.PHOTO.search(getattr(value,'photo','') or str(value))
+
+def project_covers():
+    paths = {}
+    for rows in base.CITY_CARDS.values():
+        for row in rows:
+            match = cover_match(row)
+            if match:
+                path = covers.ASSETS / 'covers' / (match[0] + '.webp')
+                if path.is_file():
+                    paths[match[0]] = path
+    return paths
+
+PHOTOS = project_covers()
+def photo_id(row):
+    match = cover_match(row)
+    return match[0] if match and match[0] in PHOTOS else ''
+
+def catalog():
+    return [dict(city=city.removesuffix('市'),title=row['title'],desc=row['desc'],
+                 days=row['payload'].get('days'), tags=row['payload'].get('preferences',[]),
+                 request=row['payload'].get('request',''), stops=base._stops_of(row), photo=photo_id(row))
+            for city,rows in base.CITY_CARDS.items() for row in rows]
+
+def build():
+    # The four source artworks are embedded verbatim; the browser displays the relevant photo regions.
+    folder=Path.home()/'.codex'/'generated_images'/'01a29e08-cd83-72e1-8a5a-5502695fe459'
+    ids=['2b31683d-a138-46ad-9214-4703a634663c','a459287a-3d7f-40dc-93cf-2bda21f76428',
+         '0b641e15-0ae7-4b33-b839-f3009099e8b5','b88e32c7-d0dd-4194-bddd-b11af815ae3a']
+    assets=[]
+    for i,key in enumerate(ids):
+        f=folder/('exec-'+key+'.png')
+        selector = '.photo:before' if i == 0 else f'.c{i-1} .thumb,.c{i-1} .mapart:before'
+        prefix = selector+'{background-image:url("data:image/png;base64,'
+        if f.is_file():
+            assets.append(prefix+base64.b64encode(f.read_bytes()).decode()+'")}')
+        else:
+            assets.append(next(line for line in SITE.read_text('utf-8').splitlines() if line.startswith(prefix)))
+    content=(HERE/'index.html').read_text('utf-8-sig')
+    content=content.replace('/*STYLES*/',(HERE/'wind.css').read_text('utf-8-sig')+'\n'+ '\n'.join(assets))
+    data=json.dumps(catalog(),ensure_ascii=False).replace('<',r'\u003c')
+    content=content.replace('/*SCRIPT*/','const routes='+data+';\n'+(HERE/'wind.js').read_text('utf-8-sig')+'\n'+(HERE/'wind-prep.js').read_text('utf-8-sig'))
+    SITE.write_text(content,'utf-8')
+    print('Built',SITE, len(catalog()), 'routes,', len(PHOTOS),'local photos')
+
+def take(d,keys):
+    return {k:d[k] for k in keys.split() if k in d and isinstance(d[k],(str,float,int,bool))}
+
+def present(r):
+    c=r.get('constraints') or {}
+    it=r.get('itinerary') or {}
+    days=[]
+    for day in it.get('days',[]):
+        rows=[]
+        for row in day.get('items') or []:
+            if not row.get('name'): continue
+            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency')
+            x['route']=take(row.get('route') or {},'from mode minutes distance_m provider summary')
+            x['photos'] = [url for url in row.get('photos') or [] if isinstance(url, str) and url.startswith('https://')][:4]
+            rows.append(x)
+        days.append(dict(items=rows,note=day.get('weather_note') or '',date=day.get('date')))
+    return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
+                people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
+                label=(r.get('variant') or {}).get('label','我的路线'),days=days,
+                status=str(r.get('status') or ''),
+                tips=[x for x in (it.get('tips') or []) if isinstance(x,str)][:15],
+                issues=[str(s) for s in r.get('issues') or []][:15],
+                source='示例' if r.get('example') or r.get('source')=='example' else
+                       '草稿' if r.get('draft') or r.get('source')=='draft' else '规划结果',
+                sources=r.get('map_sources',[]), abroad=config.is_overseas(str(c.get('city',''))))
+
+def payload(p):
+    text=str(p.get('idea',''))[:500]
+    d=base._idea_constraints(text)
+    d.update({k:str(p.get(k) or '').strip()[:140] for k in
+        'city origin transport_mode hotel_requirements budget_style hotel_style food_style transport_priority pace dietary must_do start_date'.split()})
+    if d['city'] in ('新疆', '新疆维吾尔自治区'):
+        d['city'] = '乌鲁木齐市'
+    if not d['city'] or date.fromisoformat(d['start_date'])<date.today(): raise ValueError
+    if not d['origin'] or d['origin']==d['city']:
+        d.update(origin=d['city'],local_only=True)
+    for k,m in [('days',10),('people',50),('rooms',50),('budget',100000000)]:
+        v=int(p[k])
+        if not 1<=v<=m: raise ValueError
+        d[k]=v
+    if d['rooms']>d['people']:raise ValueError
+    if p.get('companion'):d['companions']=[str(p['companion'])[:20]]
+    d.update(confirmed=True,request=text,budget_custom=True,per_person=None)
+    return d
+
+jobs={}
+owners={}
+cancelled_clients={}
+last_seen={}
+lock=threading.RLock()
+def handle(op,p):
+    if op=='parse':
+        t=str(p.get('idea',''))[:500]
+        found=base.parse_plan_text(t,allow_lookup=False)
+        if not found.get('city') and found.get('province') == '新疆维吾尔自治区':
+            found['city'] = '乌鲁木齐市'
+            found['destination_note'] = '新疆范围很大，先以乌鲁木齐为落脚城市；想去伊犁或喀什，可在下方改成具体城市。'
+        if found.get('start') and found.get('end') and not found.get('days'):
+            found['days']=(found['end']-found['start']).days+1
+        parsed={**take(found,'city days people budget origin per_person destination_note'),**profile.infer(t),
+                'start_date':str(found.get('start') or '')}
+        companions = base.plain_companions(found.get('companions') or [])
+        if len(companions)==1: parsed['companion']=companions[0]
+        return parsed
+    if op=='plan':
+        d=payload(p)
+        if not config.llm_candidates(): return {'error':'原项目还没有可用的模型配置。你可以先打开城市样册。'}
+        with lock:
+            client=str(p.get('client') or '')[:100]
+            now=time.monotonic()
+            for owner,deadline in list(cancelled_clients.items()):
+                if deadline<now:cancelled_clients.pop(owner,None)
+            if client and client in cancelled_clients:
+                return {'error':'这次规划已暂停，条件已保留。'}
+            for key,(j,started) in list(jobs.items()):
+                if j.finished.is_set() and time.monotonic()-started>900:
+                    jobs.pop(key);last_seen.pop(key,None)
+            for old_key,(old_job,_) in list(jobs.items()):
+                if not old_job.finished.is_set():
+                    old_job.cancelled.set()
+                    jobs.pop(old_key,None)
+                    last_seen.pop(old_key,None)
+            owners.clear()
+            key=secrets.token_urlsafe(18)
+            origin='仅规划市内' if d.get('local_only') else f"从{d['origin']}出发"
+            rules=f"{origin}，目的地{d['city']}，{d['start_date']}开始，{d['days']}天，{d['people']}人，总预算{d['budget']}元。"
+            req=rules
+            if d['request']:
+                req+='其他旅行想法（如有冲突，以已确认的日期、地点、人数、预算和偏好为准）'+d['request']
+            job=base._PlanJob(req,d,variants=3 if p.get('multi') else 1)
+            jobs[key]=(job,time.monotonic())
+            last_seen[key]=time.monotonic()
+            if client: owners[client]=key
+            job.start()
+            return {'job':key}
+    if op in ('poll','cancel'):
+        if op=='cancel':
+            with lock:
+                client=str(p.get('client') or '')[:100]
+                if client:cancelled_clients[client]=time.monotonic()+120
+                key=owners.get(client) if client else p.get('job')
+                if key and key in jobs:
+                    jobs.pop(key)[0].cancelled.set()
+                    last_seen.pop(key,None)
+                if client: owners.pop(client,None)
+            return {'cancelled':True}
+        with lock:
+            job,_=jobs[p['job']]
+            last_seen[p['job']]=time.monotonic() + (600 if p.get('background') is True else 0)
+        if not job.finished.is_set():
+            stage=max(job.done.copy(),default=0)
+            return dict(progress=job.live or base.PLAN_STAGES[stage][0],count=job.variant_done,
+                        outline=[x.get('name') for d in ((job.outline or {}).get('itinerary') or {}).get('days', []) for x in d.get('items', []) if x.get('name')][:8])
+        plans=[present(x) for x in job.results or [job.result] if x and (x.get('itinerary') or {}).get('days')]
+        # Keep the requested journey visible when a provider covers only the destination.
+        for plan in plans:
+            plan['origin'] = job.payload.get('origin') or plan['origin']
+            add_rail(plan, job.payload)
+        if not plans:return {'error':'未能生成完整行程。请检查地图和模型服务，或修改旅行条件再试。'}
+        return {'plans':plans}
+    raise ValueError
+
+def stop_orphaned_jobs():
+    while True:
+        time.sleep(3)
+        with lock:
+            now=time.monotonic()
+            for key,(job,_) in list(jobs.items()):
+                if not job.finished.is_set() and now-last_seen.get(key,now)>15:
+                    job.cancelled.set()
+                    jobs.pop(key,None)
+                    last_seen.pop(key,None)
+                    for owner,owned_key in list(owners.items()):
+                        if owned_key==key:owners.pop(owner,None)
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self,*_):pass
+    def send_data(self,content,mime):
+        self.send_response(200)
+        self.send_header('Content-Type',mime+'; charset=utf-8')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Frame-Options','DENY')
+        self.send_header('Content-Length',str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+    def do_GET(self):
+        if self.headers.get('Host')!=host:return self.send_error(404)
+        if self.path.startswith('/cover/'):
+            p=PHOTOS.get(self.path[7:])
+            if not p or not p.is_file(): return self.send_error(404)
+            return self.send_data(p.read_bytes(),'image/webp')
+        if self.path!='/':return self.send_error(404)
+        self.send_data(SITE.read_bytes(),'text/html')
+    def do_POST(self):
+        if (self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host
+            or self.headers.get('Content-Type')!='application/json' or not self.path.startswith('/api/')):
+            return self.send_error(403)
+        try:
+            size=int(self.headers.get('Content-Length','0'))
+            if not 0<size<=32768: raise ValueError
+            obj=handle(self.path[5:],json.loads(self.rfile.read(size)))
+            data=json.dumps(obj,default=str,allow_nan=False).encode()
+        except (ValueError,TypeError,KeyError):
+            data=json.dumps({'error':'请检查城市、出发日期、人数或房间数，必要时重新开始。'}).encode()
+        except Exception as exc:
+            print('Request failed',type(exc).__name__)
+            data=json.dumps({'error':'暂时无法读取规划结果，请重试。'}).encode()
+        self.send_data(data,'application/json')
+
+if __name__=='__main__':
+    if '--build' in sys.argv:
+        build()
+    else:
+        host='127.0.0.1:8516'
+        try:
+            server=ThreadingHTTPServer(('127.0.0.1',8516),Handler)
+        except OSError as exc:
+            if '--open' not in sys.argv or exc.errno not in (98,10048):raise
+            from urllib.request import urlopen
+            with urlopen('http://'+host+'/',timeout=3) as current:
+                if current.read(256) != SITE.read_bytes()[:256]:raise
+            webbrowser.open('http://'+host+'/')
+            sys.exit(0)
+        print('http://'+host+'/', flush=True)
+        threading.Thread(target=stop_orphaned_jobs,daemon=True).start()
+        if '--open' in sys.argv:webbrowser.open('http://'+host+'/')
+        server.serve_forever()
+
+
+
+
