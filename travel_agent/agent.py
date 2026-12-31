@@ -806,6 +806,10 @@ class TravelAgent:
                 cross=bool(c.get("origin") and not _same_city_name(c["origin"],c["city"]))
                 needed=max(1,int(c.get("days") or 1)-(2 if cross else 0))
                 if len({p["name"] for p in eligible})>=needed and all(any(destinations.matches(t,p) for p in eligible) for t in c.get("visit_targets") or []):
+                    if "publication_photos" in self.state:
+                        from . import publication_inventory
+                        pics=[p for p in eligible if publication_inventory.key(p) in self.state["publication_photos"]]
+                        if len({p["name"] for p in pics})>=needed and all(any(destinations.matches(t,p) for p in pics) for t in c.get("visit_targets") or []):return pics
                     return eligible
         return pool
 
@@ -1110,6 +1114,11 @@ class TravelAgent:
                     rates=self.state.get("publication_hotel_rates") or {}
                     offered=publication_inventory.dated_hotels(pool,rates,day.get("date") or c.get("start_date"))
                     if offered: pool=offered
+                if kind in ("food","hotel") and self.publication and "publication_photos" in self.state and not validator.required_place(item,c):
+                    from . import publication_inventory
+                    photos=self.state["publication_photos"]
+                    eligible=[p for p in pool if publication_inventory.key(p) in photos and (kind=="hotel" or publication_inventory.key(p) in self.state.get("publication_food_rates",{}))]
+                    if eligible:pool=eligible
                 if kind in ("food", "attraction") and not validator.required_place(item, c):
                     current = validator.day_date(day, c, index)
                     pool = [p for p in pool if current.weekday() not in validator.closed_weekdays(p.get("open_time") or "")]
@@ -2161,6 +2170,15 @@ class TravelAgent:
                     fact=place_sources.price(poi,c["city"],c.get("start_date"))
                     cached=place_sources.match(poi,c["city"])
                     photo_hint = ("有来源图库" if cached and (cached.get("file") or cached.get("remote_image")) else f"地点图库 {len(poi.get('photos') or [])} 张") if self.publication else ""
+                    if self.publication and "publication_photos" in self.state:
+                        from . import publication_inventory
+                        venue_key=publication_inventory.key(poi)
+                        if keyword.split("·")[-1] in ("酒店","美食") and venue_key not in self.state["publication_photos"]:continue
+                        if venue_key in self.state["publication_photos"]:photo_hint="高清实景已验收"
+                        if keyword.split("·")[-1]=="美食":
+                            price=self.state.get("publication_food_rates",{}).get(venue_key)
+                            if not price:continue
+                            photo_hint+=f" · 全团参考价¥{price:g}"
                     if fact: photo_hint += f" · 公开参考价{fact['price']}元/人"
                     cost_text = "地图标注免费" if poi.get("fee") == "no" else "票价待查"
                     if keyword.split("·")[-1] in ("酒店", "美食"):
@@ -2184,6 +2202,7 @@ class TravelAgent:
                 lines.append("正式成稿优先选择带真实地点图库、可查询营业和价格的同区候选。不同景点/餐厅不重复，用户点名去处必须保留；缺价不能写零。")
                 if self.state.get("publication_hotel_rates"):
                     lines.append("只允许使用上述实际列出对应日期房价的酒店；如果某个片区没有已查房价酒店，安排当天往返已查价住宿城市，不能在该片区过夜。")
+                    lines.append(f"往返大交通预留 ¥{self._longhaul_budget(c):.0f}，当地住宿、餐食、门票、点间交通总预算仅 ¥{max(0,c['budget']-self._longhaul_budget(c)):.0f}。优先有明确价格的低价候选、公共交通与步行。")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
@@ -2234,9 +2253,15 @@ class TravelAgent:
     def _plan_loop(self, c: dict[str, Any], started: float) -> dict[str, Any]:
         if self.publication and not c.get("edit_day") and "publication_hotel_rates" not in self.state:
             from . import publication_inventory
+            mapped=publication_inventory.localize_hotels(self,c)
+            if mapped:self._trace(f"已将 {mapped} 家酒店目录的英文名称、房价和地图实景精确合并为同一门店","prepare")
             rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,self.state.setdefault("price_cache",{}))
             self.state["publication_hotel_rates"]=rates
             self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，正式编排只使用有报价日期","prepare")
+            self._trace("正在并行验证餐厅参考价与各地点真实高清图","prepare")
+            photos,food_rates=publication_inventory.venue_inventory(self,c,rates)
+            self.state["publication_photos"]=photos;self.state["publication_food_rates"]=food_rates
+            self._trace(f"真实高清图通过 {len(photos)} 处，餐厅已查价 {len(food_rates)} 家","prepare")
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": self._user_prompt(c["request"], c)},

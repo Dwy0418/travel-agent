@@ -28,3 +28,80 @@ def dated_hotels(pool,rates,when):
 
 def quote_label(p,rates):
     return " / ".join(f"{day[5:]} ¥{price:g}" for day,price in sorted(rates.get(key(p),{}).items()))
+
+
+def localize_hotels(engine,c):
+    """Join the public directory offer to the exact local-map branch, never a similar hotel.
+
+    Source-verified aliases provide identity; coordinates and gallery still come from the map.
+    """
+    from . import place_sources,tools
+    from concurrent.futures import ThreadPoolExecutor
+    candidates=engine._hotel_pool(); jobs=[]
+    for p in candidates:
+        if not p.get("hotel_key"):continue
+        city=p.get("query_city") or c["city"];r=place_sources.match(p,city)
+        if r and r.get("local_name") and p.get("name")!=r["local_name"]:jobs.append((p,city,r))
+    def verified(p,city,r):
+        if p.get("name") not in r["names"]:return False
+        address=str(p.get("address") or "")
+        return bool(p.get("lng") is not None and p.get("lat") is not None and all(t in address for t in r["address_tokens"]))
+    def locate(job):
+        p,city,r=job
+        found=next((q for q in candidates if verified(q,city,r)),None)
+        if found is None:
+            try:
+                result=tools.search_poi(city,r["local_name"],3,exact_search=True)
+                found=next((q for q in result.get("pois") or [] if verified(q,city,r)),None)
+            except Exception: pass
+        return p,city,r,found
+    if not jobs:return 0
+    count=0
+    with ThreadPoolExecutor(max_workers=min(4,len(jobs))) as pool:
+        for p,city,r,found in pool.map(locate,jobs):
+            if found is None:continue
+            merged=dict(found,query_city=city,hotel_key=p["hotel_key"],hotel_url=p.get("hotel_url"),identity_url=r["identity_url"])
+            if not merged.get("photos"):merged["photos"]=[r["remote_image"]] if r.get("remote_image") else []
+            # Both the map and directory views of this same branch must carry the same quote key.
+            found.update(merged);p.update(merged);count+=1
+    return count
+
+
+def venue_inventory(engine,c,rates):
+    """Prequalify exact-place images and meal quotes before the model picks venues."""
+    from . import pdf_export,place_sources,journal
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.parse import urlsplit
+    food={};selected={}
+    attractions={key(p):p for p in engine._attraction_pool()}
+    for kw,p in engine._poi_candidates():
+        kind=str(p.get("type") or "").lower()
+        if kw=="美食" or any(w in kind for w in ("餐饮","餐厅","restaurant","catering")):
+            if not any(w in kind for w in ("咖啡","奶茶","cafe","bar","茶饮")):food[key(p)]=p
+        elif key(p) in rates or key(p) in attractions:selected[key(p)]=p
+    items=[dict(type="food",name=p["name"],lng=p["lng"],lat=p["lat"],query_city=p.get("query_city")) for p in food.values()]
+    pricing.apply({"days":[{"items":items}]},c,[("美食",p) for p in food.values()],engine.state.setdefault("price_cache",{}))
+    meal_rates={key(it):it["cost"] for it in items if not it.get("price_pending") and isinstance(it.get("cost"),(int,float)) and it["cost"]>0}
+    selected.update({k:p for k,p in food.items() if k in meal_rates})
+    def check(row):
+        k,p=row
+        known=place_sources.image(p,c["city"])
+        urls=[journal.image_url(u) for u in p.get("photos") or []]
+        urls=[u for u in urls if u]
+        urls.sort(key=lambda u:urlsplit(u).hostname!="aos-comment.amap.com")
+        # Source landscape photos are primary; for commercial hotels use exact map gallery first.
+        if known:
+            if known[0].startswith("data:"):urls.insert(0,known[0])
+            else:urls.append(known[0])
+        for u in list(dict.fromkeys(urls))[:4]:
+            data=pdf_export._fetch_photo(u)
+            if data:return k,u,pdf_export._photo_signature(data)
+        return k,"",None
+    photos={};seen=set()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for k,u,sig in pool.map(check,selected.items()):
+            if u and sig is not None and not any((sig^other).bit_count()<=5 for other in seen):
+                photos[k]=u;seen.add(sig)
+    for _,p in engine._poi_candidates():
+        if key(p) in photos:p["photos"]=[photos[key(p)],*list(dict.fromkeys(p.get("photos") or []))]
+    return photos,meal_rates

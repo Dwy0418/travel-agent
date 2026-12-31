@@ -5,7 +5,7 @@ import requests
 from . import config
 
 _local=threading.local()
-_DOMESTIC_HOSTS={"restapi.amap.com","apis.map.qq.com","store.is.autonavi.com","open.bigmodel.cn","images.bthhotels.com","dimg04.c-ctrip.com"}
+_DOMESTIC_HOSTS={"restapi.amap.com","apis.map.qq.com","store.is.autonavi.com","open.bigmodel.cn","images.bthhotels.com","dimg04.c-ctrip.com","aos-comment.amap.com","ak-d.tripcdn.com"}
 
 def direct_for(url):
     try: host=urlsplit(url).hostname

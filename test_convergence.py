@@ -105,3 +105,21 @@ class ConvergenceTest(unittest.TestCase):
         p={"days":[{"items":[a,h]},{}]}
         self.assertEqual(validator._daily_closing_issues(p,{"_publication":True}),[])
         h["route"]["minutes"]=130;self.assertTrue(validator._daily_closing_issues(p,{"_publication":True}))
+
+    def test_hotel_alias_merge_requires_exact_name_and_address(self):
+        from travel_agent import publication_inventory as inv
+        directory={"name":"Jinxiu Jinhua Hotel","lng":89.1,"lat":42.9,"query_city":"吐鲁番市","hotel_key":"g1-d2"}
+        wrong={"name":"吐鲁番锦绣金华酒店","lng":89.2,"lat":42.9,"query_city":"吐鲁番市","address":"其他路10号","photos":[]}
+        right=dict(wrong,address="高昌中路712号",photos=["https://example.com/real.jpg"])
+        a=agent.TravelAgent(publication=True)
+        with patch.object(a,"_hotel_pool",return_value=[directory,wrong]),patch.object(inv.tools if hasattr(inv,"tools") else __import__("travel_agent.tools",fromlist=["search_poi"]),"search_poi",return_value={"success":True,"pois":[right]}):
+            self.assertEqual(inv.localize_hotels(a,{"city":"乌鲁木齐市"}),1)
+        self.assertEqual(directory["name"],"吐鲁番锦绣金华酒店");self.assertEqual(directory["hotel_key"],"g1-d2");self.assertEqual(directory["address"],"高昌中路712号")
+
+    def test_photo_preflight_keeps_only_actual_verified_images(self):
+        from travel_agent import publication_inventory as inv,pdf_export
+        a=agent.TravelAgent(publication=True);a.state={}
+        p={"name":"真实景点","lng":1,"lat":2,"photos":["https://example.com/valid.jpg"],"type":"景点"};q=dict(p,name="缺图景点",lng=2,photos=[])
+        with patch.object(a,"_attraction_pool",return_value=[p,q]),patch.object(a,"_poi_candidates",return_value=[("景点",p),("景点",q)]),patch.object(pdf_export,"_fetch_photo",return_value=b"valid"),patch.object(pdf_export,"_photo_signature",return_value=123),patch.object(inv.pricing,"apply"):
+            photos,meal=inv.venue_inventory(a,{"city":"测试市"},{})
+        self.assertIn(inv.key(p),photos);self.assertNotIn(inv.key(q),photos);self.assertFalse(meal)

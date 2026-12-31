@@ -84,6 +84,36 @@ def _fit(pdf: FPDF, text: str, width: float) -> str:
 
 _PHOTO_CACHE={}
 
+
+def _photo_cache_file(url):
+    from . import store
+    return store.data_dir()/"photo_cache"/(hashlib.sha256(url.encode("utf-8")).hexdigest()+".jpg")
+
+
+def _read_cached_photo(url):
+    import time
+    try:
+        path=_photo_cache_file(url)
+        if not path.is_file() or time.time()-path.stat().st_mtime>7*86400:return None
+        data=path.read_bytes()
+        with Image.open(io.BytesIO(data)) as im:
+            im.verify()
+            if max(im.size)<900 or min(im.size)<360:return None
+        return data
+    except (OSError,ValueError):return None
+    except Exception:return None
+
+
+def _save_cached_photo(url,data):
+    import tempfile,os
+    try:
+        path=_photo_cache_file(url);path.parent.mkdir(parents=True,exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent,delete=False,suffix=".tmp") as handle:
+            handle.write(data);name=handle.name
+        os.replace(name,path)
+    except OSError:pass
+
+
 def _fetch_photo(url: str, aspect: float = 1.5) -> bytes | None:
     """服务端取高德图，超时 / 非图片 / 过大一律返回 None 走占位图。"""
     url = str(url or "")
@@ -99,6 +129,10 @@ def _fetch_photo(url: str, aspect: float = 1.5) -> bytes | None:
     if not url.lower().startswith(("http://", "https://")):
         return None
     if url in _PHOTO_CACHE: return _PHOTO_CACHE[url]
+    cached=_read_cached_photo(url)
+    if cached:
+        _PHOTO_CACHE[url]=cached
+        return cached
     try:
         resp = http_clients.get(
             url,
@@ -133,6 +167,7 @@ def _fetch_photo(url: str, aspect: float = 1.5) -> bytes | None:
     data=buffer.getvalue()
     if len(_PHOTO_CACHE)>=96: _PHOTO_CACHE.pop(next(iter(_PHOTO_CACHE)),None)
     _PHOTO_CACHE[url]=data
+    _save_cached_photo(url,data)
     return data
 
 
