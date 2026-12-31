@@ -129,12 +129,16 @@ def item_notes(item, *, include_price=True):
         route=item.get("route") or {}
         head=f"从{route.get('from')} · " if route.get("from") else ""
         note.append(head+f"接驳约 {item['route_minutes']} 分钟"+(f" · 建议 {route['depart_at']} 出发" if route.get("depart_at") else ""))
+        if route.get("summary"):note.append(text(route["summary"]))
     if item.get("address"): note.append(text(item["address"]))
     if item.get("open_time"): note.append("开放 "+text(item["open_time"]))
     if item.get("reserved"): note.append("预约 "+text(item["reserved"]))
     if item.get("needs_booking"): note.append("可能需要预约（未查余票）")
     if item.get("locked"): note.append("时间已锁定")
-    if item.get("note"): note.append(text(item["note"]))
+    if item.get("note"):
+        description=text(item["note"])
+        if not include_price and item.get("price_note"):description=description.removesuffix(text(item["price_note"])).rstrip(" ·")
+        if description:note.append(description)
     if include_price and item.get("price_note") and text(item["price_note"]) not in text(item.get("note")): note.append(text(item["price_note"]))
     return " · ".join(note)
 

@@ -8,3 +8,4 @@ These images are travel-guide fallback assets matched to an existing map POI by 
 - bazaar.jpg: 螺钉, 新疆国际大巴扎.jpg, CC BY-SA 4.0 — https://commons.wikimedia.org/wiki/File:新疆国际大巴扎.jpg — https://creativecommons.org/licenses/by-sa/4.0/
 
 These works retain their respective licenses. Map data and current travel conditions must still pass validation; photo source does not assert reservations or current conditions.
+- cover_tianchi_winter.jpg: Jacy Mao, Frozen heaven lake.jpg (2017-01-24), CC BY-SA 4.0, original unmodified image — https://commons.wikimedia.org/wiki/File:Frozen_heaven_lake.jpg — https://creativecommons.org/licenses/by-sa/4.0/

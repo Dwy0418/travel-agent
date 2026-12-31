@@ -341,7 +341,7 @@ def _cover(pdf, result, v, feature):
     _text(pdf,f'{v["count"] or 1} 天 · 私人旅行杂志',21,RUST,10)
     _text(pdf, "  /  ".join(filter(None,(v["start"],str(v["people"])+" 人同行",v["pace"]))),10,MUTED,5.5)
     pdf.ln(6)
-    if feature: _photo_block(pdf,feature,height=80)
+    if feature: _photo_block(pdf,feature,height=110)
     _kicker(pdf,"THE JOURNEY")
     if v['issues'] or v['pending']: _text(pdf,'内部草稿 · 非成稿',11,RUST,6)
     if v["origin"]:
@@ -351,42 +351,50 @@ def _cover(pdf, result, v, feature):
     _rule(pdf)
     _text(pdf,f'旅行预算 {journal.money(v["total"])}   /   上限 {journal.money(v["cap"])}',17,INK,8)
     if v["pending"] or v["total"]>v["cap"]>0: _text(pdf,journal.budget_caption(v),10,RUST,5.2)
-    _text(pdf,"01 每日行程    02 住宿    03 费用手账    04 出发攻略",8,MUTED,5)
+    _text(pdf,"01 每日行程    02 住宿    03 费用手账    04 出发攻略",9,MUTED,5)
+    if v["cap"] and v["total"]<=v["cap"]:
+        _text(pdf,"预算余量 "+journal.money(v["cap"]-v["total"])+" · 全程费用分项见手账",10,OLIVE,5)
+    target_names=list(dict.fromkeys(t.get("name") for t in (result.get("constraints") or {}).get("visit_targets") or [] if t.get("name")))
+    if target_names:_text(pdf,"特别去处  /  "+" · ".join(target_names),10,INK,5.5)
 
 
 def _chapter(pdf, day, index, photos):
+    items=day.get("items") or []
+    choices=[(row,photos[(index-1,row)]) for row,it in enumerate(items) if (index-1,row) in photos]
+    hero=min(choices,key=lambda x:(items[x[0]].get("type")!="attraction",x[0])) if choices else None
+    if hero and pdf.will_page_break(108):pdf.add_page()
     _section(pdf,f"DAY {index:02d}  /  THE ROUTE",
              journal.day_title(day),
              f'第 {index} 天 · {journal.text(day.get("date"),"日期待定")}'+(" · "+journal.weather(day) if journal.weather(day)!="天气待核实" else ""))
+    if hero:_photo_block(pdf,hero[1],height=64)
     _kicker(pdf,"YOUR TIMELINE")
     for row,item in enumerate(day.get("items") or []):
         if journal.accounting(item):
             continue # All accounting entries remain in the separate expense ledger.
         kind=zh_labels.item_type(item.get("type"))
-        detail=journal.item_notes(item)
+        detail=journal.item_notes(item,include_price=False)
         if item.get("photo_credit"): detail += " · 图片："+str(item["photo_credit"])
         mode=zh_labels.transport(item.get("transport"))
         if mode and mode!="无需移动":
             detail=mode+(" · "+detail if detail else "")
-        photo=photos.get((index-1,row))
-        _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,
-                None if item.get("type") in ("hotel","accommodation") else journal.price(item),photo=photo)
-    day_cost=tools.summarize_cost({"days":[day]})
-    _text(pdf,f'当日预算 {journal.money(day_cost.get("total",0))}',9,MUTED,5)
+        photo=None if hero and row==hero[0] else photos.get((index-1,row))
+        _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,photo=photo)
 
 
 def _lodging(pdf,v):
     _section(pdf,"02   /   STAYS","住宿","逐晚核对入住、地点与房费；规划建议不等于完成预订。")
-    found=0
+    groups={};missing=[]
     for day in v["days"]:
         hotels=[it for it in day.get("items") or [] if it.get("type") in ("hotel","accommodation")]
-        for it in hotels:
-            found+=1
-            _record(pdf,journal.text(day.get("date"),f'第 {day.get("day")} 天'),journal.text(it.get("name"),"住宿待定"),journal.item_notes(it),journal.price(it))
-        if not hotels and int(day.get("day") or 0)<len(v["days"]):
-            _record(pdf,journal.text(day.get("date"),"日期待定"),"住宿待确认","该晚尚无住宿安排，不能视为已预订或免费。","房费待核实")
-    if not found and len(v["days"])<=1:
-        _text(pdf,"本行程尚无住宿条目。若需过夜，请先核对住宿和费用。",11,MUTED)
+        for it in hotels:groups.setdefault(_venue_key(it),[]).append((day,it))
+        if not hotels and int(day.get("day") or 0)<len(v["days"]):missing.append(day)
+    for stays in groups.values():
+        first=stays[0][1];dates="、".join(str(d.get("date") or "")[5:] for d,_ in stays)
+        detail=journal.text(first.get("address"))+" · "+" / ".join(f"{str(d.get('date') or '')[5:]} {journal.price(it)}" for d,it in stays)
+        total=sum(journal.number(it.get("cost")) or 0 for _,it in stays)
+        _record(pdf,f"{len(stays)} 晚\n{dates}",journal.text(first.get("name"),"住宿待定"),detail,journal.money(total))
+    for day in missing:_record(pdf,journal.text(day.get("date")),"住宿待确认","该晚没有住宿条目。","房费待核实")
+    if not groups and len(v["days"])<=1:_text(pdf,"当日往返，无住宿安排。",11,MUTED)
 
 
 def _ledger(pdf,v):
@@ -400,9 +408,11 @@ def _ledger(pdf,v):
         pdf.set_y(y+7)
     for category, amount in v["budget"].get("breakdown",{}).items():
         _record(pdf,"分类",zh_labels.budget_item(category),"",journal.money(amount))
-    for _,day,it in tools.iter_cost_items({"days":v["days"]}):
-        if journal.accounting(it):
-            _record(pdf,f'第 {day.get("day")} 天',journal.text(it.get("name")), "",journal.price(it))
+    for day in v["days"]:
+        costs=[it for it in day.get("items") or [] if it.get("type") in ("attraction","food","meal","hotel","accommodation","transport")]
+        day_total=tools.summarize_cost({"days":[day]}).get("total",0)
+        notes="；".join(f"{journal.text(it.get('name'))} {journal.price(it)}" for it in costs)
+        _record(pdf,f'第 {day.get("day")} 天',journal.money(day_total),notes)
     if v["budget"].get("route_note"):
         _text(pdf,v["budget"]["route_note"],9,MUTED)
 
@@ -433,6 +443,17 @@ def _guide(pdf,result,v):
         _kicker(pdf,"PHOTO CREDITS")
         for url,(name,credit) in credits.items():
             _text(pdf,f"{name} · {credit} · {url}",8,MUTED,4.2)
+    bookings={}
+    for day in v["days"]:
+        for it in day.get("items") or []:
+            for key,label in (("price_url","价格／购票"),("schedule_url","航班时刻")):
+                url=journal.image_url(it.get(key))
+                if url and url not in bookings:bookings[url]=(journal.text(it.get("name")),label)
+    if bookings:
+        _kicker(pdf,"BOOK & PLAN")
+        for url,(name,label) in bookings.items():
+            pdf.set_font("noto",size=9);pdf.set_text_color(*RUST);pdf.set_x(pdf.l_margin)
+            pdf.cell(0,5,_fit(pdf,name+" · "+label,pdf.epw),link=url,new_x="LMARGIN",new_y="NEXT")
     maps=result.get("map_sources") or []
     if maps:
         _text(pdf,"地点与路线来源："+ " / ".join(str(s) for s in maps),9,MUTED)
@@ -557,10 +578,17 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
     if strict and missing:
         raise journal.ReleaseError("图片清晰度或完整性未通过："+ "、".join(missing))
     pdf=_ItineraryPDF(v["city"]+" · 私人旅行杂志")
-    _cover(pdf,result,v,None)
+    cover=place_sources.editorial_cover(result)
+    feature=None
+    if cover:
+        sig=_photo_signature(cover[1])
+        if not any((sig^_photo_signature(row[1])).bit_count()<=5 for row in photos.values()):feature=cover[:2]
+    _cover(pdf,result,v,feature)
     for n,d in enumerate(v["days"]):
         _chapter(pdf,d,n+1,photos)
     _lodging(pdf,v)
     _ledger(pdf,v)
     _guide(pdf,result,v)
+    if feature and cover:
+        _text(pdf,"封面实景来源："+cover[2]+" · https://creativecommons.org/licenses/by-sa/4.0/",8,MUTED,4.2)
     return bytes(pdf.output())

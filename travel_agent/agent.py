@@ -1195,6 +1195,8 @@ class TravelAgent:
                             from . import publication_inventory
                             price=self.state.get("publication_food_rates",{}).get(publication_inventory.key(p))
                             if price is not None:price_penalty=35*price
+                            if c.get("food_style")=="本地特色" and not any(t in text for t in preferences) and any(t in text for t in ("华莱士","麦当劳","肯德基","汉堡","披萨")):
+                                price_penalty+=12000
                         return (not any(w in text for w in preferences), not bool(p.get("address")),
                                 distance + (0 if source else 800)+price_penalty)
                     if kind == "hotel" and not c.get("hotel_requirements") and c.get("hotel_style") in ("交通方便", "省钱实用"):
@@ -1669,6 +1671,7 @@ class TravelAgent:
             for day_index, day in enumerate(itinerary.get("days") or [])
             for item in (day.get("items") or [])
             if item.get("type") == "transport" and (self._num(item.get("cost")) or 0) > 0
+            and not (self.publication and item.get("long_haul"))
         }
         total = 0.0
         notes: list[str] = []
@@ -1791,7 +1794,7 @@ class TravelAgent:
             for day_index, day in enumerate(itinerary.get("days") or []):
                 if day_index not in cross_days:
                     continue
-                covered = sum(_item_cost(it) for it in day["items"] if it.get("type") == "transport")
+                covered = sum(_item_cost(it) for it in day["items"] if it.get("type") == "transport" and not (self.publication and it.get("long_haul")))
                 if covered and day_index in by_day:
                     deduction = min(covered, by_day[day_index])
                     total -= deduction
@@ -2128,6 +2131,14 @@ class TravelAgent:
                 if options:
                     anchor=min(options,key=lambda p:(p.get("name") not in (target["name"],target["name"]+"风景区",target["name"]+"景区"),len(p.get("name") or "")))
                     anchors.append((target["city"],anchor))
+            # A specifically requested city can contain distant major sights too. Seed around-source food for the leading verified landmark.
+            from . import place_sources
+            for target in targets:
+                if target.get("kind")!="city" or _same_city_name(target["city"],c["city"]):continue
+                options=[p for items in pois.values() for p in items if destinations.matches(target,p) and place_sources.price(p,c["city"],c.get("start_date"))]
+                if options:
+                    anchor=min(options,key=lambda p:(not bool((place_sources.match(p,c["city"]) or {}).get("file")),p.get("name") or ""))
+                    if not any(a.get("name")==anchor.get("name") for _,a in anchors):anchors.append((target["city"],anchor))
             def fetch_nearby(row):
                 city,p=row;result=tools.search_poi(city,"美食",10,center=(p["lng"],p["lat"]),radius_m=10000)
                 return city,p,result
@@ -2724,6 +2735,21 @@ class TravelAgent:
         else:
             info = None
         if info:
+            if self.publication:
+                previous_route_issues=set(self.state.get("route_issues") or [])
+                for d in itinerary.get("days", []):
+                    if self.publication:
+                        d["items"]=[x for x in d.get("items",[]) if not (x.get("type")=="transport" and x.get("auto_fixed") and not x.get("long_haul"))]
+                    for x in d.get("items", []):
+                        x.pop("route", None)
+                        x.pop("route_minutes", None)
+                final_leg_cost,final_leg_notes=self._leg_transport(itinerary)
+                if self.publication:
+                    self.state["leg_transport"]=(final_leg_cost,final_leg_notes)
+                    _ensure_transport_items(itinerary,self.state.get("leg_by_day") or {})
+                issues=[msg for msg in issues if msg not in previous_route_issues]
+                issues.extend(self.state.get("route_issues") or [])
+                if not issues:status="ok"
             travel_issues = long_haul.feasibility_issues(itinerary, info)
             if travel_issues:
                 issues.extend(travel_issues)
@@ -2733,6 +2759,8 @@ class TravelAgent:
                     self._trace(f"{self._rp()}大交通可行性：{issue}", "issue", detail=issue)
             if info.get("source") == "amap":
                 price_note = f"票价来自高德实时查询（{info.get('queried_at')}，往返约 {info['total']:.0f} 元）"
+            elif info.get("source") == "published_reference":
+                price_note=f"实际日期公开航班时刻及航线市场参考价（往返预算预留 {info['total']:.0f} 元）"
             elif info.get("source") == "mixed":
                 price_note = f"单程实时、单程估算（往返约 {info['total']:.0f} 元，明细见行程条目）"
             else:
@@ -2788,6 +2816,13 @@ class TravelAgent:
                 travel_tips.append(f"{named}：出发前核对景区开放、区间交通和跨城返程安排；实际车程变化时预留接驳余量。")
             if self.state.get("weather_unavailable"):
                 travel_tips.append("天气尚未核实，出发前查看目的地天气并准备室内备选。")
+            if self.publication:
+                booking=list(dict.fromkeys(it.get("name") for day in itinerary.get("days") or [] for it in day.get("items") or [] if it.get("needs_booking")))
+                if booking:travel_tips.append("预约："+"、".join(booking)+"，按照行程日期在官方购票或预约渠道实名办理，入场携带身份证。")
+                travel_tips.append("出行：保存离线旅行手册、酒店地址与电子票；跨城接驳日提前按时间轴出发。")
+                if c.get("start_date","")[5:7] in ("11","12","01","02","03") and c.get("visit_targets"):
+                    travel_tips.append("冬季户外：穿保暖分层衣物和防滑鞋，山地景区以开放区域为准；遇到冰雪封路时使用当日市内备选。")
+                if info and info.get("source")=="published_reference":travel_tips.append("航班：按手册航班号购买经济舱，出发前至少两小时抵达机场；机上正餐与机场接驳已纳入大交通预算。")
             if not itinerary.get("tips") and not travel_tips:
                 travel_tips.append("出发前核对各站开放时间、预约要求与交通时间，并保存离线行程。")
             itinerary["tips"] = _merge_tags(itinerary.get("tips") or [], travel_tips)

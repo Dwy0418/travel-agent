@@ -79,3 +79,15 @@ def search_names(cities, when):
             if "price" in r and any(k in city for k in r["regions"]) and r["valid_from"]<=str(when)<=r["valid_to"]:
                 result.append((city,r["names"][0]))
     return result
+
+
+def editorial_cover(result):
+    """Use a distinct, location- and season-matched editorial photograph, never a fake place image."""
+    c=result.get("constraints") or {};when=str(c.get("start_date") or "")
+    try:month=date.fromisoformat(when).month
+    except ValueError:return None
+    visits=[it for day in (result.get("itinerary") or {}).get("days") or [] for it in day.get("items") or [] if it.get("type")=="attraction"]
+    if month in (11,12,1,2,3) and any(it.get("name") in ("天山天池","天山天池风景区") and "阜康" in str(it.get("query_city") or "") for it in visits):
+        p=ASSETS/"cover_tianchi_winter.jpg"
+        if p.is_file():return ("冬日天山天池 · 实景资料照 · Jacy Mao / CC BY-SA 4.0",p.read_bytes(),"https://commons.wikimedia.org/wiki/File:Frozen_heaven_lake.jpg")
+    return None

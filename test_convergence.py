@@ -156,3 +156,14 @@ class ConvergenceTest(unittest.TestCase):
         self.assertIsNone(flight_sources.roundtrip(dict(c,start_date="2027-01-02")))
         p={"days":[{"items":[]} for _ in range(6)]};info=long_haul.apply(p,c,3393)
         self.assertEqual(info["total"],5200);self.assertEqual(info["source"],"published_reference");self.assertEqual(p["days"][0]["items"][0]["start"],"08:40");self.assertEqual(p["days"][-1]["items"][-1]["start"],"16:05")
+
+    def test_editorial_cover_is_real_separate_winter_photo(self):
+        r={"constraints":{"start_date":"2027-01-01"},"itinerary":{"days":[{"items":[{"name":"天山天池风景区","type":"attraction","query_city":"阜康市"}]}]}}
+        cover=place_sources.editorial_cover(r);self.assertIsNotNone(cover);self.assertIn("Jacy Mao",cover[0]);self.assertTrue(cover[1].startswith(b"\xff\xd8"));r["constraints"]["start_date"]="2027-07-01";self.assertIsNone(place_sources.editorial_cover(r))
+
+    def test_slow_local_transit_switches_to_measured_taxi(self):
+        from travel_agent import publication_routes as r
+        pair=(0,{"end":"13:00"},{"start":"13:00"},"transit",(89.1,42.9),(89.2,42.9))
+        a={"success":True,"map_provider":"amap","duration_sec":127*60,"cost_yuan":4,"mode":"transit"}
+        b={"success":True,"map_provider":"amap","duration_sec":24*60,"cost_yuan":35,"mode":"driving"}
+        self.assertEqual(r.option_mode(pair,a),"driving");self.assertTrue(r.choose_option(pair,a,b,"driving",2))
