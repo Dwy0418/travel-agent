@@ -213,3 +213,11 @@ class ConvergenceTest(unittest.TestCase):
                 val,label=hotels.quote(p,day,2,1);self.assertEqual(val,123);self.assertIn("30分钟",label)
                 with self.assertRaises(tools.ToolError):hotels.quote(p,date(2027,1,2),2,1)
             with patch.object(hotels,"_quote_live",return_value=(None,"sold out")):self.assertEqual(hotels.quote(p,day,2,1)[0],None)
+
+    def test_cross_city_day_prefers_faster_verified_last_mile_under_one_hour(self):
+        from travel_agent import publication_routes as r
+        pair=(3,{"end":"13:00"},{"start":"13:00"},"transit",(89.1,42.9),(89.15,42.9))
+        public={"success":True,"map_provider":"amap","duration_sec":59*60,"cost_yuan":2,"mode":"transit"}
+        car={"success":True,"map_provider":"amap","duration_sec":15*60,"cost_yuan":18,"mode":"driving"}
+        self.assertIsNone(r.option_mode(pair,public));self.assertEqual(r.option_mode(pair,public,prefer_fast=True),"driving")
+        self.assertTrue(r.choose_option(pair,public,car,"driving",2,prefer_fast=True))

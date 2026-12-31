@@ -1135,7 +1135,8 @@ class TravelAgent:
                     pool = [p for p in pool if p["name"] not in used | reserved_sights and
                             (not c.get("indoor") or validator.is_indoor(p))]
                 nearby_sights = [it for it in items if it.get("type") == "attraction" and it.get("lng") is not None and it.get("lat") is not None]
-                if kind in ("food", "hotel") and nearby_sights and not validator.required_place(item, c):
+                planned_daytrip=bool(self.publication and kind=="hotel" and day.get("_publication_stay_region") and day.get("_publication_stay_region")!=day.get("_publication_region") and match)
+                if kind in ("food", "hotel") and nearby_sights and not validator.required_place(item, c) and not planned_daytrip:
                     anchor = min(nearby_sights, key=lambda it: abs((validator.parse_hm(it.get("start")) or 0)
                                  - (validator.parse_hm(item.get("start")) or 0)))
                     def local_to_anchor(p):
@@ -1155,7 +1156,11 @@ class TravelAgent:
                         match = hotel
                 if kind == "food" and match and match["name"] in used:
                     match = None
-                if kind == "hotel" and match and (self.publication or not match.get("hotel_key")) and not c.get("hotel_requirements") and not validator.required_place(item, c):
+                already_quoted=False
+                if self.publication and kind=="hotel" and match:
+                    from . import publication_inventory
+                    already_quoted=(day.get("date") or c.get("start_date")) in (self.state.get("publication_hotel_rates") or {}).get(publication_inventory.key(match),{})
+                if kind == "hotel" and match and not already_quoted and (self.publication or not match.get("hotel_key")) and not c.get("hotel_requirements") and not validator.required_place(item, c):
                     # 已核实酒店目录中的同区附近酒店报价可作为替代；原店无价不能套用别家价格。
                     quote_constraints = dict(c, start_date=day.get("date") or c.get("start_date"))
                     quoted = pricing.compare_hotels(pool, match, quote_constraints, self.state.setdefault("price_cache", {}))
@@ -1740,8 +1745,9 @@ class TravelAgent:
         if self.publication:
             from . import publication_routes
             options=[]
+            fast_days={pairs[idx][0] for idx in cross_day}
             for idx,(pair,result) in enumerate(zip(pairs,routes)):
-                alt_mode=publication_routes.option_mode(pair,result)
+                alt_mode=publication_routes.option_mode(pair,result,prefer_fast=pair[0] in fast_days)
                 if alt_mode:options.append((idx,alt_mode,pair))
             def compare_actual(option):
                 idx,alt_mode,pair=option;_,_,_,_,origin,dest=pair
@@ -1752,7 +1758,7 @@ class TravelAgent:
             if options:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(4,len(options))) as pool:
                     for idx,alt_mode,alt in pool.map(compare_actual,options):
-                        if publication_routes.choose_option(pairs[idx],routes[idx],alt,alt_mode,max(1,int(travel_constraints.get("people") or 1))):
+                        if publication_routes.choose_option(pairs[idx],routes[idx],alt,alt_mode,max(1,int(travel_constraints.get("people") or 1)),prefer_fast=pairs[idx][0] in fast_days):
                             routes[idx]=dict(alt,mode=alt_mode)
         self.state["route_issues"] = []
         daily_route_minutes = {}

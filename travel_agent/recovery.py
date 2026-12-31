@@ -330,7 +330,7 @@ def compile_slow_regional_plan(plan,c,candidates,hotel_rates,hotels):
         choices=[p for p in by_name.values() if destinations.matches(t,p)]
         if not choices:return False
         def score(p):
-            return (not bool(place_sources.price(p,city,c["start_date"])),p["name"] not in selected,selected.get(p["name"],999),len(p["name"]))
+            return (not bool(place_sources.price(p,city,c["start_date"])),not bool((place_sources.match(p,city) or {}).get("file")),p["name"] not in selected,selected.get(p["name"],999),len(p["name"]))
         p=min(choices,key=score);region=norm(p.get("query_city") or t["city"])
         if p["name"] not in {x["name"] for x in mandatory.get(region,[])}:mandatory.setdefault(region,[]).append(p)
         if region!=base and region not in remote:remote.append(region)
