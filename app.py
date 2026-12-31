@@ -9241,7 +9241,7 @@ class _PlanJob:
         except (TypeError, ValueError):
             pass
 
-    def _qualify(self, result, request):
+    def _qualify(self, result, request, engine=None):
         # Repair once using the original hard constraints; do not publish a failed draft.
         def problems(r):
             faults=journal.release_problems(r)
@@ -9253,8 +9253,18 @@ class _PlanJob:
         faults=problems(result)
         if faults and not self.cancelled.is_set() and not self.payload.get("edit_day"):
             self.live="正在自动修正规划，预算及必去地点保持不变"
-            engine=agent.TravelAgent(trace_callback=self.on_trace,cancelled=self.cancelled.is_set,publication=True)
-            result=engine.run(request+"。请重新规划，只选择有真实价格、真实照片及可行接驳的地点；必须遵守总预算和指定去处。修复："+ "；".join(faults[:12]),self.payload)
+            repair=request+"。请重新规划，只选择有真实价格、真实照片及可行接驳的地点；必须遵守总预算和指定去处。修复："+ "；".join(faults[:12])
+            if engine is not None and engine.state.get("user_constraints") and engine.state.get("prefetch"):
+                # Reuse real map, route and price results from this request instead of
+                # downloading all candidates again to repair a bad draft.
+                c=dict(engine.state["user_constraints"]);c["request"]=repair
+                for key in ("itinerary_draft","map_only_plan","prefetched_plan","publication_json","route_issues","leg_by_day","leg_transport","truncated","tool_rounds","tool_round_nudged"):
+                    engine.state.pop(key,None)
+                engine.state["user_constraints"]=c
+                result=engine._plan_loop(c,time.time())
+            else:
+                engine=agent.TravelAgent(trace_callback=self.on_trace,cancelled=self.cancelled.is_set,publication=True)
+                result=engine.run(repair,self.payload)
             faults=problems(result)
         if faults or self.cancelled.is_set():
             raise journal.ReleaseError("没有生成符合全部条件的可执行方案。本次不交付未完成的行程。"+ "；".join(faults[:2]))
@@ -9286,7 +9296,7 @@ class _PlanJob:
                 else:
                     self.result = engine.run_two_stage(self.request, self.payload, _outline_ready)
                 if not self.payload.get("edit_day"):
-                    self.result = self._qualify(self.result,self.request)
+                    self.result = self._qualify(self.result,self.request,engine)
             except BaseException as exc:  # noqa: BLE001 - 异常交给主线程展示
                 self.error = exc
                 # 先放行主线程（finished 是页面取结果的信号），再打日志：
@@ -9323,7 +9333,7 @@ class _PlanJob:
                 result = engine.run_two_stage(
                     self.request + VARIANT_SUFFIX.format(hint=hint), self.payload
                 )
-                result=self._qualify(result,self.request+VARIANT_SUFFIX.format(hint=hint))
+                result=self._qualify(result,self.request+VARIANT_SUFFIX.format(hint=hint),engine)
                 result["variant"] = {"label": label, "hint": hint}
                 with lock:
                     slots[index] = result

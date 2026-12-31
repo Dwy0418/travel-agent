@@ -29,7 +29,7 @@ from fpdf.enums import TableBordersLayout
 from fpdf.fonts import FontFace
 from PIL import Image, ImageOps
 
-from . import config, tools, zh_labels, journal
+from . import config, tools, zh_labels, journal, http_clients, place_sources
 
 _logger = logging.getLogger("travel_agent.detail")
 
@@ -37,7 +37,7 @@ ASSET_DIR = Path(__file__).resolve().parent / "assets"
 FONT_PATH = ASSET_DIR / "NotoSansSC-Regular.otf"
 APP_NAME = "TRAVEL AGENT · AI 旅行规划师"
 
-PHOTO_TIMEOUT = (3, 8)          # 连接 3s / 读取 8s：慢图不拖死整份 PDF
+PHOTO_TIMEOUT = (5, 10)          # 连接 3s / 读取 8s：慢图不拖死整份 PDF
 PHOTO_MAX_BYTES = 12 * 1024 * 1024
 PHOTO_MAX_WIDTH = 2400
 PHOTOS_PER_DAY = 3
@@ -87,11 +87,20 @@ _PHOTO_CACHE={}
 def _fetch_photo(url: str, aspect: float = 1.5) -> bytes | None:
     """服务端取高德图，超时 / 非图片 / 过大一律返回 None 走占位图。"""
     url = str(url or "")
+    if url.startswith("data:image/jpeg;base64,") and len(url)<2_000_000:
+        try:
+            import base64
+            data=base64.b64decode(url.split(",",1)[1],validate=True)
+            with Image.open(io.BytesIO(data)) as im:
+                im.verify()
+                if max(im.size)>=900 and min(im.size)>=360: return data
+        except Exception: return None
+        return None
     if not url.lower().startswith(("http://", "https://")):
         return None
     if url in _PHOTO_CACHE: return _PHOTO_CACHE[url]
     try:
-        resp = requests.get(
+        resp = http_clients.get(
             url,
             timeout=PHOTO_TIMEOUT,
             headers={"User-Agent": "Mozilla/5.0 (TravelAgent PDF)"},
@@ -320,6 +329,7 @@ def _chapter(pdf, day, index, photos):
             continue # All accounting entries remain in the separate expense ledger.
         kind=zh_labels.item_type(item.get("type"))
         detail=journal.item_notes(item)
+        if item.get("photo_credit"): detail += " · 图片："+str(item["photo_credit"])
         mode=zh_labels.transport(item.get("transport"))
         if mode and mode!="无需移动":
             detail=mode+(" · "+detail if detail else "")
@@ -379,6 +389,15 @@ def _guide(pdf,result,v):
             _record(pdf,"攻略",journal.text(entry.get("title") or entry.get("category"),"旅行提示"),journal.text(entry.get("text") or entry.get("body") or entry.get("note")))
         elif entry:
             _text(pdf,entry,10,MUTED)
+    credits={}
+    for day in v["days"]:
+        for item in day.get("items") or []:
+            if item.get("photo_source") and item.get("photo_credit"):
+                credits[item["photo_source"]]=(item.get("name"),item["photo_credit"])
+    if credits:
+        _kicker(pdf,"PHOTO CREDITS")
+        for url,(name,credit) in credits.items():
+            _text(pdf,f"{name} · {credit} · {url}",8,MUTED,4.2)
     maps=result.get("map_sources") or []
     if maps:
         _text(pdf,"地点与路线来源："+ " / ".join(str(s) for s in maps),9,MUTED)
@@ -448,10 +467,23 @@ def fetch_place_photos(days, city="", *, enrich=False):
     def gather(loc):
         n,i,it=loc
         urls=[journal.image_url(u) for u in it.get("photos") or [] if journal.image_url(u)]
-        found=[(url,data) for url in urls[:4] if (data:=_fetch_photo(url))]
+        def first(xs):
+            for url in xs:
+                data=_fetch_photo(url)
+                if data: return [(url,data)]
+            return []
+        verified=place_sources.image(it,city)
+        # Use the source-cited local photo if available; no unnecessary map image download.
+        if verified:
+            u,meta=verified
+            data=_fetch_photo(u)
+            if data:
+                if enrich: it["photo_credit"]=meta["credit"];it["photo_source"]=meta["photo_url"]
+                return [(u,data)]
+        found=first(urls[:4])
         if not found and enrich:
             urls=_find_photo_candidates(it,city)
-            found=[(url,data) for url in urls[:8] if (data:=_fetch_photo(url))]
+            found=first(urls[:8])
         return found
     with ThreadPoolExecutor(max_workers=6) as pool:
         choices=list(pool.map(gather,locations))
@@ -465,7 +497,20 @@ def fetch_place_photos(days, city="", *, enrich=False):
             if enrich: it["photos"]=[url]; it["journal_photo"]=url
             break
         else:
-            missing.append(it["name"])
+            # Try remaining same-venue URLs if the preferred image duplicated another site.
+            found=False
+            if options:
+                alt=[journal.image_url(u) for u in it.get("photos") or []]
+                for url in alt:
+                    if not url or url==options[0][0]: continue
+                    data=_fetch_photo(url)
+                    if not data: continue
+                    sig=_photo_signature(data)
+                    if any((sig^existing).bit_count()<=5 for existing in signatures): continue
+                    out[n,i]=(it["name"],data); signatures.append(sig); found=True
+                    if enrich: it["photos"]=[url]; it["journal_photo"]=url
+                    break
+            if not found: missing.append(it["name"])
     return out,missing
 
 def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:

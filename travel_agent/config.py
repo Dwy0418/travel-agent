@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -59,6 +60,7 @@ def _cfg(name: str, default: str = "") -> str:
 AMAP_KEY = _cfg("AMAP_KEY")
 TENCENT_MAP_KEY = _cfg("TENCENT_MAP_KEY")
 MAP_PROVIDER = _cfg("MAP_PROVIDER", "auto").lower()
+DOMESTIC_DIRECT = _cfg("DOMESTIC_DIRECT", "true").lower() not in ("0", "false", "no")
 MAP_PROVIDER_ORDER = tuple(
     item.strip().lower() for item in _cfg(
         "MAP_PROVIDER_ORDER", "amap,tencent,geoapify,osm"
@@ -82,6 +84,12 @@ def overseas_query(name: str) -> str:
         return ""
     if text in OVERSEAS_QUERY:
         return OVERSEAS_QUERY[text]
+    # A global provider may return a domestic Chinese address in English.
+    normalized=text.casefold()
+    if ("中国" in text or "新疆" in text or "广东" in text
+        or re.search(r"\b(?:china|xinjiang|urumqi|urümqi|shenzhen|guangdong|turpan|tulufan|fukang|beijing|shanghai|guangzhou|chengdu|hangzhou|xian)\b",normalized)):
+        return ""
+    if any("\u4e00" <= ch <= "\u9fff" for ch in text): return ""
     return text if any(ch.isascii() and ch.isalpha() for ch in text) else ""
 
 
@@ -157,7 +165,9 @@ def map_candidates(name: str = "", overseas: bool = False) -> list[str]:
         ready = (MAP_PROVIDER == "osm" or (MAP_PROVIDER == "geoapify" and GEOAPIFY_API_KEY)
                  or (MAP_PROVIDER == "amap" and AMAP_KEY) or (MAP_PROVIDER == "tencent" and TENCENT_MAP_KEY))
         return [MAP_PROVIDER] if ready else []
-    order = ("geoapify", "osm") if (overseas or is_overseas(name)) else MAP_PROVIDER_ORDER
+    order = ("geoapify", "osm") if (overseas or is_overseas(name)) else tuple(dict.fromkeys(
+        [n for n in MAP_PROVIDER_ORDER if n in ("amap","tencent")]+
+        ["amap","tencent"]+[n for n in MAP_PROVIDER_ORDER if n in ("geoapify","osm")]))
     result = [n for n in order
               if n == "osm" or (n == "geoapify" and GEOAPIFY_API_KEY)
               or (n == "amap" and AMAP_KEY) or (n == "tencent" and TENCENT_MAP_KEY)]

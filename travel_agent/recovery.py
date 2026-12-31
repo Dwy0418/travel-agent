@@ -29,7 +29,8 @@ def fill_days(plan, c, candidates, weather):
         day.update(day=n, date=when)
         days.append(day)
     plan.update(days=days, city=c["city"])
-    empty = [day for day in days if not any(i.get("type") == "attraction" for i in day["items"])]
+    cross_boundary=bool(c.get("_publication") and c.get("origin") and c.get("origin")!=c.get("city"))
+    empty = [day for day in days if not any(i.get("type") == "attraction" for i in day["items"]) and not (cross_boundary and day["day"] in (1,len(days)))]
     if not empty:
         return []
 
@@ -182,3 +183,43 @@ def ensure_visit_targets(plan, constraints, candidates, weather):
             inserted.append(target["name"])
             break
     return inserted
+
+def optimize_publication_days(plan,c,weather):
+    """Minimize inter-day backtracking with real map coordinates; fixed dates untouched."""
+    import itertools
+    from . import tools
+    days=plan.get("days") or []
+    if not c.get("_publication") or c.get("edit_day") or len(days)<4 or len(days)>9 or len(c.get("visit_targets") or [])<2: return False
+    if any(it.get("locked") or it.get("reserved") for day in days for it in day.get("items") or []): return False
+    def stops(day):
+        return [it for it in day.get("items") or [] if it.get("type") in ("hotel","food","attraction") and it.get("lng") is not None and it.get("lat") is not None]
+    def distance(a,b):
+        s,t=stops(a),stops(b)
+        if not s or not t:return 0
+        x,y=s[-1],t[0]
+        try:return tools.haversine_m(float(x["lng"]),float(x["lat"]),float(y["lng"]),float(y["lat"]))
+        except (ValueError,TypeError):return 0
+    def score(order):
+        return sum(distance(x,y) for x,y in zip(order,order[1:]))
+    original=score(days)
+    best=min(([days[0],*perm,days[-1]] for perm in itertools.permutations(days[1:-1])),key=score)
+    if original-score(best)<15000:return False
+    start=date.fromisoformat(c["start_date"]);notes={x.get("date"):x for x in weather or []}
+    for i,day in enumerate(best):
+        when=(start+timedelta(days=i)).isoformat()
+        day.update(day=i+1,date=when,weather_note="")
+    plan["days"]=best
+    return True
+
+def remove_overlapping_subsites(plan,c):
+    """A selected parent scenic area covers a named child, unless user explicitly wants it."""
+    count=0
+    for day in plan.get("days") or []:
+        sites=[it for it in day.get("items") or [] if it.get("type")=="attraction"]
+        names={it.get("name") for it in sites}
+        for it in sites:
+            text=str(it.get("name") or "")
+            parent=re.split(r"[-—·]",text,1)[0]
+            if parent!=text and parent in names and text not in c.get("request","") and not it.get("locked") and not it.get("reserved"):
+                day["items"].remove(it);count+=1
+    return count

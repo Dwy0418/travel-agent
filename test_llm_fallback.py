@@ -7,7 +7,7 @@ from travel_agent import config, llm
 class LlmRetryTests(unittest.TestCase):
     def test_retries_only_zhipu(self):
         with patch.multiple(config, ZHIPU_API_KEY="z-key", LLM_RETRIES=1), \
-             patch.object(llm.time, "sleep"), patch.object(llm.requests, "post") as post:
+             patch.object(llm.time, "sleep"), patch.object(llm.http_clients, "post") as post:
             post.side_effect = [
                 Mock(status_code=429, json=lambda: {"error": {"message": "limited"}}),
                 Mock(status_code=200, json=lambda: {"choices": [{"message": {"content": "重试成功"}}]}),
@@ -21,7 +21,7 @@ class LlmRetryTests(unittest.TestCase):
 
     def test_no_key_stops_before_network(self):
         with patch.object(config, "ZHIPU_API_KEY", ""), \
-             patch.object(llm.requests, "post") as post:
+             patch.object(llm.http_clients, "post") as post:
             with self.assertRaises(llm.LLMError) as err:
                 llm.chat([])
         post.assert_not_called()
@@ -34,7 +34,7 @@ class LlmRetryTests(unittest.TestCase):
             with self.subTest(failure=type(failure).__name__), \
                  patch.multiple(config, ZHIPU_API_KEY="mock", LLM_RETRIES=2), \
                  patch.object(llm.time, "sleep") as sleep, \
-                 patch.object(llm.requests, "post", side_effect=[failure]) as post:
+                 patch.object(llm.http_clients, "post", side_effect=[failure]) as post:
                 with self.assertRaises(llm.LLMUnavailable) as err:
                     llm.chat([])
                 self.assertNotIn("sensitive", str(err.exception))
@@ -44,7 +44,7 @@ class LlmRetryTests(unittest.TestCase):
     def test_temporary_http_errors_retry_then_hand_off(self):
         for code in (429, 500, 503):
             with self.subTest(code=code), patch.multiple(config, ZHIPU_API_KEY="mock", LLM_RETRIES=1), \
-                 patch.object(llm.time, "sleep") as sleep, patch.object(llm.requests, "post") as post:
+                 patch.object(llm.time, "sleep") as sleep, patch.object(llm.http_clients, "post") as post:
                 post.return_value = Mock(status_code=code, json=lambda: {"error": "limited"})
                 with self.assertRaises(llm.LLMUnavailable):
                     llm.chat([])
@@ -54,7 +54,7 @@ class LlmRetryTests(unittest.TestCase):
     def test_configuration_errors_are_not_temporary(self):
         for code in (400, 401, 402, 403, 404, 422):
             with self.subTest(code=code), patch.object(config, "ZHIPU_API_KEY", "mock"), \
-                 patch.object(llm.requests, "post") as post:
+                 patch.object(llm.http_clients, "post") as post:
                 post.return_value = Mock(status_code=code, json=lambda: {"error": "sensitive"})
                 with self.assertRaises(llm.LLMError) as err:
                     llm.chat([])
@@ -70,7 +70,7 @@ class LlmRetryTests(unittest.TestCase):
         ))
         for data in payloads:
             with self.subTest(data=data), patch.object(config, "ZHIPU_API_KEY", "mock"), \
-                 patch.object(llm.requests, "post") as post:
+                 patch.object(llm.http_clients, "post") as post:
                 post.return_value = Mock(status_code=200, json=Mock(side_effect=[data]))
                 with self.assertRaises(llm.LLMUnavailable):
                     llm.chat([])
@@ -78,7 +78,7 @@ class LlmRetryTests(unittest.TestCase):
 
     def test_tool_only_response_is_valid(self):
         message = {"content": None, "tool_calls": [{"function": {"name": "geocode", "arguments": "{}"}}]}
-        with patch.object(config, "ZHIPU_API_KEY", "mock"), patch.object(llm.requests, "post") as post:
+        with patch.object(config, "ZHIPU_API_KEY", "mock"), patch.object(llm.http_clients, "post") as post:
             post.return_value = Mock(status_code=200, json=lambda: {"choices": [{"message": message}]})
             self.assertEqual(llm.chat([])[0], message)
 

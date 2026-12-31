@@ -13,7 +13,7 @@ from typing import Any
 
 import requests
 
-from . import config
+from . import config, http_clients
 from . import osm_map
 from . import tencent_map
 from . import geo_map
@@ -71,13 +71,13 @@ def _get_json(
     amap = url.startswith("https://restapi.amap.com/")
     geo = url.startswith("https://api.geoapify.com/")
     if timeout is None:
-        timeout = 4 if amap and config.MAP_PROVIDER == "auto" else config.HTTP_TIMEOUT
+        timeout = (5,8) if amap and config.MAP_PROVIDER == "auto" else config.HTTP_TIMEOUT
     if retries is None:
         retries = 0 if amap or geo else config.HTTP_RETRIES
     last_error: Exception | None = None
     for attempt in range(retries + 1):
         try:
-            resp = requests.get(url, params=params, timeout=timeout)
+            resp = http_clients.get(url, params=params, timeout=timeout)
             resp.raise_for_status()
             data = resp.json()
             if not isinstance(data, dict):
@@ -309,7 +309,7 @@ def _route_cost(mode: str, distance_m: float, path: dict[str, Any]) -> float:
     if mode == "driving":
         taxi = _to_float(cost.get("taxi_fee"))
         return round(taxi if taxi is not None else max(10.0, km * 2.5), 1)
-    fee = _to_float(cost.get("transit_fee")) or _to_float(cost.get("ticket_price"))
+    fee = _to_float(cost.get("transit_fee")) or _to_float(cost.get("ticket_price")) or _to_float(path.get("cost"))
     return round(fee if fee is not None else max(2.0, km * 0.3), 1)
 
 
@@ -388,11 +388,13 @@ def plan_route(
     if mode == "transit" and overseas:
         candidates = ["transitous", *candidates]
     last = {"success": False, "mode": mode, "error": "没有可用地图服务"}
+    attempts=[]
     for provider in candidates:
         if overseas and provider in ("amap", "tencent"):
             continue
         last = _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas)
         if not last.get("success"):
+            attempts.append({"provider":provider,"ok":False,"reason":str(last.get("error") or "")[:120]})
             continue
         reason = _route_anomaly(str(last.get("mode") or mode), last.get("distance_m"), last.get("duration_sec"), allow_intercity)
         if reason:
@@ -409,7 +411,9 @@ def plan_route(
             }
             continue
         last["map_provider"] = provider
+        last["map_attempts"]=attempts+[{"provider":provider,"ok":True}]
         return last
+    last["map_attempts"]=attempts
     return last
 
 
@@ -497,7 +501,7 @@ def _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mod
             taxi_cost = _to_float((data.get("route") or {}).get("taxi_cost"))
             if taxi_cost is not None:
                 cost_yuan = round(taxi_cost, 1)
-        return {
+        result={
             "success": True,
             "mode": mode,
             "distance_m": round(distance),
@@ -505,6 +509,17 @@ def _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mod
             "cost_yuan": cost_yuan,
             "estimated": False,
         }
+        if mode=="transit":
+            lines=[]
+            for segment in first.get("segments") or []:
+                if not isinstance(segment,dict): continue
+                bus=segment.get("bus") or {}
+                for line in bus.get("buslines") or []:
+                    if line.get("name"): lines.append(_text(line["name"]))
+                railway=segment.get("railway") or {}
+                if isinstance(railway,dict) and railway.get("name"): lines.append(_text(railway["name"]))
+            if lines: result["summary"]=" → ".join(dict.fromkeys(lines))
+        return result
     except Exception as exc:  # noqa: BLE001 - 降级估算
         return {
             "success": False,

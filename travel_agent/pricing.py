@@ -7,7 +7,7 @@ import re
 import unicodedata
 from datetime import date, timedelta
 
-from . import config, hotels, official, osm_map, tools
+from . import config, hotels, official, osm_map, tools, place_sources
 
 
 def _positive(value):
@@ -152,6 +152,12 @@ def _quote(item, poi, city, kind, check_in, people, rooms):
         elif kind == "food":
             price = _meal(item, city, poi)
         else:
+            fact=place_sources.price(poi or item,city,check_in)
+            if fact:
+                extra={"price_url":fact["price_url"]}
+                if fact.get("hours"): extra["open_time"]=fact["hours"]
+                if fact.get("booking"): extra["needs_booking"]=True
+                return (fact["price"],fact["source"]+" · 成人参考价"),extra
             price = _official(item, city, poi, kind)
             if not price:
                 page = official.price_page(poi, city)
@@ -210,7 +216,7 @@ def apply(itinerary, constraints, candidates, cache=None):
         poi = next((p for _, p in candidates if p.get("name") == name and p.get("lng") == item.get("lng")
                     and p.get("lat") == item.get("lat")), {})
         check_in = None
-        if kind == "hotel":
+        if kind in ("hotel","attraction"):
             try:
                 check_in = (date.fromisoformat(day["date"]) if day.get("date") else
                             date.fromisoformat(constraints["start_date"]) + timedelta(days=index))

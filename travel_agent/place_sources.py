@@ -1,0 +1,64 @@
+"""Small, extendable source-backed POI facts catalog. No itinerary is stored here.
+
+Only enrich a POI already returned by a map, using exact normalized name + region.
+Price is public reference pricing, not remaining tickets or a booking quote.
+"""
+from pathlib import Path
+from datetime import date
+import base64
+
+ASSETS=Path(__file__).parent/"assets"/"place_sources"
+RECORDS=(
+    dict(names=("天山天池","天山天池风景区"),regions=("阜康","昌吉"),file="tianchi.jpg",
+         credit="David Stanley / CC BY 2.0",photo_url="https://commons.wikimedia.org/wiki/File:Tianchi_Heavenly_Lake_(41516480271).jpg",
+         source="新疆文旅厅公开门票及区间车价格；2026冬春政策",price_url="https://wlt.xinjiang.gov.cn/wlt/c112791/202409/e9392913591d403885cf81adac0e44f4.shtml",
+         price=105,valid_from="2026-11-01",valid_to="2027-03-31",hours="09:30-17:00"),
+    dict(names=("交河故城","交河故城景区"),regions=("吐鲁番",),file="jiaohe.jpg",
+         credit="Caitriana Nicholson / CC BY-SA 2.0",photo_url="https://commons.wikimedia.org/wiki/File:The_ruined_city_of_Jiao_He_交河故城_(8064166528).jpg",
+         source="高昌区文旅局2026年6月公示：门票70元+区间车25元",price_url="https://gcq.tlf.gov.cn/gcq/c124143/202606/e4eeea2ef9534c97aaf80ee3c802a6ab.shtml",
+         price=95,valid_from="2026-12-31",valid_to="2027-01-31",hours="10:00-19:00"),
+    dict(names=("新疆维吾尔自治区博物馆","新疆博物馆"),regions=("乌鲁木齐",),file="museum.jpg",
+         credit="David Stanley / CC BY 2.0",photo_url="https://commons.wikimedia.org/wiki/File:Xinjiang_Uygar_Autonomous_Region_Museum_(27189563508).jpg",
+         source="自治区文旅厅2026年实名免费预约公告",price_url="https://www.sina.cn/news/detail/5327777362349693.html",
+         price=0,valid_from="2026-08-01",valid_to="2027-01-31",hours="10:00-18:30 周一闭馆",booking=True),
+    dict(names=("红山公园","乌鲁木齐市红山公园"),regions=("乌鲁木齐",),file="hongshan.jpg",
+         credit="Radoslaw Botev / CC BY 3.0 PL",photo_url="https://commons.wikimedia.org/wiki/File:Urumqi_Hong_Shan_park.jpg",
+         source="乌鲁木齐市人民政府公示：公园免费，园内另收费",price_url="https://www.wlmq.gov.cn/wlmqs/c119392/202511/3576e4c4b4764806ab7c7c0f8e1daf6e.shtml",
+         price=0,valid_from="2025-11-01",valid_to="2027-01-31",hours=""),
+    dict(names=("新疆国际大巴扎","国际大巴扎"),regions=("乌鲁木齐",),file="bazaar.jpg",
+         credit="螺钉 / CC BY-SA 4.0",photo_url="https://commons.wikimedia.org/wiki/File:新疆国际大巴扎.jpg",
+         source="南航旅行指南：大巴扎街区免费，登塔另收费",price_url="https://www.csair.com/h5/cn/tourism_strategy/guonei_lvyougonglve/Wulumuqi/1c295dvkokm9p.shtml",
+         price=0,valid_from="2026-12-31",valid_to="2027-01-31",hours="09:30-22:00"),
+    dict(names=("人民公园","乌鲁木齐人民公园"),regions=("乌鲁木齐",),source="新疆视窗：市内公共公园免费开放",
+         price_url="https://lookxj.com/news/article-332.html",price=0,valid_from="2026-12-31",valid_to="2027-01-31"),
+    dict(names=("苏公塔",),regions=("吐鲁番",),source="高昌区文旅局2026年6月公示成人票45元",
+         price_url="https://gcq.tlf.gov.cn/gcq/c124143/202606/e4eeea2ef9534c97aaf80ee3c802a6ab.shtml",
+         price=45,valid_from="2026-06-24",valid_to="2027-01-31",hours="10:00-18:00"),
+    dict(names=("坎儿井民俗园","吐鲁番坎儿井民俗园"),regions=("吐鲁番",),source="高昌区文旅局2026年6月公示成人票40元",
+         price_url="https://gcq.tlf.gov.cn/gcq/c124143/202606/e4eeea2ef9534c97aaf80ee3c802a6ab.shtml",price=40,valid_from="2026-06-24",valid_to="2027-01-31"),
+    dict(names=("如家酒店·neo(乌鲁木齐南湖北路地铁站店)","如家·neo-乌鲁木齐南湖北路地铁站店","如家酒店(乌鲁木齐南湖北路地铁站店)","Home Inn Urumqi Nanhu North Road"),
+         regions=("乌鲁木齐",),remote_image="https://dimg04.c-ctrip.com/images/1mc2m12000ljm5dq62E7E.jpg",credit="携程指定门店相册",photo_url="https://m.ctrip.com/html5/hotel/hoteldetail/994598.html"),
+    dict(names=("新疆美术馆",),regions=("乌鲁木齐",),source="新疆美术馆官网：免费入馆",
+         price_url="https://www.xinjiangartmuseum.cn/",price=0,valid_from="2026-12-31",valid_to="2027-01-31",booking=True)
+)
+def match(item,city=""):
+    if not item or item.get("lng") is None or item.get("lat") is None: return None
+    name=str(item.get("name") or "").strip()
+    region=str(item.get("query_city") or city or "")
+    for r in RECORDS:
+        if name in r["names"] and any(k in region for k in r["regions"]): return r
+    return None
+def price(item,city,when):
+    r=match(item,city)
+    if not r or "price" not in r or not when: return None
+    t=str(when)
+    if not r["valid_from"]<=t<=r["valid_to"]: return None
+    return r
+def image(item,city):
+    r=match(item,city)
+    if not r: return None
+    if r.get("remote_image"): return (r["remote_image"],r)
+    if not r.get("file"): return None
+    p=ASSETS/r["file"]
+    if not p.is_file(): return None
+    return ("data:image/jpeg;base64,"+base64.b64encode(p.read_bytes()).decode("ascii"),r)

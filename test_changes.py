@@ -56,7 +56,7 @@ def sample():
 
 class API(TestCase):
     @patch.object(config, "ZHIPU_API_KEY", "local-mock")
-    @patch.object(llm.requests, "post")
+    @patch.object(llm.http_clients, "post")
     def test_request(self, post):
         post.return_value = Mock(
             status_code=200,
@@ -75,7 +75,7 @@ class API(TestCase):
         self.assertIn("strict", schema[0]["function"])
 
     @patch.object(config, "ZHIPU_API_KEY", "local-mock")
-    @patch.object(llm.requests, "post")
+    @patch.object(llm.http_clients, "post")
     def test_error_no_echo(self, post):
         post.return_value = Mock(
             status_code=401,
@@ -88,7 +88,7 @@ class API(TestCase):
         self.assertEqual(post.call_count, 1)
 
     @patch.object(config, "ZHIPU_API_KEY", "")
-    @patch.object(llm.requests, "post")
+    @patch.object(llm.http_clients, "post")
     def test_missing_model_has_no_fallback(self, post):
         with self.assertRaises(llm.LLMError):
             llm.chat([])

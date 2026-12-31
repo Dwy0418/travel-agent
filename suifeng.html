@@ -394,7 +394,7 @@ function journalPhoto(d){
 function journalMarkup(){
  const seen=new Set();
  function placePhoto(x){
-  const u=(x.photo_checked?[x.journal_photo]:(x.photos||[])).find(v=>/^https:\/\//i.test(v)&&!seen.has(v));
+  const u=(x.photo_checked?[x.journal_photo]:(x.photos||[])).find(v=>(/^https:\/\//i.test(v)||/^data:image\/jpeg;base64,/.test(v))&&!seen.has(v));
   if(!u)return '';seen.add(u);
   return '<figure class="pj-place-photo"><img src="'+safe(u)+'" alt="'+safe(x.name)+'" referrerpolicy="no-referrer"></figure>'
  }

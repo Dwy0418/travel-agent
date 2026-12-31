@@ -353,13 +353,65 @@ def extract_json(text: str, require_days: bool = False) -> dict[str, Any] | None
     return None if require_days else fallback
 
 
+def _normalize_plan(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize representation only; never invent an absent venue or time."""
+    plan=dict(raw)
+    if not isinstance(plan.get("days"),list): return plan
+    days=[]
+    kinds={"景点":"attraction","游览":"attraction","餐饮":"food","用餐":"food","餐厅":"food","住宿":"hotel","酒店":"hotel","交通":"transport","休息":"rest"}
+    modes={"驾车":"driving","自驾":"driving","打车":"driving","步行":"walking","公交":"transit","地铁":"transit","公交地铁":"transit"}
+    for index,day in enumerate(plan["days"],1):
+        if not isinstance(day,dict): days.append(day); continue
+        d=dict(day)
+        if d.get("day") is None: d["day"]=d.get("day_number") or index
+        if isinstance(d.get("day"),str):
+            label=d["day"].strip()
+            digit=re.fullmatch(r"(?:第\s*|day\s*)?(\d{1,2})\s*(?:天|日)?",label,re.I)
+            chinese=re.fullmatch(r"第?([一二三四五六七八九十])(?:天|日)",label)
+            if digit: d["day"]=int(digit.group(1))
+            elif chinese: d["day"]="一二三四五六七八九十".index(chinese.group(1))+1
+            elif re.fullmatch(r"\d{4}-\d{2}-\d{2}",label): d["date"]=d.get("date") or label; d["day"]=index
+        if d.get("items") is None:
+            d["items"]=d.get("activities") or d.get("stops") or []
+        for key in ("date","weather_note"):
+            if d.get(key) is None: d[key]=""
+        if isinstance(d["items"],list):
+            items=[]
+            for it in d["items"]:
+                if not isinstance(it,dict): items.append(it); continue
+                row=dict(it)
+                for target,aliases in {"name":("poi_name","place","title"),"start":("start_time","time_start"),"end":("end_time","time_end")}.items():
+                    if not row.get(target):
+                        for alias in aliases:
+                            if isinstance(row.get(alias),str) and row[alias].strip(): row[target]=row[alias];break
+                if isinstance(row.get("type"),str): row["type"]=kinds.get(row["type"],row["type"])
+                elif row.get("type") is None: row["type"]="attraction"
+                if isinstance(row.get("transport"),str): row["transport"]=modes.get(row["transport"],row["transport"])
+                elif row.get("transport") is None: row["transport"]="driving"
+                for key in ("note","open_time","reserved","cost_basis"):
+                    if row.get(key) is None: row[key]=""
+                if row.get("needs_booking") is None: row["needs_booking"]=False
+                items.append(row)
+            d["items"]=items
+        days.append(d)
+    plan["days"]=days
+    for key in ("city","summary"):
+        if plan.get(key) is None: plan[key]=""
+    if plan.get("tips") is None: plan["tips"]=[]
+    elif isinstance(plan["tips"],str): plan["tips"]=[plan["tips"]]
+    return plan
+
 def parse_itinerary(text: str) -> tuple[dict[str, Any] | None, str | None]:
-    """文本 -> 结构化行程。返回 (itinerary, None) 或 (None, 错误说明)。"""
+    """文本 -> 结构化行程。保留真实缺失字段，报告精确路径，不重建不存在的行程。"""
     raw = extract_json(text, require_days=True)
     if raw is None:
         hint = "（JSON 可能被截断）" if len(text) > 1500 else ""
         return None, f"没有找到含 days 的合法 JSON 行程对象{hint}"
     try:
-        return Itinerary.model_validate(raw).model_dump(), None
-    except Exception as exc:  # noqa: BLE001
-        return None, f"行程 JSON 结构不符合要求：{str(exc).splitlines()[0]}"
+        return Itinerary.model_validate(_normalize_plan(raw)).model_dump(), None
+    except ValidationError as exc:
+        errors=exc.errors(include_input=False)
+        detail="；".join(".".join(str(p) for p in e["loc"])+": "+e["msg"] for e in errors[:6])
+        return None,"行程 JSON 结构不符合要求："+detail
+    except Exception as exc:
+        return None, f"行程 JSON 结构不符合要求：{type(exc).__name__}"

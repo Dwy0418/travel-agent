@@ -147,7 +147,7 @@ def is_indoor(item: dict[str, Any]) -> bool:
 def required_place(item: dict[str, Any], constraints: dict[str, Any]) -> bool:
     name = str(item.get("name") or "").strip()
     return bool(item.get("reserved") or item.get("locked") or (name and name in str(constraints.get("must_do") or ""))
-                or (item.get("type") == "attraction" and any(destinations.matches(t, item) for t in constraints.get("visit_targets") or [])))
+                or (item.get("type") == "attraction" and (item.get("_required_city_representative") or any(destinations.matches(t, item) for t in constraints.get("visit_targets") or [] if not constraints.get("_publication") or t.get("kind")=="sight"))))
 
 
 TIME_RANGE = re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})\s*[-~～至到]\s*(\d{1,2})\s*[:：]\s*(\d{2})")
@@ -630,7 +630,8 @@ def validate(
         day_weather = weather.get(current.isoformat()) if current else None
         items = day.get("items") or []
         attractions = [item for item in items if item.get("type") == "attraction"]
-        if not attractions:
+        transport_only_boundary=bool(constraints.get("_publication") and constraints.get("origin") and constraints.get("origin")!=constraints.get("city") and index in (0,len(days)-1))
+        if not attractions and not transport_only_boundary:
             issues.append(f"{label}没有任何景点安排，请补充")
 
         # 时间格式与先后顺序
@@ -793,7 +794,7 @@ def validate(
                 if end_min - start_min >= 45 and start_min <= 14 * 60 + 30 and end_min >= 11 * 60 + 30:
                     rest_ok = True
                     break
-            if not rest_ok:
+            if not rest_ok and (attractions or not transport_only_boundary):
                 issues.append(
                     f"{label}是带老人 / 慢节奏行程，但没有 12:00-14:00 的休息安排；"
                     "请加一条 type=rest 的条目（不少于 45 分钟），并相应减少景点或缩短停留"

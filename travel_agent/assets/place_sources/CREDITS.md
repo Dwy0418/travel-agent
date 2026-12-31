@@ -1,0 +1,10 @@
+# Place-source image credits
+
+These images are travel-guide fallback assets matched to an existing map POI by exact place name and region. They are not sample itineraries, and do not depict the weather on the travel date. Images are shown whole, resized/re-encoded from retrieved photos.
+- tianchi.jpg: David Stanley, Tianchi Heavenly Lake (41516480271).jpg, CC BY 2.0 — https://commons.wikimedia.org/wiki/File:Tianchi_Heavenly_Lake_(41516480271).jpg — https://creativecommons.org/licenses/by/2.0/
+- jiaohe.jpg: Caitriana Nicholson, The ruined city of Jiao He 交河故城 (8064166528).jpg, CC BY-SA 2.0 — https://commons.wikimedia.org/wiki/File:The_ruined_city_of_Jiao_He_交河故城_(8064166528).jpg — https://creativecommons.org/licenses/by-sa/2.0/
+- museum.jpg: David Stanley, Xinjiang Uygar Autonomous Region Museum (27189563508).jpg, CC BY 2.0 — https://commons.wikimedia.org/wiki/File:Xinjiang_Uygar_Autonomous_Region_Museum_(27189563508).jpg — https://creativecommons.org/licenses/by/2.0/
+- hongshan.jpg: Radosław Botev, Urumqi Hong Shan park.jpg, CC BY 3.0 Poland — https://commons.wikimedia.org/wiki/File:Urumqi_Hong_Shan_park.jpg — https://creativecommons.org/licenses/by/3.0/pl/
+- bazaar.jpg: 螺钉, 新疆国际大巴扎.jpg, CC BY-SA 4.0 — https://commons.wikimedia.org/wiki/File:新疆国际大巴扎.jpg — https://creativecommons.org/licenses/by-sa/4.0/
+
+These works retain their respective licenses. Map data and current travel conditions must still pass validation; photo source does not assert reservations or current conditions.

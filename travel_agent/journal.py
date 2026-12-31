@@ -59,6 +59,9 @@ def weather(day):
     return text(day.get("weather_note"),"天气待核实")
 
 def image_url(value):
+    value=text(value)
+    if value.startswith("data:image/jpeg;base64,") and len(value)<2_000_000:
+        return value
     try:
         u=urlsplit(text(value))
         return text(value) if u.scheme in ("https","http") and u.hostname and not u.username and not u.password else ""

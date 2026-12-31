@@ -8,7 +8,7 @@ from typing import Any
 
 import requests
 
-from . import config
+from . import config, http_clients
 
 
 class LLMError(RuntimeError):
@@ -66,7 +66,7 @@ def chat(
     for attempt in range(config.LLM_RETRIES + 1):
         try:
             headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
-            resp = requests.post(base_url.rstrip("/") + "/chat/completions", json=payload,
+            resp = http_clients.post(base_url.rstrip("/") + "/chat/completions", json=payload,
                                  timeout=(8, config.LLM_TIMEOUT), allow_redirects=False,
                                  headers=headers)
         except requests.Timeout:
