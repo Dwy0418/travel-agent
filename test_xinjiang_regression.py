@@ -147,7 +147,9 @@ class XinjiangRegression(unittest.TestCase):
                 return {"success":bool(pois),"pois":pois,"map_provider":"geoapify"}
             return {"success":False}
         chat=lambda *a,**k: ({"role":"assistant","content":json.dumps(model_plan,ensure_ascii=False)}, {})
-        with patch.object(tools,"execute_tool",side_effect=fake_tool), patch.object(hotels,"catalog",return_value=[]), \
+        with patch.object(tools,"execute_tool",side_effect=fake_tool), \
+             patch.object(tools,"search_poi",side_effect=lambda city,keyword,count=5,**kw: fake_tool("search_poi",{"city":city,"keyword":keyword,"count":count})), \
+             patch.object(hotels,"catalog",return_value=[]), \
              patch.object(pricing,"_quote",return_value=((None,"模拟价格待核实"),{})), patch.object(config,"MAX_ITERATIONS",2):
             result=agent.TravelAgent(chat=chat).run(raw["request"],raw)
         items=[it for d in result["itinerary"]["days"] for it in d["items"]]

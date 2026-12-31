@@ -25,7 +25,7 @@ from urllib.parse import quote, unquote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, covers, digest, draft, agent, config, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, covers, digest, draft, agent, config, journal, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -7330,10 +7330,10 @@ def render_today(result):
                     _commit_revision(new, f"第 {day_no} 天按晚 {minutes} 分钟顺延，已完成和已锁定的站没动；"
                                           f"现在「{first.get('name')}」{first.get('start')} 开始。可撤销。")
                     st.rerun()
-        html = nowmod.carry_on_html(result, today=stamp.date())
-        act[3].download_button("下载离线随身版（.html）", data=html.encode("utf-8"),
+        snapshot = deepcopy(result)
+        act[3].download_button("下载离线随身手册（.html）", data=lambda: nowmod.carry_on_html(snapshot, today=stamp.date()).encode("utf-8"),
                                file_name=f"{c.get('city') or '行程'}-随身版.html", mime="text/html",
-                               key="carry_download", width="stretch",
+                               key="carry_download", width="stretch", on_click="ignore",
                                help="单文件、全内联样式，断网也能看时间、地点和待核实信息。")
 
 
@@ -9995,56 +9995,24 @@ def _qy_stop_html(item: dict[str, Any]) -> str:
 
 
 def render_day_card(day: dict[str, Any]) -> None:
-    """第 11 部分：每日安排改为穷游式行程卡（天数 + 出发日期 + 途经城市 + 图卡）。"""
-    items = day.get("items") or []
-    note = str(day.get("weather_note") or "")
-    icon = _weather_icon(note)
-    temp = _weather_temp(note)
-    weather_badge = (icon + " " + temp).strip() or icon
-    day_no = int(day.get("day") or 1)
-    theme = _day_theme(items)
-
+    """Daily editorial chapter; actions remain attached to the actual day."""
     result = st.session_state.get("result") or {}
     c = result.get("constraints") or {}
     itinerary = result.get("itinerary") or {}
-    city = str(itinerary.get("city") or c.get("city") or "")
-    date_txt = _qy_day_date_txt(c, day, day_no - 1)
-    date_badge = ("<span class='qy-date'>" + escape(date_txt) + "</span>") if date_txt else ""
-    sub_txt = theme or "自由安排"
-
-    with card():
-        st.markdown(
-            "<div class='qy-dayhead'>"
-            "<div class='qy-daybadge'><b>" + str(day_no) + "</b><span>天</span></div>"
-            "<div class='qy-dayhead-main'>"
-            "<div class='qy-dayhead-t'>第 " + str(day_no) + " 天"
-            + ("<span class='qy-weather'>" + escape(weather_badge) + "</span>" if weather_badge else "")
-            + "</div>"
-            "<div class='qy-dayhead-s'>" + escape(sub_txt) + "</div>"
-            "</div>"
-            + date_badge
-            + "</div>"
-            + _qy_day_chips(items, city),
-            unsafe_allow_html=True,
-        )
-        if not items:
-            st.caption("本日暂无安排，可以自由逛逛。")
-            if result:
-                _render_day_edit(day)
-            return
-        st.markdown(
-            "<div class='qy-stops'>" + "".join(_qy_stop_html(it) for it in items) + "</div>",
-            unsafe_allow_html=True,
-        )
-        # 末日返程核对：只显示算得清的结果；缺返程或接驳信息时不占版面
-        if c and day_no == len(itinerary.get("days") or []) and timeline.deadline(c).get("known"):
-            check = timeline.check_day(day, c)
-            if check.get("status") == "late":
-                st.warning("⏰ " + check["note"])
-            elif check.get("status") == "ok":
-                st.caption("⏰ " + check["note"])
-        if result:
-            _render_day_edit(day)
+    day_no = int(day.get("day") or 1)
+    def extras(item):
+        nav=_nav_anchor(item)
+        booking=timeline.booking_flags(item)
+        return ("<div class='journal-detail'>"+escape(booking)+"</div>" if booking else "")+(_price_link(item) or "")+nav
+    st.markdown(journal.chapter_html(day,extra=extras),unsafe_allow_html=True)
+    if c and day_no == len(itinerary.get("days") or []) and timeline.deadline(c).get("known"):
+        check=timeline.check_day(day,c)
+        if check.get("status")=="late":
+            st.warning(check["note"])
+        elif check.get("status")=="ok":
+            st.caption(check["note"])
+    if result:
+        _render_day_edit(day)
 
 
 # ---------------------------------------------------------------------------
@@ -10229,38 +10197,9 @@ def _weather_desc(note: str) -> str:
 
 
 def render_dashboard(result: dict[str, Any], itinerary: dict[str, Any], days: list[dict[str, Any]]) -> None:
-    """顶部看板：目的地、天气、预估花费（不展示耗时等工程指标）。"""
-    c = result["constraints"]
-    budget = result["budget"]
-    total = float(budget.get("total") or 0)
-    cap = float(c.get("budget") or 0)
-    city = itinerary.get("city") or c.get("city") or ""
-    weather_icon, temp = _first_weather(days)
-
-    weather_value = escape(f"{weather_icon} {temp}".strip()) if temp else "待核实"
-    first_note = str(days[0].get("weather_note") or "") if days else ""
-    weather_sub = _weather_desc(first_note) or "以当地实际为准"
-
-    cover = "lake"
-    if result.get("example"):
-        for key, route in studio.ROUTES.items():
-            if key.split("-")[0] == city:
-                cover = "routes/" + route[1]
-                break
-    st.markdown(
-        f"<div class='dash trip_over' style='--photo:url({studio.image_uri(cover)})'>"
-        f"<div class='dash-card'><div class='dash-label'>目的地</div>"
-        f"<div class='dash-value'>{escape(str(city))}</div>"
-        f"<div class='dash-sub'>{int(c.get('days') or 0)} 天 · {int(c.get('people') or 0)} 人同行</div></div>"
-        f"<div class='dash-card'><div class='dash-label'>天气</div>"
-        f"<div class='dash-value'>{weather_value}</div>"
-        f"<div class='dash-sub'>{escape(weather_sub)}</div></div>"
-        "<div class='dash-card dash-amber'><div class='dash-label'>预估花费</div>"
-        f"<div class='dash-value'>¥{total:,.0f}</div>"
-        f"<div class='dash-sub'>预算 ¥{cap:,.0f}</div></div>"
-        "</div>",
-        unsafe_allow_html=True,
-    )
+    """Magazine cover: a destination photograph, editorial title and honest trip status."""
+    st.html(Path(__file__).parent / "travel_agent" / "assets" / "journal.css")
+    st.markdown(journal.cover_html(result),unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
@@ -10499,10 +10438,9 @@ def _table_rows(days: list[dict[str, Any]]) -> str:
                 cost = 0.0
             unknown_price = str(item.get("cost_basis") or "").lower() == "unknown"
             estimated_price = str(item.get("cost_basis") or "").lower() == "estimated"
-            if cost and estimated_price:
-                cost_txt = f"¥{cost:g}（估）"
-            else:
-                cost_txt = f"¥{cost:g}" if cost else ("待核实" if unknown_price or item.get("draft_price") else "免费")
+            cost_txt = journal.price(item)
+            if cost and estimated_price and "估算" not in cost_txt:
+                cost_txt += " · 估算"
             note = " · ".join(str(item[k]) for k in ("address", "note") if item.get(k))
             parts.append(
                 "<tr>"
@@ -11149,6 +11087,7 @@ def show_result(result: dict[str, Any]) -> None:
         _undo_one()
         st.rerun()
 
+    render_dashboard(result, itinerary, days)
     # ci-export-call 导出与分享中心（第 6 部分）：分享链接 + 日历(.ics) + 每日路线图
     _remember_trip(result)
     variant_note = st.session_state.pop("_variant_note", "")
@@ -11177,9 +11116,7 @@ def show_result(result: dict[str, Any]) -> None:
         st.caption(result["map_notice"])
     if result.get("status") in ("max_iterations", "needs_adjustment") and result.get("issues"):
         st.warning("规划尚有未核实项：" + "；".join(str(x) for x in result["issues"][:3]))
-    render_dashboard(result, itinerary, days)
-    render_today(result)
-    changes_ui.render(result,_commit_revision,undo=_undo_one)
+    # Keep adjustment controls right next to the first chapter, above the travel sections.
 
     # 大纲到终稿如果有差异，明确告诉用户改了什么，而不是静默替换
     diff_note = st.session_state.get("_outline_diff_note")
@@ -11199,7 +11136,7 @@ def show_result(result: dict[str, Any]) -> None:
         pending.extend(unknown)
     if problems:
         st.warning(f"这份方案有 {len(problems)} 项需要处理，出发前请核对。")
-        with st.expander("查看待处理事项", expanded=True):
+        with st.expander("查看待处理事项", expanded=False):
             for issue in problems:
                 st.text(str(issue))
     if pending and not result.get("example") and not result.get("draft"):
@@ -11232,76 +11169,79 @@ def show_result(result: dict[str, Any]) -> None:
             st.session_state.pop("result",None)
             studio.go("home")
             st.rerun()
-        if not result.get("draft"):
-            render_ai_bubble(itinerary,c)
     head_cols = st.columns([3, 1])
     with head_cols[0]:
-        st.subheader("行程一览")
+        st.markdown("#### 翻开你的专属旅行手册")
     with head_cols[1]:
         # 延迟生成，避免打开或修改行程时等待所有照片下载。
         snapshot = deepcopy(result)
         full_width_download(
-            "下载行程单 PDF", data=lambda: pdf_export.build_itinerary_pdf(snapshot),
-            file_name=f"{c['city']}-{c['days']}天行程单.pdf",
+            "下载杂志 PDF", data=lambda: pdf_export.build_itinerary_pdf(snapshot),
+            file_name=f"{c['city']}-{c['days']}天私人旅行杂志.pdf",
             mime="application/pdf", on_click="ignore",
         )
 
-    if not days:
-        rows = zh_labels.plan_rows(itinerary) or []
-        if rows:
-            st.warning("行程结构不完整，以下为可用信息的整理结果。")
-            for row in rows:
-                st.write(row)
+    daily_tab, stays_tab, costs_tab, guide_tab = st.tabs(["每日行程", "住宿", "费用", "攻略"])
+    with daily_tab:
+        st.markdown("#### 旅途中，随手调整")
+        render_today(result)
+        changes_ui.render(result,_commit_revision,undo=_undo_one)
+        if days:
+            st.markdown("#### 每日篇章")
+            for day in days:
+                render_day_card(day)
         else:
-            st.info("这次没有生成可展示的行程，请调整需求后重试。")
-
-    with st.expander("按天查看费用和备注"):
-        render_itinerary_table(days)
-    _render_export_hub(result,c,days)
-    render_digest_block(result)
-
-    if days:
-        st.subheader("每日详情")
-        for day in days:
-            render_day_card(day)
-
-    st.subheader("预算与花费")
-    _econ_notice = st.session_state.pop("_econ_notice", None)
-    if _econ_notice is not None:
-        if _econ_notice:
-            st.success(
-                "已就地压缩预算：住宿改为青年旅舍床位、餐饮改为简餐，"
-                f"共调整 {int(_econ_notice)} 个条目，金额为经济标准估算（非实时价格）。"
+            rows=zh_labels.plan_rows(itinerary) or []
+            if rows:
+                st.warning("行程结构不完整，以下为可用信息的整理结果。")
+                for row in rows:
+                    st.write(row)
+            else:
+                st.info("这次没有生成可展示的行程，请调整需求后重试。")
+    with stays_tab:
+        st.markdown(journal.lodging_html(result),unsafe_allow_html=True)
+    with costs_tab:
+        st.markdown(journal.expense_html(result),unsafe_allow_html=True)
+        _econ_notice = st.session_state.pop("_econ_notice", None)
+        if _econ_notice is not None:
+            if _econ_notice:
+                st.success(
+                    "已就地压缩预算：住宿改为青年旅舍床位、餐饮改为简餐，"
+                    f"共调整 {int(_econ_notice)} 个条目，金额为经济标准估算（非实时价格）。"
+                )
+            else:
+                st.info("这次行程里没有找到可调整的住宿或餐饮条目，预算无法就地下调。")
+        if budget.get("over") and result.get("draft"):
+            st.warning("仅市内草稿列出的项目已经超出总预算，请调整出行条件。")
+        if budget.get("over") and not result.get("draft"):
+            st.markdown(
+                "<div class='over-budget-banner'>"
+                f"⚠️ 这份行程超出预算 ¥{float(budget.get('over_by') or 0):,.0f}"
+                f"（预算 ¥{float(c.get('budget') or 0):,.0f}，明细累加 ¥{float(budget.get('total') or 0):,.0f}）"
+                "</div>",
+                unsafe_allow_html=True,
             )
-        else:
-            st.info("这次行程里没有找到可调整的住宿或餐饮条目，预算无法就地下调。")
-    render_budget(budget, float(c.get("budget") or 0))
-    if budget.get("over") and result.get("draft"):
-        st.warning("仅市内草稿列出的项目已经超出总预算，请调整出行条件。")
-    if budget.get("over") and not result.get("draft"):
-        st.markdown(
-            "<div class='over-budget-banner'>"
-            f"⚠️ 这份行程超出预算 ¥{float(budget.get('over_by') or 0):,.0f}"
-            f"（预算 ¥{float(c.get('budget') or 0):,.0f}，明细累加 ¥{float(budget.get('total') or 0):,.0f}）"
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        if not any(it.get("priced_by_agent") for d in days for it in d.get("items", [])) and st.button(
-            "改用经济型预算估算", key="extreme_budget",
-            disabled=any(it.get("locked") for d in days for it in d.get("items", []))
-        ):
-            new = deepcopy(result)
-            changed = _apply_extreme_budget(new)
-            if changed:
-                _commit_revision(new,"已更新预算估算。")
-            st.session_state["_econ_notice"] = int(changed)
-            st.rerun()
+            if not any(it.get("priced_by_agent") for d in days for it in d.get("items", [])) and st.button(
+                "改用经济型预算估算", key="extreme_budget",
+                disabled=any(it.get("locked") for d in days for it in d.get("items", []))
+            ):
+                new = deepcopy(result)
+                changed = _apply_extreme_budget(new)
+                if changed:
+                    _commit_revision(new,"已更新预算估算。")
+                st.session_state["_econ_notice"] = int(changed)
+                st.rerun()
 
-    if result.get("map_only_plan"):
-        st.info("这次没拿到完整的模型行程，已用本次地图查询到的地点排程。未取得的价格不计入小计。")
-    render_code_changes(result.get("code_changes") or {})
-    render_tips(itinerary.get("tips") or [])
-    render_guide_tips(result.get("guide_tips") or [])
+        with st.expander("逐项费用与备注（明细）"):
+            render_itinerary_table(days)
+    with guide_tab:
+        st.markdown(journal.guide_html(result),unsafe_allow_html=True)
+        render_digest_block(result)
+        _render_export_hub(result,c,days)
+        if result.get("map_only_plan"):
+            st.info("这次没拿到完整的模型行程，已用本次地图查询到的地点排程。未取得的价格不计入小计。")
+        render_code_changes(result.get("code_changes") or {})
+        render_guide_tips(result.get("guide_tips") or [])
     # 使用标准竖向滚动，不劫持移动端滑动和浏览器返回手势。
 
 
