@@ -46,6 +46,30 @@ def _name(text):
     return re.sub(r"[\W_]", "", unicodedata.normalize("NFKD", text or "").casefold())
 
 
+def _catalog_rows(loc):
+    """Retry the public hotel directory, keeping only a recent successful public catalog as fallback."""
+    import json,time,os
+    from . import store
+    cached=store.data_dir()/"hotel_catalog"/(loc+".json")
+    try:
+        data=tools._get_json(BASE+"list",{"location_key":loc,"limit":100},timeout=(5,12),retries=1)
+        rows=(data.get("result") or {}).get("list") or []
+        if not data.get("error") and isinstance(rows,list) and rows:
+            if not os.environ.get("CI"):
+                try:
+                    cached.parent.mkdir(parents=True,exist_ok=True);cached.write_text(json.dumps(rows,ensure_ascii=False),encoding="utf-8")
+                except OSError:pass
+            return rows
+    except (tools.ToolError,AttributeError,TypeError):pass
+    if not os.environ.get("CI"):
+        try:
+            if cached.is_file() and time.time()-cached.stat().st_mtime<86400:
+                rows=json.loads(cached.read_text(encoding="utf-8"))
+                if isinstance(rows,list):return rows
+        except (OSError,ValueError):pass
+    return []
+
+
 def catalog(city, center, map_hotels):
     """只把目录中有精确坐标的酒店加入候选。同店名称和距离均吻合才合并地图信息。"""
     loc = LOCATION_IDS.get(city.strip().removesuffix("市").casefold()) or wikidata("P3134", title=city) or (wikidata("P3134", title=city.removesuffix("市")) if city.endswith("市") else "")
@@ -53,13 +77,8 @@ def catalog(city, center, map_hotels):
         loc = "g" + loc
     if not re.fullmatch(r"g\d+", loc):
         return []
-    try:
-        result = tools._get_json(BASE + "list", {"location_key": loc, "limit": 100}, timeout=8, retries=0)
-        rows = (result.get("result") or {}).get("list") or []
-        if result.get("error") or not isinstance(rows, list):
-            return []
-    except (tools.ToolError, AttributeError):
-        return []
+    rows=_catalog_rows(loc)
+    if not rows:return []
     found = []
     overseas = config.is_overseas(city)
     for row in rows:
@@ -95,7 +114,7 @@ def catalog(city, center, map_hotels):
     return [p for _, p in sorted(found, key=lambda pair: pair[0])[:6]]
 
 
-def quote(poi, check_in, people, rooms):
+def _quote_live(poi, check_in, people, rooms):
     key = poi.get("hotel_key") or ""
     if not re.fullmatch(r"g\d+-d\d+", key):
         return None, "酒店目录未匹配该店"
@@ -121,3 +140,35 @@ def quote(poi, check_in, people, rooms):
         return None, "该酒店当晚暂无可核对的房价"
     rate, vendor = min(offers)
     return rate, f"Xotelo · {vendor} · {check_in} 入住，{people} 位成人、{rooms} 间，每间每晚最低参考价，税费以结算为准"
+
+
+def quote(poi,check_in,people,rooms):
+    """Use a recent exact dated provider response only when the live network request fails.
+
+    An explicit sold-out, invalid or mismatched response is never replaced with a stale rate.
+    """
+    import os,json,time,tempfile,hashlib
+    from . import store
+    key=poi.get("hotel_key") or ""
+    if not re.fullmatch(r"g\d+-d\d+",key) or check_in is None or os.environ.get("CI"):
+        return _quote_live(poi,check_in,people,rooms)
+    token=f"{key}:{check_in.isoformat()}:{people}:{rooms}:CNY"
+    path=store.data_dir()/"hotel_rate_cache"/(hashlib.sha256(token.encode()).hexdigest()+".json")
+    try:
+        result=_quote_live(poi,check_in,people,rooms)
+    except tools.ToolError:
+        try:
+            cached=json.loads(path.read_text(encoding="utf-8"))
+            value=float(cached["value"]);elapsed=time.time()-float(cached["time"])
+            if cached.get("token")==token and 0<=elapsed<=1800 and math.isfinite(value) and value>0:
+                return value,str(cached["label"])+" · 30分钟内已取得的公开参考报价（网络波动回退）"
+        except (OSError,ValueError,TypeError,KeyError):pass
+        raise
+    if result[0] is not None:
+        try:
+            path.parent.mkdir(parents=True,exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=path.parent,delete=False,mode="w",encoding="utf-8",suffix=".tmp") as fh:
+                json.dump({"token":token,"value":result[0],"label":result[1],"time":time.time()},fh,ensure_ascii=False);name=fh.name
+            os.replace(name,path)
+        except OSError:pass
+    return result

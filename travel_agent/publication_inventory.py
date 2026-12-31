@@ -113,3 +113,36 @@ def venue_inventory(engine,c,rates):
     for _,p in engine._poi_candidates():
         if key(p) in photos:p["photos"]=[photos[key(p)],*list(dict.fromkeys(p.get("photos") or []))]
     return photos,meal_rates
+
+
+def ensure_primary_catalog(engine,c,force=False):
+    """A required base city cannot disappear because one directory request timed out."""
+    from . import tools,hotels
+    import json
+    city=c["city"];base=city.removesuffix("市")
+    existing=[p for p in engine._hotel_pool() if str(p.get("query_city") or city).removesuffix("市")==base]
+    if not force and any(p.get("hotel_key") for p in existing):return 0
+    try:
+        geo=tools.geocode(city)
+        center=(geo["lng"],geo["lat"]) if geo.get("success") else (c.get("lng"),c.get("lat"))
+        if None in center:return 0
+        extra=hotels.catalog(city,center,existing)
+    except Exception:return 0
+    for p in extra:p["query_city"]=city
+    unique={key(p):p for p in [*existing,*extra]}
+    if not any(p.get("hotel_key") for p in unique.values()):return 0
+    rows=list(unique.values());cache_key="search_poi:"+json.dumps({"city":city,"keyword":"酒店","source":"primary_catalog_retry"},sort_keys=True,ensure_ascii=False)
+    engine.state.setdefault("tool_results_cache",{})[cache_key]={"success":True,"pois":rows,"map_provider":geo.get("map_provider") or "catalog"}
+    engine.state.setdefault("prefetch",{}).setdefault("pois",{})["酒店"]=rows
+    engine._remember_places({"pois":rows})
+    return sum(bool(p.get("hotel_key")) for p in rows)
+
+
+def has_base_quotes(rates,hotels,c):
+    base=c["city"].removesuffix("市")
+    available=set().union(*(set(rates.get(key(p),{})) for p in hotels if str(p.get("query_city") or c["city"]).removesuffix("市")==base))
+    if c.get("start_date") and c.get("days",0)>1:
+        start=date.fromisoformat(c["start_date"])
+        required={(start+timedelta(days=i)).isoformat() for i in range(int(c["days"])-1)}
+        return required<=available
+    return bool(available)

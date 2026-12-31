@@ -2317,9 +2317,19 @@ class TravelAgent:
     def _plan_loop(self, c: dict[str, Any], started: float) -> dict[str, Any]:
         if self.publication and not c.get("edit_day") and "publication_hotel_rates" not in self.state:
             from . import publication_inventory
+            restored=publication_inventory.ensure_primary_catalog(self,c)
+            if restored:self._trace(f"主目的地住宿候选补查成功，恢复 {restored} 家真实酒店目录","prepare")
             mapped=publication_inventory.localize_hotels(self,c)
             if mapped:self._trace(f"已将 {mapped} 家酒店目录的英文名称、房价和地图实景精确合并为同一门店","prepare")
             rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,self.state.setdefault("price_cache",{}))
+            if c.get("days",0)>1 and not publication_inventory.has_base_quotes(rates,self._hotel_pool(),c):
+                self._trace("主目的地按日房价暂未返回，正在独立重试酒店目录与报价服务","prepare")
+                publication_inventory.ensure_primary_catalog(self,c,force=True)
+                publication_inventory.localize_hotels(self,c)
+                cache=self.state.setdefault("price_cache",{})
+                for k,value in list(cache.items()):
+                    if len(k)>1 and k[1]=="hotel" and value[0][0] is None:cache.pop(k,None)
+                rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,cache)
             self.state["publication_hotel_rates"]=rates
             self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，正式编排只使用有报价日期","prepare")
             self._trace("正在并行验证餐厅参考价与各地点真实高清图","prepare")

@@ -192,3 +192,24 @@ class ConvergenceTest(unittest.TestCase):
         a={"success":True,"map_provider":"amap","duration_sec":34*60,"cost_yuan":30,"mode":"driving"}
         b={"success":True,"map_provider":"amap","duration_sec":123*60,"cost_yuan":4,"mode":"transit"}
         self.assertFalse(r.choose_option(pair,a,b,"transit",2))
+
+    def test_primary_city_catalog_recovery_retains_exact_map_source(self):
+        from travel_agent import publication_inventory as inv,hotels,tools
+        a=agent.TravelAgent(publication=True);a.state={"prefetch":{"pois":{}},"tool_results_cache":{}}
+        p={"name":"真实酒店","lng":87.6,"lat":43.8,"type":"hotel","hotel_key":"g1-d1"}
+        with patch.object(a,"_hotel_pool",return_value=[]),patch.object(tools,"geocode",return_value={"success":True,"lng":87.6,"lat":43.8,"map_provider":"amap"}),patch.object(hotels,"catalog",return_value=[p]):
+            self.assertEqual(inv.ensure_primary_catalog(a,{"city":"乌鲁木齐市"}),1)
+        self.assertEqual(a.state["prefetch"]["pois"]["酒店"][0]["query_city"],"乌鲁木齐市")
+        self.assertTrue(inv.has_base_quotes({inv.key(p):{"2027-01-01":100}},[p],{"city":"乌鲁木齐市"}))
+
+    def test_hotel_rate_network_cache_matches_exact_dates_and_party_only(self):
+        from travel_agent import hotels,tools
+        from datetime import date
+        import tempfile
+        p={"hotel_key":"g1-d2"};day=date(2027,1,1)
+        with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,{"TRAVEL_AGENT_DATA":root,"CI":""}):
+            with patch.object(hotels,"_quote_live",return_value=(123,"dated source")):self.assertEqual(hotels.quote(p,day,2,1)[0],123)
+            with patch.object(hotels,"_quote_live",side_effect=tools.ToolError("network")):
+                val,label=hotels.quote(p,day,2,1);self.assertEqual(val,123);self.assertIn("30分钟",label)
+                with self.assertRaises(tools.ToolError):hotels.quote(p,date(2027,1,2),2,1)
+            with patch.object(hotels,"_quote_live",return_value=(None,"sold out")):self.assertEqual(hotels.quote(p,day,2,1)[0],None)
