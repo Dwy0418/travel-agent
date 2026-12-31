@@ -51,3 +51,9 @@ class ConvergenceTest(unittest.TestCase):
     def test_glm_chinese_day_labels(self):
         r,e=schemas.parse_itinerary('{"days":[{"day":"第一天","items":[]},{"day":"第2天","items":[]},{"day":"Day 3","items":[]}]}')
         self.assertIsNone(e);self.assertEqual([d["day"] for d in r["days"]],[1,2,3])
+
+    def test_repair_keeps_verified_draft_and_omits_images(self):
+        import json
+        p={"days":[{"day":1,"items":[{"type":"hotel","name":"报价缺失门店","start":"19:00","end":"20:00","price_pending":True,"photos":["huge"]},{"type":"attraction","name":"天池","start":"11:00","end":"13:00","cost":210,"route_minutes":125,"_required_city_representative":True}]}]}
+        r=json.loads(agent.TravelAgent._publication_repair_draft(p))["days"][0]["items"]
+        self.assertEqual(r[0]["verified_price"],"unavailable");self.assertNotIn("photos",r[0]);self.assertEqual(r[1]["route_minutes"],125);self.assertTrue(r[1]["required"]);self.assertEqual(r[1]["verified_price"],210)

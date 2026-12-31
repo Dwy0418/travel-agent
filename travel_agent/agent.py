@@ -1278,6 +1278,24 @@ class TravelAgent:
                 if match:
                     k,p=match
                     it.update(type=category(k,p),lng=p["lng"],lat=p["lat"],query_city=p.get("query_city") or c["city"])
+    @staticmethod
+    def _publication_repair_draft(plan):
+        """Keep the verified draft in repair context without images or provider payloads."""
+        days=[]
+        for day in plan.get("days") or []:
+            items=[]
+            for item in day.get("items") or []:
+                row={k:item[k] for k in ("type","name","start","end","transport") if k in item}
+                if item.get("price_pending") or item.get("cost_basis")=="unknown":
+                    row["verified_price"]="unavailable"
+                elif item.get("cost") is not None: row["verified_price"]=item["cost"]
+                if item.get("route_minutes") is not None: row["route_minutes"]=item["route_minutes"]
+                if item.get("_required_city_representative") or item.get("locked") or item.get("reserved"):
+                    row["required"]=True
+                items.append(row)
+            days.append({"day":day.get("day"),"items":items})
+        return json.dumps({"days":days},ensure_ascii=False,separators=(",",":"))
+
     def _mark_required_cities(self,plan,c):
         if not self.publication: return
         from . import destinations, place_sources
@@ -2203,6 +2221,8 @@ class TravelAgent:
                     "type只允许attraction,food,hotel,transport,rest。每项只写type、name、start、end、transport；不要自行填价格、坐标或营业时间。"
                     "每一天按日序写，所有时间用HH:MM。必去地点不能删除。首末日只在城市当地安排短活动，跨城日不要串不同方向；"
                     "同一地理片区连续游览；跨城专门留时间，优先公共交通(transit)；不要在同一天安排主景区及其子景点两次。城市住宿选有图库和报价线索的真实门店，可以连续住同一酒店。餐厅选同片区真实候选。"
+                    "轻松慢游的远郊或跨城日只安排一个主要景点，预留长途来回和接驳时间，避免用昂贵出租车串联偏远地点。"
+                    "可连续住同一家有可查房价的酒店，优先免费、公开参考价明确的景点；没有报价线索的可选景点不要硬塞。"
                     "每项保留接驳和午休，不编造时间重叠安排。完整写完所有天数，tips最多3条。"
                 )},
                 {"role":"user","content":f"{c['city']}，{c['days']}天，{c['request']}\n{constraint_lines(c)}\n{self._prefetch_block(c)}"}
@@ -2505,6 +2525,7 @@ class TravelAgent:
                     break
                 if self.state.get("publication_json"):
                     messages=messages[:2]
+                    messages.append({"role":"user","content":"这是上一轮经实际地图、路线和价格校验的行程草稿。保留通过校验的地点，重点修复下方问题。verified_price为全团金额；unavailable表示不可用，非必去地点应删除或替换；route_minutes为实际接驳耗时。只输出第一条消息要求的字段，不要输出这些校验字段：\n"+self._publication_repair_draft(parsed)})
                 else:
                     messages.append({"role": "assistant", "content": text})
                 messages.append(
