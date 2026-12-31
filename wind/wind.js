@@ -277,6 +277,26 @@ function openMap(x=selected()){
  '<div class="mapchoices">'+providers.map(([name,url])=>'<a class="plain" target="_blank" rel="noopener noreferrer" href="'+safe(url)+'">'+safe(name)+' ↗</a>').join('')+'</div>'+
  b('copyPlace','复制地点名称','plain wide'))
 }
+
+function journalPhoto(d){
+ const pick=d.items.find(x=>x.type==='attraction'&&(x.photos||[]).some(u=>/^https:\/\//i.test(u)));
+ const url=pick?.photos?.find(u=>/^https:\/\//i.test(u));
+ return url?'<figure class="journal-day-photo"><img src="'+safe(url)+'" alt="'+safe(pick.name)+'" referrerpolicy="no-referrer"><figcaption>地点配图 · '+safe(pick.name)+'</figcaption></figure>':'<div class="journal-day-photo journal-empty"><span>DAY / FIELD NOTES</span><small>本日暂无地点实拍</small></div>'
+}
+function journalMarkup(){
+ const t=total(plan),a=tripAudit(plan),sum=budgetSummary(plan,t),cover=plan.days.find(d=>d.items.some(x=>x.type==='attraction'&&(x.photos||[]).some(u=>/^https:\/\//i.test(u))))||plan.days[0];
+ const rows=(xs,showTime=true)=>xs.map(x=>'<div class="pj-row"><time>'+safe(showTime?((x.start||'时间待定')+(x.end?'–'+x.end:'')):(kinds[x.type]||'其他'))+'</time><div><small>'+safe(kinds[x.type]||'行程')+'</small><h3>'+safe(x.name)+'</h3><p>'+safe([x.address,x.note,routeText(x),x.reserved?'已标记预约':x.needs_booking?'预约待确认':'',x.locked?'时间已锁定':''].filter(Boolean).join(' · '))+'</p><strong>'+safe(priceText(x))+'</strong></div></div>').join('');
+ const days=plan.days.map((d,i)=>'<section class="pj-page"><div class="pj-kicker">DAY '+pad(i+1)+' / THE ROUTE</div><h2>'+safe(d.title||('第 '+(i+1)+' 天 · '+plan.city))+'</h2><p>'+safe(d.date)+' · '+safe(d.note||'天气待核实')+'</p>'+journalPhoto(d)+rows(d.items)+'</section>').join('');
+ const stays=plan.days.map((d,i)=>{let h=d.items.filter(x=>['hotel','accommodation'].includes(x.type));return h.length?'<h3>'+safe(d.date)+'</h3>'+rows(h):i<plan.days.length-1?'<p>'+safe(d.date)+' · 住宿待确认</p>':''}).join('');
+ const costs=plan.days.map((d,i)=>'<h3>DAY '+pad(i+1)+' · '+safe(d.date)+'</h3>'+rows([...d.items,...(d.extra||[])],false)).join('');
+ return '<article class="pj-cover"><p class="pj-kicker">SUIFENG / PRIVATE TRAVEL JOURNAL</p><h1>'+safe(plan.city)+'</h1><p>你的私人旅行杂志 · '+safe(plan.start)+' · '+plan.days.length+' 天 / '+safe(plan.people)+' 人</p>'+journalPhoto(cover)+'<p>'+safe(plan.demo?'城市样册 · 地点与费用为示意':'出发前核对营业、时间、价格及预约')+'</p><h2>'+safe(sum.amount)+'</h2><p>'+safe(sum.description)+' · '+t.unknown+' 项价格待核实</p></article>'+days+'<section class="pj-page"><p class="pj-kicker">02 / STAYS</p><h2>住宿</h2><p>每晚单独查看 · 不代表已完成预订</p>'+stays+'</section><section class="pj-page"><p class="pj-kicker">03 / EXPENSES</p><h2>费用手账</h2><h3>'+safe(sum.amount)+'</h3><p>'+safe(sum.description)+' · '+t.unknown+' 项价格待核实</p>'+costs+'</section><section class="pj-page"><p class="pj-kicker">04 / FIELD GUIDE</p><h2>出发前的攻略</h2>'+[...(plan.tips||[]),...(a.unresolved||[])].map(s=>'<p class="pj-note">'+safe(s)+'</p>').join('')+'<p class="pj-note">天气、交通班次、营业与票价均以出发前核实为准。</p></section>'
+}
+async function printJournal(){
+ sheet.close();const el=document.createElement('div');el.className='printout private-journal';el.innerHTML=journalMarkup();document.body.append(el);
+ await Promise.race([Promise.all([...el.querySelectorAll('img')].map(img=>img.decode().catch(()=>{img.closest('figure').classList.add('pj-missing');img.remove()}))),new Promise(r=>setTimeout(r,2500))]);
+ window.addEventListener('afterprint',()=>el.remove(),{once:true});window.print()
+}
+
 function trip(){
  const k=idx(),c=cities[k],d=D(),x=selected(),rt=x?.route||{},sample=!!plan.demo;
  const navbox=x?`<div><div class="kicker inline">${icon('fly',19)} ${x.done?'已去过':active===firstStop()?'下一站':'选中站点'} &nbsp; / &nbsp; ${safe(x.start)}</div>
@@ -289,7 +309,7 @@ function trip(){
  <div class="days">${plan.days.map((z,i)=>b('day:'+i,safe(short(z.date)),day===i?'on':'')).join('')}</div>
  <div class="summary"><h1>第${'一二三四五六七八九十'[day]||day+1}天 · ${safe(d.title||plan.city)}</h1>
  <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${items().length} 站 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${b('prep','查看行前总览 →','red')} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
- <div class="stops">${items().map((it,i)=>b('stop:'+i,`<time>${safe(it.start||'—')}</time><span class="dot"><i>${it.done?icon('check',14):''}</i></span>${imageOf(it)}<span class="legend"><b>${safe(it.name)} ${isFixed(it)?icon('lock',14):''}</b><small>${it.done?'已完成':i===active?'查看详情 ↗':safe(kinds[it.type]||'行程')}</small></span>`,'stop '+(i===active?'active ':'')+(it.done?'done':''))).join('')}</div>
+ ${journalPhoto(d)}<div class="stops">${items().map((it,i)=>b('stop:'+i,`<time>${safe(it.start||'—')}</time><span class="dot"><i>${it.done?icon('check',14):''}</i></span>${imageOf(it)}<span class="legend"><b>${safe(it.name)} ${isFixed(it)?icon('lock',14):''}</b><small>${it.done?'已完成':i===active?'查看详情 ↗':safe(kinds[it.type]||'行程')}</small></span>`,'stop '+(i===active?'active ':'')+(it.done?'done':''))).join('')}</div>
  <div class="bottom">${b('adjust',icon('clock')+'调整时间','inline')}${b('swap',icon('swap')+'换一站','inline')}${past?ib('undo','undo','撤销上次修改'):''}</div></section>
  <aside class="next">${navbox}<div class="tools">${b('trip',icon('clock',27)+'行程','mobile')}${['hotel','food','cost','prep'].map((a,i)=>b(a,icon(['hotel','food','cost','book'][i],27)+['住宿','餐食','费用','准备'][i])).join('')}</div></aside></section>`);
  const tabs=$('.days');if(tabs.querySelector('.on'))tabs.scrollLeft=Math.max(0,tabs.querySelector('.on').offsetLeft-tabs.offsetLeft-tabs.clientWidth/2+38)
@@ -310,7 +330,7 @@ function save(notify=true){
  if(write('saved',list)){saved.splice(0,saved.length,...list);if(notify)say('已存至这个浏览器的「我的行程」')}
 }
 function snapshot(){past=copy(plan)}
-function commit(msg){const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);if(saved.some(p=>p.id===plan.id))save(false);trip();say(msg)}
+function commit(msg){plan.localEdited=true;const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);if(saved.some(p=>p.id===plan.id))save(false);trip();say(msg)}
 function costs(){
  const t=total(plan),limit=plan.budget,summary=budgetSummary(plan,t);
  modal('费用手册',`<small>${safe(plan.people)} 人 · 人民币</small><h3>${safe(summary.description)}</h3><div class="between"><span class="cost">${safe(summary.amount)}</span><span>${limit?'预算 '+money(limit):'未设预算'}</span></div>
@@ -428,11 +448,15 @@ function exportView(){
  const days=plan.days.map((d,i)=>'\n第 '+(i+1)+' 天 '+d.date+(d.note?' · '+d.note:'')+'\n'+[...d.items,...(d.extra||[])].map(x=>[(x.start||'时间待定')+(x.end?'–'+x.end:''),x.name+'（'+(kinds[x.type]||x.type||'行程')+'）',priceText(x),x.note||'',x.price_source||'',x.address?'地址 '+x.address:'',routeText(x)?'路程 '+routeText(x):'',[...new Set([x.price_url,x.venue_url,x.menu_url,x.website,x.menu].filter(Boolean))].join('  ')].filter(Boolean).join('  ')).join('\n'));
  const closing=['\n出发前还要确认',...(a.unresolved.length?a.unresolved:['核对营业时间与交通班次']),'\n费用待核实项',...a.unknown.map(v=>'第 '+(v.di+1)+' 天 · '+v.x.name)];
  const text=[...header,...days,...closing].join('\n');
- modal('带上这份行程','<p>包含每日时间、地点、住宿餐饮、费用状态和需要确认的事项。</p><div class="actions">'+b('copy','复制文字','plain')+b('print','打印 / 存为 PDF','plain')+b('download','下载行程单','cta')+'</div><div class="result-text">'+safe(text)+'</div>');
+ modal('带上你的私人旅行杂志','<p>每一天独立成章，住宿、费用与出发攻略分别查看。修改后导出当前版本。</p><div class="actions">'+b('copy','复制文字','plain')+b('print','打印 / 存为 PDF','plain')+b('download','下载杂志 PDF','cta')+'</div><div class="private-journal pj-preview">'+journalMarkup()+'</div><details><summary>查看可复制文字版</summary><div class="result-text">'+safe(text)+'</div></details>');
  const get=a=>sheet.querySelector('[data-a='+a+']');
  get('copy').onclick=async()=>{try{await navigator.clipboard.writeText(text);sheet.close();say('行程已复制')}catch{get('copy').textContent='请选中下方文字复制'}};
- get('print').onclick=()=>{sheet.close();const el=document.createElement('div');el.className='printout';el.innerHTML='<h1>随风 · '+safe(plan.city)+'</h1><p class="result-text">'+safe(text)+'</p>';document.body.append(el);window.print();setTimeout(()=>el.remove(),500)};
- get('download').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/plain;charset=utf-8'}));a.download=plan.city+'旅行手册.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}
+ get('print').onclick=printJournal;
+ get('download').onclick=()=>{
+  if(typeof pdfJob==='undefined'||!pdfJob||variant<0||choices[variant]?.id!==plan.id||plan.localEdited){printJournal();return}
+  const a=document.createElement('a');a.href='/api/pdf?job='+encodeURIComponent(pdfJob)+'&variant='+variant;
+  a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();a.remove();
+ }
 }
 
 function tripRow(x,i){return '<div class="between rule">'+b('saved:'+i,'<h3>'+safe(x.city)+' · '+(Array.isArray(x.days)?x.days.length:x.days)+' 天</h3><small>'+safe(x.start||x.start_date)+'　'+safe(x.label||x.name)+'</small>','wide')+ib('remove:'+i,'close','移出我的行程')+'</div>'}

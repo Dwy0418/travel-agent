@@ -73,3 +73,19 @@
 
 .place-sketch{position:relative;height:170px;display:grid;place-items:center;background-color:#eaf1e8;background-image:linear-gradient(#a5baad44 1px,transparent 1px),linear-gradient(90deg,#a5baad44 1px,transparent 1px);background-size:24px 24px;overflow:hidden}.place-sketch i{position:absolute;width:7px;height:7px;border-radius:50%;background:#528371}.place-sketch b{position:relative;background:white;padding:3px 7px}.place-map{width:100%;height:240px;border:0}.fallback-cover{display:block}
 .wait-quiz{margin:20px auto;padding:12px;max-width:420px;border-block:1px solid var(--line)}.wait-quiz summary{cursor:pointer}.quiz-answers{display:flex;justify-content:center;gap:10px;margin:12px}.wait-quiz h3{margin-top:15px}
+
+
+/* Private travel journal / daily photography and export */
+.journal-day-photo{position:relative;flex-shrink:0;margin:0 0 17px;overflow:hidden;background:#e8e0d1;color:#4d6653;border:1px solid #ddd6c8;min-height:90px}
+.journal-day-photo img{display:block;width:100%;height:clamp(130px,22vh,260px);object-fit:cover}
+.journal-day-photo figcaption{font-size:11px;letter-spacing:.08em;padding:7px 10px;background:#faf7f0;color:#68695f}
+.journal-empty{padding:19px;display:grid;gap:7px;background:linear-gradient(120deg,#eadfcd,#d9e0d5);font-family:Georgia,serif;letter-spacing:.12em}
+.journal-empty small{font-family:var(--serif);letter-spacing:0}.private-journal{color:#232b26;background:#faf7f0;font:15px/1.65 var(--serif)}
+.pj-preview{margin:18px 0;max-height:420px;overflow:auto;border:1px solid #ddd6c8;padding:16px}
+.pj-cover,.pj-page{padding:25px 0;border-top:1px solid #ddd6c8}
+.pj-cover h1{font-size:clamp(34px,6vw,60px);margin:8px 0 14px;line-height:1.18}
+.pj-page h2{font-size:28px;margin:6px 0 12px}.pj-kicker{font:600 11px Georgia;letter-spacing:.18em;color:#a24431}
+.pj-row{display:grid;grid-template-columns:84px 1fr;gap:10px;border-top:1px solid #ddd6c8;padding:12px 0}
+.pj-row time{color:#a24431;font:600 12px Georgia}.pj-row h3{margin:1px 0!important;font-size:17px}.pj-row small,.pj-row p{font-size:12px;color:#68695f;overflow-wrap:anywhere}.pj-row strong{font-size:12px;color:#4d6653}
+.pj-note{border-left:2px solid #a24431;padding-left:12px;margin:12px 0}.pj-missing::before{content:'暂无可用地点实拍';display:block;padding:20px}
+@media print{@page{size:A4;margin:15mm}.printout.private-journal{display:block;background:#faf7f0;print-color-adjust:exact;-webkit-print-color-adjust:exact}.printout .pj-cover{min-height:235mm;break-after:page;padding:14mm 7mm}.printout .pj-page{break-before:page;break-inside:auto;padding:7mm}.printout .pj-row{break-inside:avoid}.printout .pj-cover h1{font-size:40pt}.printout .pj-page h2{font-size:23pt}.printout .journal-day-photo img{height:62mm;max-height:none}.printout .pj-cover .journal-day-photo img{height:94mm}.printout .journal-day-photo{break-inside:avoid}.printout .pj-row h3{font-size:13pt}}
