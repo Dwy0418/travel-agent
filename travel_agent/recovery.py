@@ -81,7 +81,7 @@ def fill_days(plan, c, candidates, weather):
                 continue
             poi = pool[name]
             day["items"].append(dict(type="attraction", name=name, start=begin, end=end,
-                                     lng=poi["lng"], lat=poi["lat"], transport="driving",
+                                     lng=poi["lng"], lat=poi["lat"], query_city=poi.get("query_city"), transport="driving",
                                      indoor=validator.is_indoor(poi), open_time=poi.get("open_time") or "",
                                      cost=None, cost_basis="unknown", recovered_sight=True,
                                      note="从当日可用的地图候选中补充"))
@@ -302,3 +302,87 @@ def ensure_publication_rest(plan,c):
         if a and b:
             items.append({"type":"rest","name":"午间休息","start":a,"end":b,"cost":0,"cost_basis":"free","transport":"walking"});items.sort(key=lambda x:validator.parse_hm(x.get("start")) or 1440);count+=1
     return count
+
+
+def compile_slow_regional_plan(plan,c,candidates,hotel_rates,hotels):
+    """Compile a slow mixed-region trip from real searched candidates, not model-invented timings.
+
+    Reserve boundary days for long-haul, one geography per full day, and return to the departure city before the flight.
+    Model-selected attractions rank the feasible candidates; explicit user destinations always win.
+    """
+    from . import destinations,place_sources,publication_inventory,tools
+    if not c.get("_publication") or c.get("edit_day") or not c.get("slow_pace") or not c.get("origin") or not c.get("visit_targets"):return False
+    norm=lambda x:str(x or "").removesuffix("市")
+    city=c["city"];base=norm(city);days=int(c.get("days") or 0)
+    if norm(c["origin"])==base or days<4 or days>12:return False
+    if any(i.get("locked") or i.get("reserved") for d in plan.get("days") or [] for i in d.get("items") or []):return False
+    selected={i.get("name"):j for j,i in enumerate(i for d in plan.get("days") or [] for i in d.get("items") or [] if i.get("type")=="attraction")}
+    by_name={};regions={}
+    for p in candidates:
+        name=str(p.get("name") or "");region=norm(p.get("query_city") or city)
+        if not name or p.get("lng") is None or p.get("lat") is None:continue
+        # Unrequested child entries are not substitutes for a listed parent scenic area.
+        if any(t.get("kind")=="sight" and name.startswith(t["name"]) and any(x in name for x in ("-","—","·")) and name not in c.get("request","") for t in c["visit_targets"]):continue
+        if name not in by_name:by_name[name]=p;regions.setdefault(region,[]).append(p)
+    mandatory={};remote=[]
+    for t in c["visit_targets"]:
+        region=norm(t["city"])
+        choices=[p for p in by_name.values() if destinations.matches(t,p)]
+        if not choices:return False
+        def score(p):
+            return (not bool(place_sources.price(p,city,c["start_date"])),p["name"] not in selected,selected.get(p["name"],999),len(p["name"]))
+        p=min(choices,key=score);region=norm(p.get("query_city") or t["city"])
+        if p["name"] not in {x["name"] for x in mandatory.get(region,[])}:mandatory.setdefault(region,[]).append(p)
+        if region!=base and region not in remote:remote.append(region)
+    available=days-2
+    if len(remote)>available or not regions.get(base):return False
+    def region_hotels(region,when=None):
+        return [p for p in hotels if norm(p.get("query_city") or city)==region and (when in hotel_rates.get(publication_inventory.key(p),{}) if when else bool(hotel_rates.get(publication_inventory.key(p),{})))]
+    if not region_hotels(base):return False
+    # Day trips without any quoted local overnight lodging first; then regions with rooms.
+    remote.sort(key=lambda r:(bool(region_hotels(r)),r))
+    extra=available-len(remote)
+    # Use the last interior day to return to the airport city when there was an overnight away.
+    sequence=([base]*max(0,extra-1))+remote+([base] if extra else [])
+    start=date.fromisoformat(c["start_date"]);used=set();out=[]
+    last_region=base
+    for index,region in enumerate([base,*sequence,base]):
+        when=(start+timedelta(days=index)).isoformat();boundary=index in (0,days-1)
+        stay=base if boundary or index==days-2 or not region_hotels(region,when) else region
+        available_places=[p for p in regions.get(region,[]) if p["name"] not in used and date.fromisoformat(when).weekday() not in validator.closed_weekdays(p.get("open_time") or "")]
+        must=[p for p in mandatory.get(region,[]) if p["name"] not in used]
+        if any(p not in available_places for p in must):return False
+        only_one=region!=base or region!=last_region or boundary
+        def priority(p):return (p not in must,not bool(place_sources.price(p,city,when)),p["name"] not in selected,selected.get(p["name"],999),len(p["name"]))
+        places=[] if boundary else sorted(available_places,key=priority)[:max(len(must),1 if only_one else min(2,c.get("max_attractions") or 2))]
+        if not boundary and not places:return False
+        if any(p not in places for p in must):return False
+        items=[]
+        for n,p in enumerate(places):
+            # Allow the measured intercity transfer before the first sightseeing stop.
+            first=("13:00","15:00") if region!=last_region else ("10:00","11:30")
+            a,b=first if n==0 else ("14:30","16:00")
+            if region!=base and n==0:a,b="13:00","15:30"
+            fact=place_sources.price(p,city,when)
+            items.append(dict(type="attraction",name=p["name"],start=a,end=b,lng=p["lng"],lat=p["lat"],query_city=p.get("query_city") or city,address=p.get("address") or "",open_time=(fact or {}).get("hours") or p.get("open_time") or "",transport="transit",cost=0,cost_basis="unknown",indoor=validator.is_indoor(p)))
+            used.add(p["name"])
+        # A real restaurant will be resolved by the venue selector; no placeholder is published.
+        midday=("12:00","13:00") if not boundary else ("12:00","13:00")
+        for a,b in (midday,("18:00","19:00")):
+            items.append(dict(type="food",name="",start=a,end=b,transport="transit",cost=0))
+        if index<days-1:
+            choices=region_hotels(stay,when)
+            if not choices:return False
+            anchor=places[-1] if places and stay==region else None
+            def rank(p):
+                rate=hotel_rates[publication_inventory.key(p)][when]
+                d=tools.haversine_m(anchor["lng"],anchor["lat"],p["lng"],p["lat"])/1000 if anchor else 0
+                return rate+min(d,20)*3
+            h=min(choices,key=rank)
+            items.append(dict(type="hotel",name=h["name"],start="19:30",end="20:00",lng=h["lng"],lat=h["lat"],query_city=h.get("query_city") or city,transport="transit",cost=0))
+        items.sort(key=lambda it:validator.parse_hm(it.get("start")) or 1440)
+        out.append(dict(day=index+1,date=when,items=items,_publication_region=region,_publication_stay_region=stay))
+        last_region=stay
+    if any(p["name"] not in used for ps in mandatory.values() for p in ps):return False
+    plan["days"]=out;plan["_publication_clustered"]=True
+    return True

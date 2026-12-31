@@ -393,6 +393,17 @@ def _leg(kind: str, mode: str, est: dict[str, Any], real: dict[str, Any] | None,
     return item, detail
 
 
+def _published_flight_leg(kind,r,people,coord):
+    start=_minutes(r["depart"]);finish=_minutes(r["arrive"]);total=round(r["budget"]*people,1)
+    note=(f"{r['trip']} · {r['airports']}。{r['date']}航线公开低价参考 ¥{r['market_floor']}/人；"
+          f"同航班邻近日期 {r['example_date']} 经济舱参考 ¥{r['example_fare']}/人。机票、税费及机场接驳预留 ¥{r['budget']}/人，实际按出票价格结算。"
+          f"公开航班服务含正餐，{r['meal']}安排机上；提前 2 小时抵达机场办理手续。")
+    item=_item(kind,r["origin"],r["dest"],start,finish-start,total,"flight",note,coord,tag="航班参考")
+    item.update(price_url=r["price_url"],schedule_url=r["schedule_url"],cost_basis="estimated",unit_price=r["budget"],price_quantity=people,price_currency="CNY",meal_included=r["meal"])
+    detail=dict(direction=kind,source="published_reference",unit_price=r["budget"],total=total,duration_min=finish-start,trips=[r["trip"]],departure_time=r["depart"],arrival_time=r["arrive"],price_url=r["price_url"],schedule_url=r["schedule_url"],queried_at=r["checked"])
+    return item,detail
+
+
 def apply(itinerary: dict[str, Any], constraints: dict[str, Any], distance_km: float | None,
           origin_coord: tuple[float, float] | None = None,
           dest_coord: tuple[float, float] | None = None,
@@ -414,27 +425,35 @@ def apply(itinerary: dict[str, Any], constraints: dict[str, Any], distance_km: f
 
     outbound, out_detail = _leg("outbound", mode, est, real_out, people,
                                 origin, dest, dest_coord, 8 * 60)
+    return_min = 14 * 60
     inbound, in_detail = _leg("inbound", mode, est, real_in, people,
-                              dest, origin, origin_coord, 14 * 60)
-
+                              dest, origin, origin_coord, return_min)
+    from . import flight_sources
+    reference=flight_sources.roundtrip(constraints) if mode=="flight" else None
+    if reference:
+        outbound,out_detail=_published_flight_leg("outbound",reference[0],people,dest_coord)
+        inbound,in_detail=_published_flight_leg("inbound",reference[1],people,origin_coord)
+        return_min=_minutes(inbound["start"])
     arrival = _minutes(outbound["start"]) or 8 * 60
-    arrival += est["duration_min"] if not real_out else int(real_out["duration_min"])
+    arrival += int(out_detail["duration_min"])
     if len(days) == 1:
         days[0]["items"] = _trim(
             list(days[0].get("items") or []), arrival + 30, 14 * 60 - 60, 1, 120
         ) + [outbound, inbound]
     else:
         days[0]["items"] = [outbound] + _trim(
-            list(days[0].get("items") or []), arrival + 30, None, 2, 180
+            list(days[0].get("items") or []), arrival + (60 if reference else 30), None, 2, 180
         )
         days[-1]["items"] = _trim(
-            list(days[-1].get("items") or []), None, 14 * 60 - 60, 2, 180
+            list(days[-1].get("items") or []), None, return_min - (120 if reference else 60), 2, 180
         ) + [inbound]
     for day in days:
         day["items"] = sorted(day.get("items") or [], key=_sort_key)
 
     sources = {out_detail["source"], in_detail["source"]}
-    if sources == {"amap"}:
+    if sources=={"published_reference"}:
+        source="published_reference"
+    elif sources == {"amap"}:
         source = "amap"
     elif "amap" in sources:
         source = "mixed"
@@ -453,7 +472,7 @@ def apply(itinerary: dict[str, Any], constraints: dict[str, Any], distance_km: f
         "outbound": out_detail["total"],
         "inbound": in_detail["total"],
         "total": round(out_detail["total"] + in_detail["total"], 1),
-        "note": est["note"],
+        "note": "按指定出行日公开航班时刻及同航线市场参考价作保守预算预留，非出票承诺。" if reference else est["note"],
         "legs": [out_detail, in_detail],
     }
     itinerary["long_haul"] = info

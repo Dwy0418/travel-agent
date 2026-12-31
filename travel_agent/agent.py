@@ -1039,6 +1039,7 @@ class TravelAgent:
                 new_name = str(poi.get("name") or "").strip()
                 item["name"] = new_name
                 item["lng"], item["lat"] = poi.get("lng"), poi.get("lat")
+                item["query_city"]=poi.get("query_city")
                 item["indoor"] = validator.is_indoor(poi)
                 item["open_time"] = str(poi.get("open_time") or "")
                 cost = poi.get("cost")
@@ -1109,6 +1110,10 @@ class TravelAgent:
                     continue
                 name = str(item.get("name") or "").strip()
                 pool = pools[kind]
+                if kind in ("food","hotel") and self.publication and day.get("_publication_region"):
+                    region=day.get("_publication_stay_region") if kind=="hotel" else day.get("_publication_region")
+                    same=[p for p in pool if str(p.get("query_city") or c["city"]).removesuffix("市")==region]
+                    if same:pool=same
                 if kind=="hotel" and self.publication and not c.get("hotel_requirements") and not validator.required_place(item,c):
                     from . import publication_inventory
                     rates=self.state.get("publication_hotel_rates") or {}
@@ -1185,8 +1190,13 @@ class TravelAgent:
                         distance = tools.haversine_m(ref["lng"], ref["lat"], p["lng"], p["lat"]) if ref.get("lng") is not None else 0
                         source = (p.get("hotel_key") if kind == "hotel" else
                                   (p.get("menu") or p.get("website") or p.get("cost")) if kind == "food" else None)
+                        price_penalty=0
+                        if self.publication and kind=="food":
+                            from . import publication_inventory
+                            price=self.state.get("publication_food_rates",{}).get(publication_inventory.key(p))
+                            if price is not None:price_penalty=35*price
                         return (not any(w in text for w in preferences), not bool(p.get("address")),
-                                distance + (0 if source else 800))
+                                distance + (0 if source else 800)+price_penalty)
                     if kind == "hotel" and not c.get("hotel_requirements") and c.get("hotel_style") in ("交通方便", "省钱实用"):
                         match = pricing.compare_hotels(candidates, ref, dict(c, start_date=day.get("date") or c.get("start_date")), self.state.setdefault("price_cache", {}))
                     if not match:
@@ -1314,6 +1324,7 @@ class TravelAgent:
         for day in plan.get("days") or []:
             items=[]
             for item in day.get("items") or []:
+                if item.get("type")=="transport" and (not item.get("start") or not item.get("end")):continue
                 row={k:item[k] for k in ("type","name","start","end","transport") if k in item}
                 if item.get("price_pending") or item.get("cost_basis")=="unknown":
                     row["verified_price"]="unavailable"
@@ -1723,6 +1734,23 @@ class TravelAgent:
                 for idx, route in pool.map(fetch, missing):
                     routes[idx] = route
 
+        if self.publication:
+            from . import publication_routes
+            options=[]
+            for idx,(pair,result) in enumerate(zip(pairs,routes)):
+                alt_mode=publication_routes.option_mode(pair,result)
+                if alt_mode:options.append((idx,alt_mode,pair))
+            def compare_actual(option):
+                idx,alt_mode,pair=option;_,_,_,_,origin,dest=pair
+                alt=self._cached_route(alt_mode,origin,dest)
+                if not alt or not alt.get("success"):
+                    alt=self._validate_router("plan_route",{"origin_lng":origin[0],"origin_lat":origin[1],"dest_lng":dest[0],"dest_lat":dest[1],"mode":alt_mode})
+                return idx,alt_mode,alt
+            if options:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(4,len(options))) as pool:
+                    for idx,alt_mode,alt in pool.map(compare_actual,options):
+                        if publication_routes.choose_option(pairs[idx],routes[idx],alt,alt_mode,max(1,int(travel_constraints.get("people") or 1))):
+                            routes[idx]=dict(alt,mode=alt_mode)
         self.state["route_issues"] = []
         daily_route_minutes = {}
         for route_index, ((day_index, prev, cur, mode, _origin, _dest), route) in enumerate(zip(pairs, routes)):
@@ -1928,6 +1956,9 @@ class TravelAgent:
 
     def _longhaul_budget(self, c: dict[str, Any]) -> float:
         """跨城往返大交通的估算费用：先把这笔钱算进预算校验，别等生成完才发现超支。"""
+        from . import flight_sources
+        reference=flight_sources.roundtrip(c)
+        if reference:return sum(r["budget"] for r in reference)*max(1,int(c.get("people") or 1))
         origin = str(c.get("origin") or "").strip()
         if not origin or _same_city_name(origin, str(c.get("city") or "")):
             return 0.0
@@ -2088,6 +2119,28 @@ class TravelAgent:
             )
             for name, args, result in self._prefetch_results(retry, workers=1):
                 collect(name, args, result)
+        if self.publication:
+            # Remote attractions need restaurants near the actual scenic entrance, not the city center.
+            anchors=[]
+            for target in requested:
+                if _same_city_name(target["city"],c["city"]):continue
+                options=[p for items in pois.values() for p in items if destinations.matches(target,p) and p.get("lng") is not None and p.get("lat") is not None]
+                if options:
+                    anchor=min(options,key=lambda p:(p.get("name") not in (target["name"],target["name"]+"风景区",target["name"]+"景区"),len(p.get("name") or "")))
+                    anchors.append((target["city"],anchor))
+            def fetch_nearby(row):
+                city,p=row;result=tools.search_poi(city,"美食",10,center=(p["lng"],p["lat"]),radius_m=10000)
+                return city,p,result
+            if anchors:
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(3,len(anchors))) as pool:
+                    for city,p,result in pool.map(fetch_nearby,anchors):
+                        if not result.get("success"):continue
+                        for q in result.get("pois") or []:q["query_city"]=city
+                        key="search_poi:"+json.dumps({"city":city,"keyword":"美食","nearby_anchor":p["name"]},ensure_ascii=False,sort_keys=True)
+                        self.state["tool_results_cache"][key]=result;self._remember_places(result)
+                        pois[f"{city}·{p['name']}·美食"]=result.get("pois") or []
+                        self.state["tool_call_count"]=self.state.get("tool_call_count",0)+1
+                        self._trace(f"已按{p['name']}的实际坐标补查周边 {len(result.get('pois') or [])} 家餐厅","prepare")
         if (c["days"] > 1 and c.get("lng") is not None and c.get("lat") is not None
                 and any(r.get("map_provider") for r in self.state["tool_results_cache"].values())):
             existing = pois.get("酒店", [])
@@ -2403,7 +2456,9 @@ class TravelAgent:
             self._normalize_publication_venues(parsed,c)
             if self.publication:
                 recovery.canonical_required_sights(parsed,c,self._attraction_pool())
-            filled = recovery.fill_days(parsed, c, self._attraction_pool(),
+            if recovery.compile_slow_regional_plan(parsed,c,self._attraction_pool(),self.state.get("publication_hotel_rates") or {},self._hotel_pool()):
+                self._trace("已按真实城市片区编排慢游日期，避免同日跨多个方向且返程前住回出发城市","validation")
+            filled = [] if parsed.get("_publication_clustered") else recovery.fill_days(parsed, c, self._attraction_pool(),
                                         (self.state.get("prefetch") or {}).get("weather") or [])
             if filled:
                 self._trace("已用本次地图候选补齐景点，涉及第 " + "、".join(map(str, filled)) + " 天", "validation")
@@ -2450,7 +2505,7 @@ class TravelAgent:
             fixed_times = validator.autofix_times(parsed)
             if fixed_times:
                 self._trace(f"代码已平移 {fixed_times} 处时间，不再让模型整份重排", "validation")
-            if not c.get("edit_day"):
+            if not c.get("edit_day") and not parsed.get("_publication_clustered"):
                 replaced = self._replace_placeholder_venues(parsed)
                 if replaced:
                     self._trace(f"已用检索到的真实地点替换 {replaced} 个占位名称", "validation")
@@ -2458,7 +2513,7 @@ class TravelAgent:
             if self._prefer_priced_sights(parsed,c):
                 venue_issues=self._select_venues(parsed,c)
                 self._trace("已优先使用同片区公开票价可查的候选","validation")
-            if recovery.optimize_publication_days(parsed,c,(self.state.get("prefetch") or {}).get("weather") or []):
+            if not parsed.get("_publication_clustered") and recovery.optimize_publication_days(parsed,c,(self.state.get("prefetch") or {}).get("weather") or []):
                 self._trace("已按实际地点坐标重新排列跨城日期，减少折返","validation")
                 for day in parsed["days"]: day["weather_note"]=self._outline_weather(day["date"])
             swaps = self._swap_for_weather(parsed, c)

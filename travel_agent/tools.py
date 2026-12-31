@@ -22,6 +22,7 @@ from . import transit
 AMAP_GEOCODE = "https://restapi.amap.com/v3/geocode/geo"
 AMAP_REGEO = "https://restapi.amap.com/v3/geocode/regeo"
 AMAP_POI_TEXT = "https://restapi.amap.com/v3/place/text"
+AMAP_POI_AROUND = "https://restapi.amap.com/v3/place/around"
 AMAP_BUSINESS = "https://restapi.amap.com/v5/place/text"
 ROUTE_URLS = {
     "driving": "https://restapi.amap.com/v5/direction/driving",
@@ -157,9 +158,13 @@ def geocode(place_name: str) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # 2.2 search_poi
 # --------------------------------------------------------------------------- #
-def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoapify=False, exact_search=False) -> dict[str, Any]:
+def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoapify=False, exact_search=False, radius_m=None) -> dict[str, Any]:
     """按关键词搜城市内景点/餐饮/住宿，国内先高德/腾讯、海外先全球服务。"""
     errors, attempts = [], []
+    if radius_m is not None:
+        if not center or len(center)!=2 or not all(isinstance(x,(int,float)) for x in center): return {"success":False,"error":"周边搜索需要真实中心坐标"}
+        try:radius_m=max(500,min(50000,int(radius_m)))
+        except (TypeError,ValueError):return {"success":False,"error":"周边半径无效"}
     providers = config.map_candidates(city)
     if prefer_geoapify and config.is_overseas(city) and "geoapify" in providers:
         providers = sorted(providers, key=lambda name: name != "geoapify")
@@ -183,7 +188,13 @@ def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoa
                           "citylimit": "true", "offset": count, "page": 1, "extensions": "all"}
                 if keyword in ("美食", "酒店"):
                     params["types"] = "050000" if keyword == "美食" else "100000"
-                data = _get_json(AMAP_POI_TEXT, params, retries=0)
+                endpoint=AMAP_POI_TEXT
+                if radius_m is not None:
+                    # Amap text search does not honor center. Use the documented around endpoint.
+                    endpoint=AMAP_POI_AROUND;params.update(location=f"{center[0]:.6f},{center[1]:.6f}",radius=radius_m,sortrule="distance")
+                    params.pop("citylimit",None)
+                    if keyword in ("美食","酒店"):params.pop("keywords",None)
+                data = _get_json(endpoint, params, retries=0)
                 if data.get("status") != "1":
                     raise ToolError("高德 POI 返回：" + (_text(data.get("info")) or "无结果"))
                 pois = []
@@ -192,7 +203,7 @@ def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoa
                     cn = _text(raw.get("cityname"))
                     # citylimit=true 已限定城市；自治州/地区/盟下的县级市，高德返回地级 cityname，不按市名等值过滤
                     same_city = (not cn) or cn.rstrip("市") == city.rstrip("市")
-                    if len(location) != 2 or (cn.endswith("市") and not same_city):
+                    if len(location) != 2 or (radius_m is None and cn.endswith("市") and not same_city):
                         continue
                     biz = raw.get("biz_ext") if isinstance(raw.get("biz_ext"), dict) else {}
                     pois.append({"name": _text(raw.get("name")), "address": _text(raw.get("address")),
@@ -208,6 +219,9 @@ def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoa
                           "error": "高德没有找到地点" if not pois else ""}
             except Exception as exc:  # noqa: BLE001
                 result = {"success": False, "error": str(exc) if isinstance(exc, ToolError) else f"高德 POI 搜索失败：{type(exc).__name__}"}
+        if result.get("success") and radius_m is not None:
+            nearby=[p for p in result.get("pois") or [] if p.get("lng") is not None and p.get("lat") is not None and haversine_m(*center,p["lng"],p["lat"])<=radius_m]
+            result.update(pois=nearby,count=len(nearby),success=bool(nearby),error="指定周边半径内没有真实地点" if not nearby else "")
         if result.get("success") and (exact_search or geo_map.named_sight(keyword)):
             matches = [p for p in result.get("pois") or [] if geo_map.matches_sight(keyword, p)]
             if not matches:

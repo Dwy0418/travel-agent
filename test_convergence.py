@@ -123,3 +123,36 @@ class ConvergenceTest(unittest.TestCase):
         with patch.object(a,"_attraction_pool",return_value=[p,q]),patch.object(a,"_poi_candidates",return_value=[("景点",p),("景点",q)]),patch.object(pdf_export,"_fetch_photo",return_value=b"valid"),patch.object(pdf_export,"_photo_signature",return_value=123),patch.object(inv.pricing,"apply"):
             photos,meal=inv.venue_inventory(a,{"city":"测试市"},{})
         self.assertIn(inv.key(p),photos);self.assertNotIn(inv.key(q),photos);self.assertFalse(meal)
+
+    def test_actual_local_route_options_reduce_group_fare_without_losing_time(self):
+        from travel_agent import publication_routes as r
+        pair=(0,{"end":"10:00"},{"start":"10:40"},"driving",(87.5,43.8),(87.51,43.81))
+        a={"success":True,"map_provider":"amap","duration_sec":600,"cost_yuan":25}
+        b={"success":True,"map_provider":"amap","duration_sec":1800,"cost_yuan":3}
+        self.assertTrue(r.choose_option(pair,a,b,"transit",2));self.assertFalse(r.choose_option(pair,a,dict(b,duration_sec=5000),"transit",2));self.assertFalse(r.choose_option(pair,a,dict(b,cost_yuan=None),"transit",2))
+
+    def test_regional_compiler_uses_one_region_per_slow_day_and_returns_to_base(self):
+        from travel_agent import recovery,publication_inventory as inv
+        c={"_publication":True,"slow_pace":True,"origin":"深圳市","city":"乌鲁木齐市","start_date":"2027-01-02","days":6,"max_attractions":2,"visit_targets":[{"kind":"sight","name":"天山天池","city":"阜康市"},{"kind":"city","name":"吐鲁番","city":"吐鲁番市"}],"request":"天山天池、吐鲁番"}
+        ps=[{"name":n,"query_city":r,"lng":x,"lat":43} for n,r,x in (("天山天池风景区","阜康市",88),("交河故城","吐鲁番市",89),("红山公园","乌鲁木齐市",87.6),("新疆国际大巴扎","乌鲁木齐市",87.61),("人民公园","乌鲁木齐市",87.62))]
+        hs=[{"name":n,"query_city":r,"lng":x,"lat":43} for n,r,x in (("基础酒店","乌鲁木齐市",87.6),("远城酒店","吐鲁番市",89))]
+        rates={inv.key(h):{f"2027-01-0{i}":100 for i in range(2,7)} for h in hs}
+        p={"days":[]};self.assertTrue(recovery.compile_slow_regional_plan(p,c,ps,rates,hs))
+        visits=[x for d in p["days"] for x in d["items"] if x["type"]=="attraction"]
+        self.assertEqual(len({v["name"] for v in visits}),len(visits));self.assertEqual(p["days"][-2]["_publication_stay_region"],"乌鲁木齐")
+        self.assertEqual([d["_publication_region"] for d in p["days"]].count("阜康"),1)
+
+    def test_amap_remote_anchor_uses_around_endpoint_and_distance_filter(self):
+        from travel_agent import tools
+        mock={"status":"1","pois":[{"name":"附近餐厅","location":"88.001,43.001","type":"餐饮服务","cityname":"阜康市"},{"name":"远处餐厅","location":"89,44","type":"餐饮服务","cityname":"阜康市"}]}
+        with patch.object(config,"map_candidates",return_value=["amap"]),patch.object(tools,"_get_json",return_value=mock) as get:
+            r=tools.search_poi("阜康市","美食",2,center=(88.,43.),radius_m=5000)
+        self.assertEqual(get.call_args.args[0],tools.AMAP_POI_AROUND);self.assertEqual(get.call_args.args[1]["radius"],5000);self.assertEqual([x["name"] for x in r["pois"]],["附近餐厅"])
+
+    def test_dated_flight_reference_is_conservative_and_time_consistent(self):
+        from travel_agent import flight_sources,long_haul
+        c={"_publication":True,"origin":"深圳市","city":"乌鲁木齐市","start_date":"2027-01-01","days":6,"people":2,"transport_mode":"flight"}
+        self.assertEqual(agent.TravelAgent(publication=True)._longhaul_budget(c),5200)
+        self.assertIsNone(flight_sources.roundtrip(dict(c,start_date="2027-01-02")))
+        p={"days":[{"items":[]} for _ in range(6)]};info=long_haul.apply(p,c,3393)
+        self.assertEqual(info["total"],5200);self.assertEqual(info["source"],"published_reference");self.assertEqual(p["days"][0]["items"][0]["start"],"08:40");self.assertEqual(p["days"][-1]["items"][-1]["start"],"16:05")
