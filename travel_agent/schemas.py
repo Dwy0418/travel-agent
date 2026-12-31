@@ -348,6 +348,14 @@ def extract_json(text: str, require_days: bool = False) -> dict[str, Any] | None
             continue
         if isinstance(obj.get("days"), list):
             return obj
+        if require_days:
+            nested=obj.get("itinerary")
+            if isinstance(nested,dict) and isinstance(nested.get("days"),list):
+                return dict(obj,**nested)
+            for key in ("daily_itinerary","day_plans","schedule","itinerary"):
+                value=obj.get(key)
+                if isinstance(value,list) and value and all(isinstance(d,dict) and any(isinstance(d.get(k),list) for k in ("items","activities","stops")) for d in value):
+                    return dict(obj,days=value)
         if fallback is None:
             fallback = obj
     return None if require_days else fallback

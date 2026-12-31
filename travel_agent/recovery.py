@@ -256,3 +256,26 @@ def fit_verified_route_gaps(plan,c):
             if it.get("start")!=validator.fmt_hm(start) or it.get("end")!=validator.fmt_hm(end):
                 it.update(start=validator.fmt_hm(start),end=validator.fmt_hm(end));count+=1
     return count
+
+
+def canonical_required_sights(plan,c,candidates):
+    """Prefer the actual requested scenic area rather than an optional named subsite.
+
+    Only replace when the map returned the exact parent and the user did not ask for the child.
+    """
+    from . import destinations,place_sources
+    if c.get("edit_day"):return 0
+    changed=0
+    for target in c.get("visit_targets") or []:
+        if target.get("kind")!="sight":continue
+        name=str(target.get("name") or "")
+        exact=[p for p in candidates if p.get("name") in (name,name+"风景区",name+"景区",name+"景点") and destinations.matches(target,p)]
+        if not exact:continue
+        parent=min(exact,key=lambda p:(not bool(place_sources.price(p,c["city"],c.get("start_date"))),len(p["name"])))
+        for day in plan.get("days") or []:
+            for it in day.get("items") or []:
+                old=str(it.get("name") or "")
+                if (it.get("type")=="attraction" and old!=parent["name"] and old.startswith(name) and any(x in old for x in ("-","—","·")) and old not in c.get("request","") and not it.get("locked") and not it.get("reserved")):
+                    it.update(name=parent["name"],lng=parent["lng"],lat=parent["lat"],query_city=parent.get("query_city"),address=parent.get("address") or "",open_time=parent.get("open_time") or "")
+                    changed+=1
+    return changed

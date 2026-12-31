@@ -75,3 +75,14 @@ class ConvergenceTest(unittest.TestCase):
         p=plan();self.assertEqual(recovery.fit_verified_route_gaps(p,c),2)
         self.assertEqual(p["days"][0]["items"][0]["start"],"10:00");self.assertEqual(p["days"][0]["items"][1]["start"],"11:45")
         p=plan("10:00-12:00");self.assertEqual(recovery.fit_verified_route_gaps(p,c),0);self.assertEqual(p["days"][0]["items"][0]["start"],"09:00")
+
+    def test_complete_nested_json_is_accepted_but_not_day_fragment(self):
+        text='{"itinerary":{"days":[{"day":1,"items":[{"type":"attraction","name":"天池","start":"10:00","end":"12:00"}]}]}}'
+        r,e=schemas.parse_itinerary(text);self.assertIsNone(e);self.assertEqual(r["days"][0]["items"][0]["name"],"天池")
+        r,e=schemas.parse_itinerary('{"day":1,"items":[]}');self.assertIsNone(r);self.assertIsNotNone(e)
+    def test_required_parent_replaces_unrequested_subsite(self):
+        from travel_agent import recovery
+        c={"city":"乌鲁木齐市","start_date":"2027-01-02","request":"想去天山天池","visit_targets":[{"kind":"sight","name":"天山天池","city":"阜康市"}]}
+        p={"days":[{"items":[{"type":"attraction","name":"天山天池风景区-福寿观"}]}]}
+        candidates=[{"name":"天山天池风景区","lng":88.1,"lat":43.9,"query_city":"阜康市"}]
+        self.assertEqual(recovery.canonical_required_sights(p,c,candidates),1);self.assertEqual(p["days"][0]["items"][0]["name"],"天山天池风景区")

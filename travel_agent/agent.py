@@ -1131,7 +1131,7 @@ class TravelAgent:
                         match = hotel
                 if kind == "food" and match and match["name"] in used:
                     match = None
-                if kind == "hotel" and match and not match.get("hotel_key") and not c.get("hotel_requirements") and not validator.required_place(item, c):
+                if kind == "hotel" and match and (self.publication or not match.get("hotel_key")) and not c.get("hotel_requirements") and not validator.required_place(item, c):
                     # 已核实酒店目录中的同区附近酒店报价可作为替代；原店无价不能套用别家价格。
                     quote_constraints = dict(c, start_date=day.get("date") or c.get("start_date"))
                     quoted = pricing.compare_hotels(pool, match, quote_constraints, self.state.setdefault("price_cache", {}))
@@ -2328,16 +2328,13 @@ class TravelAgent:
                 self._trace(f"{self._rp()}行程草稿没能按格式解析，已请模型重发", "parse_error", detail=str(err))
                 self._log_detail("parse_error",{"error":str(err),"finish_reason":(self.state.get("usage") or {}).get("finish_reason"),"chars":len(str(text))})
                 if self.state.get("publication_json"):
-                    # Never feed truncated JSON back as another assistant message.
-                    messages=messages[:2]
+                    # Keep the previous validated draft and its repair requirements.
+                    # Never feed malformed text back or contradict JSON object mode with a fenced block.
+                    messages=[m for m in messages if not str(m.get("content") or "").startswith("上面的输出无法解析为结构化行程")]
+                    extra="只返回完整 JSON 对象，根字段 days 必须为数组；每项仅 type/name/start/end/transport，不加代码块、价格或解释。"
                 else:
                     messages.append({"role": "assistant", "content": str(text)[:1200]})
-                extra = (
-                    "上一次回复因为达到输出长度上限被截断。请把每个条目的 note / weather_note 压到 30 字以内，"
-                    "只保留必要字段，确保整份 JSON 完整闭合。"
-                    if truncated
-                    else "请只输出一个 ```json 代码块，字段严格按模板，不要输出任何额外文字。"
-                )
+                    extra=("上一次回复达到输出长度上限。请压缩 note / weather_note，保留必要字段，确保 JSON 完整闭合。" if truncated else "请只输出一个 ```json 代码块，字段严格按模板，不要输出任何额外文字。")
                 messages.append(
                     {
                         "role": "user",
@@ -2347,6 +2344,8 @@ class TravelAgent:
                 continue
             self.state.pop("truncated", None)
             self._normalize_publication_venues(parsed,c)
+            if self.publication:
+                recovery.canonical_required_sights(parsed,c,self._attraction_pool())
             filled = recovery.fill_days(parsed, c, self._attraction_pool(),
                                         (self.state.get("prefetch") or {}).get("weather") or [])
             if filled:
