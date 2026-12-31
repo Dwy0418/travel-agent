@@ -92,9 +92,14 @@ def _meal(item, city, poi):
             props = feature.get("properties") or {}
             if poi.get("place_id") and props.get("place_id") != poi["place_id"]:
                 continue
-            if not poi.get("place_id") and not _nearby(item, props.get("name"), props.get("lon"), props.get("lat")):
-                continue
             raw = (props.get("datasource") or {}).get("raw") or {}
+            if not poi.get("place_id"):
+                lng, lat = tools._to_float(props.get("lon")), tools._to_float(props.get("lat"))
+                if lng is not None and lat is not None and not config.is_overseas(city):
+                    lng, lat = osm_map.wgs_to_gcj(lng, lat)
+                name = raw.get("name:zh-Hans") or raw.get("name:zh") or props.get("name")
+                if not _nearby(item, name, lng, lat):
+                    continue
             charge = str(raw.get("charge") or "").strip()
             menu = raw.get("website:menu") or menu
             detail = dict(poi, website=props.get("website") or raw.get("website") or raw.get("contact:website"), menu=menu)
@@ -211,10 +216,11 @@ def apply(itinerary, constraints, candidates, cache=None):
                             date.fromisoformat(constraints["start_date"]) + timedelta(days=index))
             except (KeyError, ValueError, TypeError, OverflowError):
                 pass
-        key = (city, kind, name, item.get("lng"), item.get("lat"), poi.get("hotel_key"), check_in, people, rooms)
+        quote_city = poi.get("query_city") or item.get("query_city") or city
+        key = (quote_city, kind, name, item.get("lng"), item.get("lat"), poi.get("hotel_key"), check_in, people, rooms)
         clean = {k: item.get(k) for k in ("name", "lng", "lat")}
         if key not in cache:
-            jobs[key] = (clean, poi, city, kind, check_in, people, rooms)
+            jobs[key] = (clean, poi, quote_city, kind, check_in, people, rooms)
         pending.append((item, key, rooms if kind == "hotel" else people))
 
     with ThreadPoolExecutor(max_workers=6) as workers:

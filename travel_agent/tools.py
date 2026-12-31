@@ -118,7 +118,7 @@ def _citycode(lng: float, lat: float) -> str:
 # --------------------------------------------------------------------------- #
 def geocode(place_name: str) -> dict[str, Any]:
     """地名/地址 -> coordinates，国内先高德/腾讯、海外先全球服务。"""
-    errors = []
+    errors, attempts = [], []
     for provider in config.map_candidates(place_name):
         if provider == "geoapify":
             result = geo_map.geocode(config.overseas_query(place_name) or place_name, config.GEOAPIFY_API_KEY, _get_json)
@@ -146,32 +146,34 @@ def geocode(place_name: str) -> dict[str, Any]:
             except Exception as exc:  # noqa: BLE001
                 result = {"success": False, "error": f"高德地名解析失败：{type(exc).__name__}"}
         if result.get("success"):
-            result["map_provider"] = provider
+            result.update(map_provider=provider, map_attempts=attempts + [{"provider": provider, "ok": True}])
             return result
-        errors.append(str(result.get("error") or provider))
-    return {"success": False, "error": "地图地名解析全部失败：" + "；".join(errors[:3])}
+        error = str(result.get("error") or provider)
+        attempts.append({"provider": provider, "ok": False, "reason": error[:120]})
+        errors.append(error)
+    return {"success": False, "error": "地图地名解析全部失败：" + "；".join(errors[:3]), "map_attempts": attempts}
 
 
 # --------------------------------------------------------------------------- #
 # 2.2 search_poi
 # --------------------------------------------------------------------------- #
-def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoapify=False) -> dict[str, Any]:
+def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoapify=False, exact_search=False) -> dict[str, Any]:
     """按关键词搜城市内景点/餐饮/住宿，国内先高德/腾讯、海外先全球服务。"""
-    errors = []
+    errors, attempts = [], []
     providers = config.map_candidates(city)
-    if prefer_geoapify and "geoapify" in providers:
+    if prefer_geoapify and config.is_overseas(city) and "geoapify" in providers:
         providers = sorted(providers, key=lambda name: name != "geoapify")
     for provider in providers:
         if provider == "geoapify":
             overseas = config.is_overseas(city)
             point = center if overseas or not center else osm_map.gcj_to_wgs(*center)
             result = geo_map.search_poi(config.overseas_query(city) or city, keyword, count,
-                                        config.GEOAPIFY_API_KEY, _get_json, point)
+                                        config.GEOAPIFY_API_KEY, _get_json, point, **({"exact_search": True} if exact_search else {}))
             if not overseas:
                 for poi in result.get("pois", []):
                     poi["lng"], poi["lat"] = osm_map.wgs_to_gcj(poi["lng"], poi["lat"])
         elif provider == "osm":
-            result = osm_map.search_poi(city, keyword, count)
+            result = osm_map.search_poi(city, keyword, count, **({"exact_search": True} if exact_search else {}))
         elif provider == "tencent":
             result = tencent_map.search_poi(city, keyword, count, config.TENCENT_MAP_KEY, _get_json)
         else:
@@ -182,6 +184,8 @@ def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoa
                 if keyword in ("美食", "酒店"):
                     params["types"] = "050000" if keyword == "美食" else "100000"
                 data = _get_json(AMAP_POI_TEXT, params, retries=0)
+                if data.get("status") != "1":
+                    raise ToolError("高德 POI 返回：" + (_text(data.get("info")) or "无结果"))
                 pois = []
                 for raw in (data.get("pois") or [])[:count]:
                     location = _text(raw.get("location")).split(",")
@@ -192,7 +196,7 @@ def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoa
                         continue
                     biz = raw.get("biz_ext") if isinstance(raw.get("biz_ext"), dict) else {}
                     pois.append({"name": _text(raw.get("name")), "address": _text(raw.get("address")),
-                        "website": _text(raw.get("website")), "name_en": _text(raw.get("ename")),
+                        "website": _text(raw.get("website")), "name_en": _text(raw.get("ename")), "query_city": city,
                         "price_source": "高德地点搜索" if keyword == "美食" else "",
                         "lng": round(float(location[0]), 6), "lat": round(float(location[1]), 6),
                         "tel": _text(raw.get("tel")), "open_time": _text(biz.get("open_time")),
@@ -203,18 +207,24 @@ def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoa
                           "count": len(pois), "pois": pois,
                           "error": "高德没有找到地点" if not pois else ""}
             except Exception as exc:  # noqa: BLE001
-                result = {"success": False, "error": f"高德 POI 搜索失败：{type(exc).__name__}"}
-        if result.get("success") and geo_map.named_sight(keyword):
+                result = {"success": False, "error": str(exc) if isinstance(exc, ToolError) else f"高德 POI 搜索失败：{type(exc).__name__}"}
+        if result.get("success") and (exact_search or geo_map.named_sight(keyword)):
             matches = [p for p in result.get("pois") or [] if geo_map.matches_sight(keyword, p)]
             if not matches:
-                errors.append(f"{provider} 没有匹配的景点")
+                error = f"{provider} 没有匹配的景点"
+                errors.append(error)
+                attempts.append({"provider": provider, "ok": False, "reason": error})
                 continue
             result.update(pois=matches, count=len(matches))
         if result.get("success"):
-            result["map_provider"] = provider
+            for poi in result.get("pois") or []:
+                poi.setdefault("query_city", city)
+            result.update(map_provider=provider, map_attempts=attempts + [{"provider": provider, "ok": True}])
             return result
-        errors.append(str(result.get("error") or provider))
-    return {"success": False, "error": "地图地点搜索全部失败：" + "；".join(errors[:3])}
+        error = str(result.get("error") or provider)
+        attempts.append({"provider": provider, "ok": False, "reason": error[:120]})
+        errors.append(error)
+    return {"success": False, "error": "地图地点搜索全部失败：" + "；".join(errors[:3]), "map_attempts": attempts}
 
 
 # --------------------------------------------------------------------------- #
@@ -333,7 +343,7 @@ ROUTE_SPEED_RANGE = {"driving": (4.0, 130.0), "walking": (0.8, 8.0), "transit": 
 ROUTE_SPEED_CHECK_KM = 5.0
 
 
-def _route_anomaly(mode: str, distance_m: Any, duration_sec: Any) -> str:
+def _route_anomaly(mode: str, distance_m: Any, duration_sec: Any, allow_intercity: bool = False) -> str:
     """单段路线体检：返回异常原因，空串表示数据可用。
 
     高德偶尔把跨城点位（或定位错的地点）算成一段市内车程，例如单段驾车 515 分钟。
@@ -343,9 +353,9 @@ def _route_anomaly(mode: str, distance_m: Any, duration_sec: Any) -> str:
     if distance is None or duration is None or distance <= 0 or duration <= 0:
         return ""  # 缺数据不在这里判死，由上层按「未核实」处理
     km, minutes = distance / 1000.0, duration / 60.0
-    if km > ROUTE_MAX_KM:
+    if km > (350.0 if allow_intercity and mode in ("driving", "transit") else ROUTE_MAX_KM):
         return f"单段 {km:.0f} 公里，已超出市内行程范围（疑似跨城或定位错误）"
-    if minutes > ROUTE_MAX_MINUTES.get(mode, 240.0):
+    if minutes > (360.0 if allow_intercity and mode in ("driving", "transit") else ROUTE_MAX_MINUTES.get(mode, 240.0)):
         return f"单段 {minutes:.0f} 分钟，远超正常车程（疑似跨城或定位错误）"
     if km >= ROUTE_SPEED_CHECK_KM:
         low, high = ROUTE_SPEED_RANGE.get(mode, (0.0, 200.0))
@@ -363,6 +373,7 @@ def plan_route(
     mode: str = "driving",
     overseas: bool = False,
     prefer_geoapify: bool = False,
+    allow_intercity: bool = False,
 ) -> dict[str, Any]:
     """Worldwide route with provider fallback; transit stays unknown when unsupported.
 
@@ -371,7 +382,7 @@ def plan_route(
     再退到 Geoapify 的 transit（同样依赖当地 GTFS），最后才按直线距离估算。
     """
     candidates = config.map_candidates(overseas=overseas)
-    if prefer_geoapify and "geoapify" in candidates:
+    if prefer_geoapify and overseas and "geoapify" in candidates:
         candidates.remove("geoapify")
         candidates.insert(0, "geoapify")
     if mode == "transit" and overseas:
@@ -383,7 +394,7 @@ def plan_route(
         last = _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas)
         if not last.get("success"):
             continue
-        reason = _route_anomaly(str(last.get("mode") or mode), last.get("distance_m"), last.get("duration_sec"))
+        reason = _route_anomaly(str(last.get("mode") or mode), last.get("distance_m"), last.get("duration_sec"), allow_intercity)
         if reason:
             # 跨城/定位错误造成的离谱时长：按失败处理，清空耗时与车费，避免污染单日总耗时和预算
             last = {

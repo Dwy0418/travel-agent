@@ -9766,7 +9766,10 @@ def _transport_line(item: dict[str, Any]) -> str:
     if item.get("route_minutes"):
         bits.append(f"约 {item['route_minutes']} 分钟")
     # 海外查到的真实班次：把「步行 → 地铁 E → 步行」写出来，证明不是估的
-    legs = str(((item.get("route") or {}).get("summary")) or "")
+    route = item.get("route") or {}
+    if route.get("cross_city_access") and route.get("depart_at"):
+        bits.append(f"建议 {route['depart_at']} 从{route.get('from') or '上一站'}出发")
+    legs = str(route.get("summary") or "")
     if legs:
         bits.append(legs)
     try:
@@ -10246,8 +10249,9 @@ def render_budget(budget: dict[str, Any], cap: float) -> None:
 
     if ratio > 1:
         hint = f"已超出预算 ¥{total - cap:,.0f}，建议调整住宿或餐饮标准"
-    elif budget.get("unknown_items"):
-        hint = f"小计未含 {len(budget['unknown_items'])} 项待报价费用，暂无法判断预算余量"
+    elif budget.get("unknown_items") or budget.get("verify_items"):
+        pending_count = len(budget.get("unknown_items") or []) + len(budget.get("verify_items") or [])
+        hint = f"尚有 {pending_count} 项待核实；剩余 ¥{left:,.0f} 需覆盖未核实费用，暂不能确认预算充足"
     else:
         hint = f"还剩 ¥{left:,.0f} 可以自由支配"
 
@@ -11174,6 +11178,8 @@ def show_result(result: dict[str, Any]) -> None:
     if ("osm" in sources or "geoapify" in sources) and not result.get("example") and not result.get("draft"):
         source = "Geoapify + © OpenStreetMap contributors" if "geoapify" in sources else "© OpenStreetMap contributors"
         st.caption(f"地点数据 {source}；打车费为估算，公交路线与票价需另行核实。")
+    if result.get("map_notice"):
+        st.caption(result["map_notice"])
     if result.get("status") in ("max_iterations", "needs_adjustment") and result.get("issues"):
         st.warning("规划尚有未核实项：" + "；".join(str(x) for x in result["issues"][:3]))
     render_dashboard(result, itinerary, days)

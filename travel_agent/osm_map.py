@@ -157,7 +157,7 @@ def _selector(keyword: str) -> str:
 
 
 @lru_cache(maxsize=128)
-def _search_poi(city: str, keyword: str, count: int) -> dict[str, Any]:
+def _search_poi(city: str, keyword: str, count: int, exact_search: bool = False) -> dict[str, Any]:
     global _overpass_unavailable_until
     center = _geocode(city)
     lat, lng = center["wgs_lat"], center["wgs_lng"]
@@ -167,8 +167,14 @@ def _search_poi(city: str, keyword: str, count: int) -> dict[str, Any]:
     if city.endswith("市") and re.fullmatch(r"[\u4e00-\u9fff]+市", city):
         area = f'area["boundary"="administrative"]["name"="{city}"]->.city;'
     scope = "(area.city)" if area else ""
-    query = (f'[out:json][timeout:15];{area}nwr{scope}(around:12000,{lat:.6f},{lng:.6f})'
-             f'["name"]{selector};out center 40;')
+    if exact_search:
+        # 点名自然景区可能在郊县，也可能仅有 name:zh；仅扩大具体名称查询。
+        safely = re.escape(keyword[:20]).replace('"', '\\"')
+        query = (f'[out:json][timeout:15];(nwr(around:80000,{lat:.6f},{lng:.6f})["name"~"{safely}"];'
+                 f'nwr(around:80000,{lat:.6f},{lng:.6f})["name:zh"~"{safely}"];);out center 40;')
+    else:
+        query = (f'[out:json][timeout:15];{area}nwr{scope}(around:12000,{lat:.6f},{lng:.6f})'
+                 f'["name"]{selector};out center 40;')
     with _overpass_lock:
         if time.monotonic() < _overpass_unavailable_until:
             raise ConnectionError("地点服务刚才连接失败，请稍后重试")
@@ -190,7 +196,7 @@ def _search_poi(city: str, keyword: str, count: int) -> dict[str, Any]:
         if not _coordinate(wgs_lng, wgs_lat):
             continue
         tags = raw.get("tags") or {}
-        name = str(tags.get("name:zh") or tags.get("name") or "").strip()
+        name = str(tags.get("name:zh-Hans") or tags.get("name:zh") or tags.get("name") or "").strip()
         if not name:
             continue
         map_lng, map_lat = (wgs_to_gcj(wgs_lng, wgs_lat)
@@ -220,9 +226,9 @@ def _search_poi(city: str, keyword: str, count: int) -> dict[str, Any]:
             "count": len(pois), "pois": pois}
 
 
-def search_poi(city: str, keyword: str, count: int) -> dict[str, Any]:
+def search_poi(city: str, keyword: str, count: int, exact_search: bool = False) -> dict[str, Any]:
     try:
-        return _search_poi(city, keyword, max(1, min(int(count or 5), 10)))
+        return _search_poi(city, keyword, max(1, min(int(count or 5), 10)), exact_search)
     except Exception as exc:  # noqa: BLE001
         return {"success": False, "error": f"OpenStreetMap 地点搜索失败（{type(exc).__name__}）"}
 
