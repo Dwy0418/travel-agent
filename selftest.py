@@ -584,13 +584,14 @@ def test_markdown() -> None:
     }
     md = agent.render_markdown(result)
     check(
-        "渲染：Markdown 含每日表格 / 预算明细 / 执行过程",
-        "## 预算明细" in md and "## 执行过程" in md and "| 时间 |" in md and "第1天" in md and "总预算" in md,
+        "渲染：私人旅行杂志含每日时间线 / 住宿 / 预算 / 攻略，默认无技术过程",
+        all(x in md for x in ("私人旅行杂志","## 每日行程","## 住宿","## 预算明细","## 出发攻略","第1天","总预算"))
+        and "## 执行过程" not in md and "## 执行过程" in agent.render_markdown(result,include_diagnostics=True),
         md.splitlines()[0] if md else "空",
     )
     check(
         "渲染：类型 / 交通 / 预算项目全部中文",
-        "| 景点 |" in md and "驾车" in md and "| 门票 |" in md and "attraction" not in md and "driving" not in md,
+        "·  景点" in md and "驾车" in md and "| 门票 |" in md and "attraction" not in md and "driving" not in md,
         "存在英文枚举值" if "attraction" in md or "driving" in md else "中文",
     )
     check(
@@ -893,17 +894,17 @@ def _test_ui_apptest() -> None:
         f"table_sum={round(table_sum, 1)} total={result['budget']['total']} cells={len(cost_cells)}",
     )
     check(
-        "界面：行程表与预算表都渲染",
+        "界面：杂志时间轴及折叠中的完整价格明细均渲染",
         "itn-table" in md
         and all(head in md for head in ("时间", "安排", "交通方式", "花费", "贴心提示"))
-        and "预算使用情况" in md,
+        and "费用手账" in md and "journal-chapter" in md,
         md[:160],
     )
     check(
-        "界面：顶部只保留 3 个指标卡",
-        all(
-            f"<div class='dash-label'>{label}</div>" in md
-            for label in ("目的地", "天气", "预估花费")
+        "界面：封面及三个阅读指标，不展示工程信息",
+        "journal-cover" in md and all(
+            f'<span class="journal-label">{label}</span>' in md
+            for label in ("目的地", "天气", "已计价小计")
         )
         and "耗时" not in md
         and not result_app.metric,
@@ -916,7 +917,7 @@ def _test_ui_apptest() -> None:
     )
     check(
         "界面：结果页提供 PDF 下载且不再展示英文折叠区",
-        any("行程单" in str(button.label) for button in result_app.download_button)
+        any("杂志 PDF" in str(button.label) for button in result_app.download_button)
         and "Trace" not in md
         and "结构化数据" not in md,
         str([button.label for button in result_app.download_button]),

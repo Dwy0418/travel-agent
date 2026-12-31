@@ -25,9 +25,9 @@ import requests
 from fpdf import FPDF
 from fpdf.enums import TableBordersLayout
 from fpdf.fonts import FontFace
-from PIL import Image
+from PIL import Image, ImageOps
 
-from . import config, tools, zh_labels
+from . import config, tools, zh_labels, journal
 
 _logger = logging.getLogger("travel_agent.detail")
 
@@ -37,7 +37,7 @@ APP_NAME = "TRAVEL AGENT · AI 旅行规划师"
 
 PHOTO_TIMEOUT = (3, 8)          # 连接 3s / 读取 8s：慢图不拖死整份 PDF
 PHOTO_MAX_BYTES = 3 * 1024 * 1024
-PHOTO_MAX_WIDTH = 520
+PHOTO_MAX_WIDTH = 1200
 PHOTOS_PER_DAY = 3
 PHOTO_WORKERS = 5
 
@@ -124,7 +124,7 @@ def _fetch_photo(url: str, aspect: float = 1.5) -> bytes | None:
             left = (image.width - target_w) // 2
             image = image.crop((left, 0, left + target_w, image.height))
     buffer = io.BytesIO()
-    image.save(buffer, format="JPEG", quality=72, optimize=True)
+    image.save(buffer, format="JPEG", quality=84, optimize=True)
     return buffer.getvalue()
 
 
@@ -152,352 +152,269 @@ def _collect_photos(days: list[dict[str, Any]]) -> dict[int, list[tuple[str, str
 
 
 # --------------------------------------------------------------------------- #
-# 版式
+# Private Travel Journal · editorial pagination
 # --------------------------------------------------------------------------- #
-class _ItineraryPDF(FPDF):
-    """A4 竖版：页眉放应用名 + 行程标题，页脚放页码与免责声明。"""
+PAPER = (250,247,240)
+CREAM = (234,229,218)
+INK = (35,43,38)
+MUTED = (104,105,95)
+RUST = (162,68,49)
+OLIVE = (77,102,83)
+RULE = (221,214,200)
+WHITE = (255,255,255)
+PHOTO_ASPECT = 2.55
 
-    def __init__(self, doc_title: str) -> None:
+
+class _ItineraryPDF(FPDF):
+    def __init__(self, title: str):
         super().__init__(orientation="P", unit="mm", format="A4")
-        self.doc_title = doc_title
-        self.set_margins(14, 20, 14)
-        self.set_auto_page_break(auto=True, margin=20)
+        self.doc_title = title
+        self.set_margins(16, 20, 16)
+        self.set_auto_page_break(auto=True, margin=19)
         self.alias_nb_pages()
         self.add_font("noto", "", str(FONT_PATH))
         self.set_font("noto", size=10)
-        self.set_text_color(*NAVY)
+        self.set_title(title)
+        self.set_author(journal.BRAND)
 
-    def header(self) -> None:  # noqa: D102 - fpdf2 钩子
+    def header(self):
+        self.set_fill_color(*PAPER)
+        self.rect(0, 0, self.w, self.h, "F")
+        self.set_xy(self.l_margin, 7)
+        self.set_font("Times", style="B", size=9)
+        self.set_text_color(*RUST)
+        self.cell(self.epw*.52, 5, "SUIFENG   /   TRAVEL JOURNAL")
         self.set_font("noto", size=8)
-        self.set_text_color(*GRAY)
-        self.set_xy(self.l_margin, 8)
-        self.cell(self.epw * 0.45, 5, APP_NAME, align="L")
-        self.set_xy(self.l_margin + self.epw * 0.45, 8)
-        self.cell(self.epw * 0.55, 5, _fit(self, self.doc_title, self.epw * 0.55), align="R")
-        self.set_draw_color(*LINE)
-        self.set_line_width(0.3)
-        self.line(self.l_margin, 14.5, self.w - self.r_margin, 14.5)
-        self.set_y(20)
-        self.set_text_color(*NAVY)
+        self.set_text_color(*MUTED)
+        self.cell(self.epw*.48, 5, _fit(self, self.doc_title, self.epw*.48), align="R")
+        self.set_draw_color(*RULE)
+        self.set_line_width(.3)
+        self.line(self.l_margin, 15, self.w-self.r_margin,15)
+        self.set_xy(self.l_margin, 21)
 
-    def footer(self) -> None:  # noqa: D102 - fpdf2 钩子
-        self.set_y(-16)
-        self.set_draw_color(*LINE)
-        self.set_line_width(0.3)
-        self.line(self.l_margin, self.h - 16, self.w - self.r_margin, self.h - 16)
+    def footer(self):
+        self.set_draw_color(*RULE)
+        self.set_line_width(.25)
+        self.line(self.l_margin, self.h-15, self.w-self.r_margin,self.h-15)
         self.set_y(-13)
-        self.set_font("noto", size=8)
-        self.set_text_color(*GRAY)
-        self.cell(self.epw * 0.72, 5, "本行程单由 AI 规划生成，营业时间与票价请以景区当日公告为准", align="L")
-        self.cell(self.epw * 0.28, 5, f"第 {self.page_no()} / {{nb}} 页", align="R")
-        self.set_text_color(*NAVY)
+        self.set_font("noto", size=7.5)
+        self.set_text_color(*MUTED)
+        self.cell(self.epw*.76, 6, "行程为规划建议 · 出发前核对开放、预约、路况和实际价格")
+        self.set_font("Times", size=10)
+        self.cell(self.epw*.24,6,f"{self.page_no():02d}   /   {{nb}}",align="R")
 
 
-def _section_title(pdf: _ItineraryPDF, title: str) -> None:
-    if pdf.will_page_break(16):
-        pdf.add_page()
-    pdf.ln(1)
-    pdf.set_font("noto", size=12)
-    pdf.set_text_color(*NAVY)
-    pdf.cell(0, 7, title, new_x="LMARGIN", new_y="NEXT")
-    pdf.set_draw_color(*ACCENT)
-    pdf.set_line_width(0.9)
-    pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + 18, pdf.get_y())
-    pdf.ln(2.5)
-    pdf.set_text_color(*NAVY)
+def _text(pdf, value, size=10, color=INK, height=None, x=None, width=None):
+    pdf.set_font("noto",size=size)
+    pdf.set_text_color(*color)
+    if x is not None:
+        pdf.set_x(x)
+    else:
+        pdf.set_x(pdf.l_margin)
+    pdf.multi_cell(width or 0, height or max(4.2,size*.43), _clean(value),
+                   new_x="LMARGIN",new_y="NEXT")
 
 
-def _title_block(pdf: _ItineraryPDF, result: dict[str, Any], city: str, n_days: int) -> None:
-    itinerary = result.get("itinerary") or {}
-    pdf.set_font("noto", size=22)
-    pdf.set_text_color(*NAVY)
-    pdf.multi_cell(0, 11, f"{city} {n_days} 天行程单", new_x="LMARGIN", new_y="NEXT")
-    summary = _clean(itinerary.get("summary"))
-    if summary:
-        pdf.set_font("noto", size=10)
-        pdf.set_text_color(*GRAY)
-        pdf.multi_cell(0, 6, summary, new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(3)
-    pdf.set_text_color(*NAVY)
+def _kicker(pdf, value):
+    pdf.set_font("Times",style="B",size=10)
+    pdf.set_text_color(*RUST)
+    pdf.set_x(pdf.l_margin)
+    pdf.cell(0,6,value,new_x="LMARGIN",new_y="NEXT")
 
 
-def _overview_cards(pdf: _ItineraryPDF, c: dict[str, Any], budget: dict[str, Any], days: list[dict[str, Any]]) -> None:
-    companions = "、".join(c.get("companions") or []) or "无"
-    preferences = _clean(c.get("preferences")) or "无特殊偏好"
-    cards = [
-        ("目的地", _clean(c.get("city"))),
-        ("出发日期", _clean(c.get("start_date")) or str(date.today())),
-        ("行程天数", f"{int(c.get('days') or len(days) or 1)} 天"),
-        ("出行人数", f"{int(c.get('people') or 1)} 人"),
-        ("预算上限", _money(c.get("budget"), free="¥0")),
-        ("已计价小计" if budget.get("unknown_items") else "预计花费", _money(budget.get("total"), free="¥0")),
-        ("同行人", companions),
-        ("行程偏好", preferences),
-    ]
-    gap = 4.0
-    box_w = (pdf.epw - gap * 3) / 4
-    box_h = 16.0
-    for row in range(2):
-        x = pdf.l_margin
-        y = pdf.get_y()
-        for col in range(4):
-            label, value = cards[row * 4 + col]
-            pdf.set_draw_color(*LINE)
-            pdf.set_fill_color(*LIGHT)
-            pdf.set_line_width(0.25)
-            pdf.rect(x, y, box_w, box_h, style="DF")
-            pdf.set_xy(x + 3, y + 2)
-            pdf.set_font("noto", size=7.5)
-            pdf.set_text_color(*GRAY)
-            pdf.cell(box_w - 6, 4.5, label)
-            pdf.set_xy(x + 3, y + 7.5)
-            pdf.set_font("noto", size=11)
-            pdf.set_text_color(*NAVY)
-            pdf.cell(box_w - 6, 6, _fit(pdf, value, box_w - 6))
-            x += box_w + gap
-        pdf.set_y(y + box_h + gap)
-    pdf.set_text_color(*NAVY)
-
-
-def _day_header(pdf: _ItineraryPDF, index: int, day: dict[str, Any], need: float = 50.0) -> None:
-    # 必须把「日头 + 首图 + 至少两行表格」一起留在同一页，避免标题落在页脚
-    if pdf.will_page_break(need):
-        pdf.add_page()
-    y = pdf.get_y()
-    pdf.set_fill_color(*NAVY)
-    pdf.rect(pdf.l_margin, y, pdf.epw, 9, style="F")
-    pdf.set_xy(pdf.l_margin + 3, y + 1.6)
-    pdf.set_font("noto", size=11)
-    pdf.set_text_color(255, 255, 255)
-    day_date = _clean(day.get("date"))
-    pdf.cell(pdf.epw * 0.4, 6, f"第 {index} 天" + (f" · {day_date}" if day_date else ""))
-    weather = _clean(day.get("weather_note"))
-    if weather:
-        pdf.set_font("noto", size=8)
-        pdf.set_xy(pdf.l_margin + pdf.epw * 0.4, y + 1.9)
-        pdf.cell(pdf.epw * 0.6 - 3, 5.5, _fit(pdf, weather, pdf.epw * 0.6 - 6), align="R")
-    pdf.set_y(y + 12)
-    pdf.set_text_color(*NAVY)
-
-
-def _photo_strip(pdf: _ItineraryPDF, slots: list[tuple[str, bytes | None]]) -> None:
-    if not slots:
-        return
-    need = 52
-    if pdf.will_page_break(need):
-        pdf.add_page()
-    gap = 3.0
-    count = len(slots)
-    box_w = (pdf.epw - gap * (count - 1)) / count
-    box_h = 36.0
-    y = pdf.get_y()
-    for index, (name, image) in enumerate(slots):
-        x = pdf.l_margin + index * (box_w + gap)
-        pdf.set_draw_color(*LINE)
-        pdf.set_line_width(0.25)
-        if image is not None:
-            pdf.image(io.BytesIO(image), x=x, y=y, w=box_w, h=box_h, keep_aspect_ratio=True)
-            pdf.rect(x, y, box_w, box_h)
-        else:
-            pdf.set_fill_color(*LIGHT)
-            pdf.rect(x, y, box_w, box_h, style="DF")
-            pdf.set_font("noto", size=8)
-            pdf.set_text_color(*GRAY)
-            pdf.set_xy(x, y + box_h / 2 - 2.5)
-            pdf.cell(box_w, 5, "暂无实拍图", align="C")
-        pdf.set_xy(x, y + box_h + 1)
-        pdf.set_font("noto", size=7.5)
-        pdf.set_text_color(*GRAY)
-        pdf.cell(box_w, 4.5, _fit(pdf, name, box_w), align="C")
-    pdf.set_y(y + box_h + 7)
-    pdf.set_text_color(*NAVY)
-
-
-def _timeline_table(pdf: _ItineraryPDF, day: dict[str, Any]) -> None:
-    rows: list[list[str]] = []
-    day_total = 0.0
-    # PDF 与网页表格、总预算共用同一个条目集合，避免三处各算各的。
-    for _day_index, _day, item in tools.iter_cost_items({"days": [day]}):
-        try:
-            cost = float(item.get("cost") or 0)
-        except (TypeError, ValueError):
-            cost = 0.0
-        day_total += cost
-        kind = zh_labels.item_type(item.get("type"))
-        note = " · ".join(_clean(value) for value in (item.get("address"), item.get("note")) if value)
-        if item.get("route_minutes"):
-            note = f"接驳约{item['route_minutes']}分钟 · {note}"
-        activity = kind if not note else f"{kind}\n{note}"
-        start = _clean(item.get("start"))
-        end = _clean(item.get("end"))
-        span = f"{start}-{end}" if start and end else (start or end or "—")
-        rows.append(
-            [
-                span,
-                _clean(item.get("name")) or "—",
-                activity,
-                zh_labels.transport(item.get("transport")) or "—",
-                _money(cost,free="待核实" if item.get("draft_price") or str(item.get("cost_basis") or "").lower() == "unknown" else "免费"),
-            ]
-        )
-    if not rows:
-        return
-    pdf.set_fill_color(255, 255, 255)
-    pdf.set_text_color(*NAVY)
-    with pdf.table(
-        col_widths=[15, 26, 40, 11, 8],
-        headings_style=FontFace(family="noto", emphasis="", size_pt=8.5, color=(255, 255, 255), fill_color=ACCENT),
-        text_align="LEFT",
-        line_height=4.9,
-        padding=1.8,
-        borders_layout=TableBordersLayout.HORIZONTAL_LINES,
-    ) as table:
-        head = table.row()
-        for text in ("时间", "地点", "活动", "交通", "花费"):
-            head.cell(text)
-        for row_data in rows:
-            row = table.row()
-            for text in row_data:
-                row.cell(text)
-        total_row = table.row()
-        total_row.cell(
-            f"当日小计 {_money(day_total, free='¥0')}　共 {len(rows)} 项安排",
-            colspan=5,
-            align="R",
-            style=FontFace(family="noto", emphasis="", size_pt=8, color=GRAY),
-        )
-    pdf.ln(1.5)
-    pdf.set_text_color(*NAVY)
-
-
-def _budget_block(pdf: _ItineraryPDF, c: dict[str, Any], budget: dict[str, Any]) -> None:
-    # 费用合计是一块整体，别让表头落在上一页、只剩一两行跑过来
-    if pdf.will_page_break(70):
-        pdf.add_page()
-    _section_title(pdf, "费用合计")
-    breakdown = budget.get("breakdown") or {}
-    rows = [[zh_labels.budget_item(key), _money(value, free="¥0")] for key, value in breakdown.items()]
-    pdf.set_fill_color(255, 255, 255)
-    pdf.set_text_color(*NAVY)
-    if rows:
-        with pdf.table(
-            col_widths=[3, 1],
-            headings_style=FontFace(family="noto", emphasis="", size_pt=8.5, color=(255, 255, 255), fill_color=ACCENT),
-            text_align="LEFT",
-            line_height=4.6,
-            padding=1.5,
-            borders_layout=TableBordersLayout.HORIZONTAL_LINES,
-        ) as table:
-            head = table.row()
-            head.cell("项目")
-            head.cell("金额")
-            for row_data in rows:
-                row = table.row()
-                row.cell(row_data[0])
-                row.cell(row_data[1])
-    total = budget.get("total") or 0
-    cap = float(c.get("budget") or 0)
-    try:
-        total_val = float(total)
-    except (TypeError, ValueError):
-        total_val = 0.0
+def _rule(pdf):
+    pdf.set_draw_color(*RULE)
+    pdf.set_line_width(.25)
+    pdf.line(pdf.l_margin,pdf.get_y(),pdf.w-pdf.r_margin,pdf.get_y())
     pdf.ln(2)
-    bar_y = pdf.get_y()
-    pdf.set_fill_color(*ACCENT)
-    pdf.rect(pdf.l_margin, bar_y, pdf.epw, 10, style="F")
-    pdf.set_xy(pdf.l_margin + 4, bar_y + 2)
-    pdf.set_font("noto", size=10)
-    pdf.set_text_color(255, 255, 255)
-    pdf.cell(pdf.epw * 0.5, 6, "已计价小计" if budget.get("unknown_items") else "费用合计")
-    pdf.set_xy(pdf.l_margin + pdf.epw * 0.5, bar_y + 1.5)
-    pdf.set_font("noto", size=13)
-    pdf.cell(pdf.epw * 0.5 - 4, 7, _money(total_val, free="¥0"), align="R")
-    pdf.set_y(bar_y + 12)
-    pdf.set_text_color(*GRAY)
-    pdf.set_font("noto", size=8)
-    if budget.get("unknown_items"):
-        pdf.multi_cell(0, 5, f"未计入 {len(budget['unknown_items'])} 项待报价费用，暂无法判断预算余量",
-                       new_x="LMARGIN", new_y="NEXT")
-    elif cap > 0:
-        diff = cap - total_val
-        tail = f"预算上限 {_money(cap)}　结余 {_money(diff)}" if diff >= 0 else f"预算上限 {_money(cap)}　超出 {_money(-diff)}"
-        people = max(1, int(c.get("people") or 1))
-        tail += f"　人均 {_money(total_val / people)}"
-        pdf.cell(0, 5, tail, new_x="LMARGIN", new_y="NEXT")
-    if budget.get("route_note"):
-        pdf.multi_cell(0, 5, _clean(budget.get("route_note")), new_x="LMARGIN", new_y="NEXT")
-    pdf.set_text_color(*NAVY)
 
 
-def _tips_block(pdf: _ItineraryPDF, tips: list[str]) -> None:
-    if not tips:
-        return
-    # 先算高度，整块要么全在本页，要么整体换页，避免只剩一两条孤零零留在新页
-    pdf.set_font("noto", size=9.5)
-    needed = 12.0
-    for tip in tips:
-        text = _clean(tip)
-        if text:
-            needed += max(1, len(pdf.multi_cell(0, 5.2, f"·  {text}", dry_run=True, output="LINES"))) * 5.2
-    if pdf.will_page_break(needed):
-        pdf.add_page()
-    _section_title(pdf, "行程要点")
-    pdf.set_font("noto", size=9.5)
-    for tip in tips:
-        text = _clean(tip)
-        if text:
-            pdf.multi_cell(0, 5.2, f"·  {text}", new_x="LMARGIN", new_y="NEXT")
+def _photo_block(pdf, featured, *, height=68):
+    x,y=pdf.l_margin,pdf.get_y()
+    width=pdf.epw
+    if featured and featured[1]:
+        name,photo=featured
+        # Our cached JPEG is cropped for this editorial aspect. Keep the photo sharp, not stretched.
+        with Image.open(io.BytesIO(photo)) as im:
+            fitted=ImageOps.fit(im,(1000,max(1,int(1000*height/width))),Image.Resampling.LANCZOS)
+            crop=io.BytesIO();fitted.save(crop,format="JPEG",quality=85)
+        pdf.image(io.BytesIO(crop.getvalue()),x=x,y=y,w=width,h=height)
+        pdf.set_y(y+height+2)
+        _text(pdf,"图像 · "+name+"（地图地点配图）",8,MUTED,4.7)
+    else:
+        # Editorial blank artwork is explicitly not a destination photo.
+        pdf.set_fill_color(211,219,205)
+        pdf.rect(x,y,width,height,"F")
+        pdf.set_draw_color(165,183,161)
+        pdf.set_line_width(.45)
+        for off in (0,7,14):
+            pdf.ellipse(x+width*.40+off,y+6,width*.56-off,height-13)
+        pdf.set_xy(x+8,y+height-14)
+        pdf.set_font("Times",style="I",size=17)
+        pdf.set_text_color(*OLIVE)
+        pdf.cell(width-16,6,"A place to remember.")
+        pdf.set_y(y+height+2)
+        _text(pdf,"本日暂无可用地点照片 · 留白等候真实风景",8,MUTED,4.7)
+    pdf.ln(2)
 
 
-# --------------------------------------------------------------------------- #
-# 入口
-# --------------------------------------------------------------------------- #
-def build_itinerary_pdf(result: dict[str, Any]) -> bytes:
-    """把 agent 的结果渲染成 A4 行程单 PDF（bytes，可直接给 st.download_button）。"""
-    constraints = result.get("constraints") or {}
-    itinerary = result.get("itinerary") or {}
-    budget = result.get("budget") or {}
-    days = itinerary.get("days") or []
-    city = _clean(itinerary.get("city") or constraints.get("city") or "目的地")
-    n_days = int(constraints.get("days") or len(days) or 1)
-
-    photo_map = _collect_photos(days)
-    images: dict[int, list[bytes | None]] = {}
-    if photo_map:
-        # 图片按版面格子的比例裁切：一排放 1~3 张，格子越少越宽
-        gap = 3.0
-        jobs: list[tuple[int, str, str, float]] = []
-        for idx, slots in photo_map.items():
-            box_w = (182.0 - gap * (len(slots) - 1)) / len(slots)
-            aspect = box_w / 36.0
-            jobs.extend((idx, name, url, aspect) for name, url in slots)
-        with ThreadPoolExecutor(max_workers=min(PHOTO_WORKERS, len(jobs))) as pool:
-            fetched = list(pool.map(lambda job: _fetch_photo(job[2], job[3]), jobs))
-        cursor = 0
-        for idx, slots in photo_map.items():
-            images[idx] = fetched[cursor : cursor + len(slots)]
-            cursor += len(slots)
-
-    pdf = _ItineraryPDF(f"{city} {n_days} 天行程单")
+def _section(pdf, kicker, title, subtitle=""):
     pdf.add_page()
-    _title_block(pdf, result, city, n_days)
-    _overview_cards(pdf, {**constraints, "city": city, "days": n_days}, budget, days)
+    _kicker(pdf,kicker)
+    _text(pdf,title,28,INK,13)
+    if subtitle:
+        _text(pdf,subtitle,10,MUTED,5.8)
+    pdf.ln(3)
+    _rule(pdf)
 
-    for index, day in enumerate(days, 1):
-        slots = photo_map.get(index - 1) or []
-        _day_header(pdf, index, day, need=78.0 if slots else 52.0)
-        if slots:
-            _photo_strip(
-                pdf,
-                [(name, image) for (name, _), image in zip(slots, images.get(index - 1) or [])],
-            )
-        _timeline_table(pdf, day)
 
-    _budget_block(pdf, constraints, budget)
-    tips = list(itinerary.get("tips") or [])
-    if config.map_provider() == "osm" and not result.get("example") and not result.get("draft"):
-        tips.append("地点数据 © OpenStreetMap contributors (openstreetmap.org/copyright)；道路路线由 OSRM 计算，打车费为估算。")
-    _tips_block(pdf, tips)
+def _record(pdf, left, title, detail="", price=None):
+    """A split timeline / ledger row with measured wrapping and natural page breaks."""
+    x=pdf.l_margin
+    right=x+36
+    width=pdf.epw-36
+    pdf.set_font("noto",size=13)
+    title_lines=pdf.multi_cell(width,6.7,_clean(title),dry_run=True,output="LINES")
+    pdf.set_font("noto",size=9)
+    detail_lines=pdf.multi_cell(width,4.7,_clean(detail),dry_run=True,output="LINES") if detail else []
+    need=max(12,6.7*max(1,len(title_lines))+4.7*len(detail_lines)+(5.3 if price else 0))+5
+    if pdf.will_page_break(min(need,90)):
+        pdf.add_page()
+    y=pdf.get_y()
+    _text(pdf,left,9,OLIVE,5,x,width=32)
+    ly=pdf.get_y()
+    pdf.set_xy(right,y)
+    _text(pdf,title,13,INK,6.7,right,width)
+    if detail:
+        _text(pdf,detail,9,MUTED,4.7,right,width)
+    if price:
+        _text(pdf,price,9,RUST if "待核实" in price else OLIVE,5.3,right,width)
+    pdf.set_y(max(ly,pdf.get_y())+3)
+    _rule(pdf)
 
-    output = pdf.output()
-    return bytes(output)
+
+def _cover(pdf, result, v, feature):
+    pdf.add_page()
+    _kicker(pdf,"PRIVATE EDITION    /    VOL. 01")
+    _text(pdf,v["city"].removesuffix("市"),39,INK,17)
+    _text(pdf,f'{v["count"] or 1} 天 · 私人旅行杂志',21,RUST,10)
+    _text(pdf, "  /  ".join(filter(None,(v["start"],str(v["people"])+" 人同行",v["pace"]))),10,MUTED,5.5)
+    pdf.ln(6)
+    _photo_block(pdf,feature,height=90)
+    _kicker(pdf,"THE JOURNEY")
+    _text(pdf,v["status"],15,RUST,8)
+    if v["origin"]:
+        _text(pdf,f'{v["origin"]} → {v["city"]}',10,MUTED,5)
+    _text(pdf,v["summary"][:150]+("…" if len(v["summary"])>150 else "") if v["summary"] else "时间、地点、住宿与费用集中在这本专属手册。途中有变时，以调整后的最新行程为准。",11,INK,5.8)
+    pdf.ln(5)
+    _rule(pdf)
+    _text(pdf,f'已计价小计 {journal.money(v["total"])}   /   预算 {journal.money(v["cap"])}',17,INK,8)
+    _text(pdf,journal.budget_caption(v),10,RUST if v["pending"] else MUTED,5.2)
+    _text(pdf,"01 每日行程    02 住宿    03 费用手账    04 出发攻略",8,MUTED,5)
+
+
+def _chapter(pdf, day, index, feature):
+    _section(pdf,f"DAY {index:02d}  /  THE ROUTE",
+             journal.day_title(day),
+             f'第 {index} 天 · {journal.text(day.get("date"),"日期待定")} · {journal.weather(day)}')
+    _photo_block(pdf,feature,height=66)
+    _kicker(pdf,"YOUR TIMELINE")
+    for item in day.get("items") or []:
+        if journal.accounting(item):
+            continue # All accounting entries remain in the separate expense ledger.
+        kind=zh_labels.item_type(item.get("type"))
+        detail=journal.item_notes(item)
+        mode=zh_labels.transport(item.get("transport"))
+        if mode and mode!="无需移动":
+            detail=mode+(" · "+detail if detail else "")
+        _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail)
+    day_cost=tools.summarize_cost({"days":[day]})
+    _text(pdf,f'当日小计 {journal.money(day_cost.get("total",0))} · 待核实 {day_cost.get("missing_count",0)} 项；详见费用手账',9,MUTED,5)
+
+
+def _lodging(pdf,v):
+    _section(pdf,"02   /   STAYS","住宿","逐晚核对入住、地点与房费；规划建议不等于完成预订。")
+    found=0
+    for day in v["days"]:
+        hotels=[it for it in day.get("items") or [] if it.get("type") in ("hotel","accommodation")]
+        for it in hotels:
+            found+=1
+            _record(pdf,journal.text(day.get("date"),f'第 {day.get("day")} 天'),journal.text(it.get("name"),"住宿待定"),journal.item_notes(it),journal.price(it))
+        if not hotels and int(day.get("day") or 0)<len(v["days"]):
+            _record(pdf,journal.text(day.get("date"),"日期待定"),"住宿待确认","该晚尚无住宿安排，不能视为已预订或免费。","房费待核实")
+    if not found and len(v["days"])<=1:
+        _text(pdf,"本行程尚无住宿条目。若需过夜，请先核对住宿和费用。",11,MUTED)
+
+
+def _ledger(pdf,v):
+    _section(pdf,"03   /   TRAVEL EXPENSES","费用手账","费用与行程分开阅读；已计价小计不是最终消费。")
+    _text(pdf,journal.money(v["total"]),32,INK,15)
+    _text(pdf,f'预算上限 {journal.money(v["cap"])} · {journal.budget_caption(v)}',11,RUST if v["pending"] else MUTED)
+    if v["cap"]:
+        y=pdf.get_y()+3;pdf.set_fill_color(*CREAM);pdf.rect(pdf.l_margin,y,pdf.epw,3,"F")
+        pdf.set_fill_color(*(RUST if v["total"]>v["cap"] else OLIVE))
+        pdf.rect(pdf.l_margin,y,pdf.epw*min(1,max(0,v["total"]/v["cap"])),3,"F")
+        pdf.set_y(y+7)
+    for category, amount in v["budget"].get("breakdown",{}).items():
+        _record(pdf,"分类",zh_labels.budget_item(category),"",journal.money(amount))
+    _kicker(pdf,"ITEM BY ITEM")
+    for _,day,it in tools.iter_cost_items({"days":v["days"]}):
+        if pdf.will_page_break(22): pdf.add_page()
+        desc=journal.text(it.get("price_note")) or journal.text(it.get("price_source")) or ("价格待核实" if journal.price_pending(it) else "")
+        _record(pdf,f'第 {day.get("day")} 天',journal.text(it.get("name"),"未命名费用"),desc,journal.price(it))
+    if v["budget"].get("route_note"):
+        _text(pdf,v["budget"]["route_note"],9,MUTED)
+
+
+def _guide(pdf,result,v):
+    _section(pdf,"04   /   BEFORE YOU GO","出发攻略","先确认关键条件，再安心出发。")
+    if v["issues"]:
+        _kicker(pdf,"NEEDS YOUR ATTENTION")
+        for i,issue in enumerate(v["issues"],1):
+            _record(pdf,f"{i:02d}","待调整 / 待核实",issue)
+    if v["tips"]:
+        _kicker(pdf,"TRAVEL NOTES")
+        for i,tip in enumerate(v["tips"],1):
+            _record(pdf,f"{i:02d}","行前提示",tip)
+    else:
+        _record(pdf,"01","核对实际情况","出发前确认预约、营业时间、天气、交通和住宿。")
+    for entry in result.get("guide_tips") or []:
+        if isinstance(entry,dict):
+            _record(pdf,"攻略",journal.text(entry.get("title") or entry.get("category"),"旅行提示"),journal.text(entry.get("text") or entry.get("body") or entry.get("note")))
+        elif entry:
+            _text(pdf,entry,10,MUTED)
+    maps=result.get("map_sources") or []
+    if maps:
+        _text(pdf,"地点与路线来源："+ " / ".join(str(s) for s in maps),9,MUTED)
+    if "osm" in maps and not result.get("example"):
+        _text(pdf,"地点数据 © OpenStreetMap contributors (openstreetmap.org/copyright)；估算路线与价格非实时承诺。",8,MUTED)
+
+
+def fetch_journal_photos(days):
+    """Fetch only the chosen editorial photographs, with bounded parallelism.
+    Returns {day_index: (actual POI name, JPEG bytes or None)}; no fabricated photos.
+    """
+    jobs=[(n,name,url) for n,d in enumerate(days) for name,url in journal.day_photos(d,2)]
+    out={}
+    if jobs:
+        with ThreadPoolExecutor(max_workers=min(PHOTO_WORKERS,len(jobs))) as pool:
+            images=pool.map(lambda t:_fetch_photo(t[2],PHOTO_ASPECT),jobs)
+            for (n,name,_),data in zip(jobs,images):
+                if data and n not in out:
+                    out[n]=(name,data)
+    return out
+
+
+def build_itinerary_pdf(result: dict[str,Any]) -> bytes:
+    """A4 private travel magazine; a cover, independent day chapters, lodging, costs and guide."""
+    v=journal.overview(result)
+    photos=fetch_journal_photos(v["days"])
+    feature=next(iter(photos.values()),None)
+    pdf=_ItineraryPDF(v["city"]+" · 私人旅行杂志")
+    _cover(pdf,result,v,feature)
+    for n,d in enumerate(v["days"]):
+        _chapter(pdf,d,n+1,photos.get(n))
+    _lodging(pdf,v)
+    _ledger(pdf,v)
+    _guide(pdf,result,v)
+    return bytes(pdf.output())

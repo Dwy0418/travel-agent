@@ -1,0 +1,44 @@
+/* Private Travel Journal / all selectors scoped to journal surfaces, not the home page. */
+.journal{--p:#faf7f0;--ink:#232b26;--muted:#68695f;--a:#a24431;--olive:#4d6653;--line:#ddd6c8;color:var(--ink);font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;line-height:1.6}
+.journal *{box-sizing:border-box}
+.journal-kicker{font:600 11px/1.6 Georgia,serif;letter-spacing:.23em;color:var(--a);text-transform:uppercase}
+.journal-cover,.journal-chapter,.journal-panel{background:var(--p);border:1px solid var(--line);border-radius:4px;overflow:hidden;margin:12px 0 22px}
+.journal-cover{display:grid;grid-template-columns:minmax(260px,1fr) minmax(260px,1.1fr);min-height:340px}
+.journal-cover-copy{padding:clamp(20px,4vw,52px);align-self:center}
+.journal-title{font-family:"Noto Serif SC","Songti SC","SimSun",Georgia,serif;font-size:clamp(35px,4.5vw,70px);font-weight:500;letter-spacing:-.035em;line-height:1.13;margin:12px 0}
+.journal-sub{font-size:16px;color:var(--muted);margin:8px 0}
+.journal-status{display:inline-block;border:1px solid #a2443160;color:var(--a);font-size:12px;padding:3px 8px;margin:10px 0}
+.journal-summary{font-size:14px;color:var(--muted);max-width:50ch;margin:10px 0}
+.journal-hero{position:relative;background:#d5d9cd;min-height:230px;overflow:hidden;display:flex;align-items:flex-end}
+.journal-hero img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.journal-photo-cap{position:relative;background:rgba(22,29,21,.76);color:white;font-size:12px;padding:7px 11px;margin:0 0 12px 12px;z-index:1;max-width:calc(100% - 24px)}
+.journal-hero.no-photo{background:radial-gradient(ellipse at 70% 20%,#c8d0c0,#788a75 70%,#536855)}
+.journal-hero.no-photo::before{content:"";position:absolute;width:130%;height:100%;border:1px solid #fff6;border-radius:50%;transform:rotate(-28deg);left:-15%;top:-50%;box-shadow:0 28px 0 #fff2,0 60px 0 #fff1}
+.journal-hero.no-photo .journal-photo-cap{background:transparent;color:white;font-family:Georgia,serif;letter-spacing:.14em}
+.journal-metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:0;border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
+.journal-metrics>div{padding-right:10px;border-right:1px solid var(--line)}
+.journal-metrics>div+div{padding-left:12px}
+.journal-metrics>div:last-child{border:0}
+.journal-label{font-size:11px;color:var(--muted);letter-spacing:.08em;display:block}
+.journal-value{font-size:clamp(17px,2.4vw,29px);font-family:Georgia,"Songti SC","SimSun",serif;line-height:1.2;overflow-wrap:anywhere}
+.journal-day-head{display:flex;gap:20px;align-items:center;padding:22px 26px 16px}
+.journal-day-number{font:500 clamp(48px,6.5vw,76px)/1 Georgia,serif;letter-spacing:-.04em;color:var(--a);min-width:90px;border-right:1px solid var(--line)}
+.journal-day-title{font-family:"Songti SC","SimSun",Georgia,serif;font-size:clamp(22px,3.2vw,38px);line-height:1.25;overflow-wrap:anywhere}
+.journal-day-meta{color:var(--muted);font-size:12px;margin-top:4px;letter-spacing:.07em}
+.journal-chapter .journal-hero{min-height:210px;aspect-ratio:3.1/1;max-height:330px}
+.journal-timeline{padding:14px 26px 26px}
+.journal-stop{display:grid;grid-template-columns:minmax(78px,110px) minmax(0,1fr);gap:21px;position:relative;padding:17px 0 18px}
+.journal-stop+.journal-stop{border-top:1px solid var(--line)}
+.journal-time{font-family:Georgia,serif;font-variant-numeric:tabular-nums;font-size:16px;color:var(--olive);line-height:1.25;padding-top:4px;overflow-wrap:anywhere}
+.journal-stop-main{padding-left:16px;border-left:1px solid var(--line);position:relative;min-width:0}
+.journal-stop-main::before{content:"";display:block;width:7px;height:7px;position:absolute;left:-4px;top:8px;border-radius:50%;background:var(--a)}
+.journal-name{font-size:20px;font-weight:600;line-height:1.35;overflow-wrap:anywhere;margin:2px 0}
+.journal-detail{font-size:13px;color:var(--muted);overflow-wrap:anywhere;margin-top:5px}
+.journal-price{font-size:12px;color:var(--olive);font-weight:600;margin:6px 0}
+.journal-price.pending{color:var(--a)}
+.journal-panel{padding:25px 28px}
+.journal-panel h2{font-family:"Songti SC","SimSun",Georgia,serif;font-weight:500;margin:4px 0 14px}
+.journal-entry{display:grid;grid-template-columns:110px minmax(0,1fr);gap:20px;padding:14px 0;border-top:1px solid var(--line)}
+.journal-bar{height:5px;background:#e6e1d6;margin:12px 0}.journal-bar>i{display:block;height:100%;background:var(--olive)}
+.journal-note{padding:10px 14px;border-left:2px solid var(--a);background:#a244310a;color:var(--ink);font-size:13px;margin:10px 0;overflow-wrap:anywhere}
+@media(max-width:700px){.journal-cover{grid-template-columns:1fr}.journal-cover-copy{padding:25px}.journal-cover .journal-hero{min-height:220px;aspect-ratio:1.7}.journal-title{font-size:43px}.journal-day-head{padding:15px;gap:12px}.journal-day-number{min-width:65px;font-size:50px}.journal-timeline{padding:7px 14px 14px}.journal-stop{grid-template-columns:74px minmax(0,1fr);gap:9px}.journal-stop-main{padding-left:10px}.journal-time{font-size:13px}.journal-name{font-size:17px}.journal-panel{padding:17px}.journal-entry{grid-template-columns:74px minmax(0,1fr);gap:12px}.journal-chapter .journal-hero{min-height:175px;aspect-ratio:1.9}.journal-value{font-size:20px}}

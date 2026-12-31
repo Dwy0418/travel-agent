@@ -194,55 +194,34 @@ h1{font-size:20px;margin:0 0 4px}
 """
 
 
-def carry_on_html(result: dict, *, today: dt.date | None = None) -> str:
-    """离线随身版：单文件、全内联样式，断网也能看时间、地点、地址与待核实信息。"""
+
+def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos: bool = True) -> str:
+    """Self-contained editorial travel booklet. Photos embed only at download time; no live calls when opened."""
     from html import escape
-
-    itinerary = result.get("itinerary") or {}
-    c = result.get("constraints") or {}
-    day_list = itinerary.get("days") or []
-    parts = []
-    for number, when in day_dates(itinerary, c):
-        day = next((d for d in day_list if int(d.get("day") or 0) == number), None)
-        if not day:
-            continue
-        rows = []
-        for _, item in stops_of(day):
-            flags = []
-            if item.get("reserved"):
-                flags.append("预约 " + str(item["reserved"]))
-            if item.get("needs_booking"):
-                flags.append("可能需要预约（未查余票）")
-            if item.get("locked"):
-                flags.append("时间已锁定")
-            price = item.get("cost")
-            meta = []
-            if item.get("address"):
-                meta.append(escape(str(item["address"])))
-            if price is not None:
-                meta.append(f"¥{price:g}")
-            rows.append(
-                "<div class='row'><div><span class='t'>"
-                + escape(f"{item.get('start','')}–{item.get('end','')}")
-                + "</span><span class='n'>" + escape(str(item.get("name") or "")) + "</span></div>"
-                + (f"<div class='meta'>{' · '.join(meta)}</div>" if meta else "")
-                + (f"<div class='meta warn'>{escape(' · '.join(flags))}</div>" if flags else "")
-                + "</div>"
-            )
-        head = f"第 {number} 天" + (f" · {when.isoformat()}" if when else "")
-        parts.append(f"<section class='day'><h2>{escape(head)}</h2>{''.join(rows)}</section>")
-
-    title = f"{c.get('city','行程')} · {len(day_list)} 天随身版"
-    when_text = today.isoformat() if today else "未指定"
-    return (
-        "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
-        f"<title>{escape(title)}</title><style>{CARRY_CSS}</style></head><body>"
-        f"<h1>{escape(title)}</h1>"
-        f"<div class='sub'>{escape(str(c.get('start_date') or ''))} 出发 · {c.get('people','')} 人 · "
-        f"{escape(str(c.get('origin') or '出发城市未知'))} → {escape(str(c.get('city') or ''))} · 生成于 {when_text}</div>"
-        + "".join(parts)
-        + "<div class='foot'>这是离线文件：不联网也能看时间与地点。导航、天气、余票都需要网络，"
-          "未核实的内容已标出，别把它当购票凭证。地图坐标未包含，路线图仅作顺序示意。</div>"
-        "</body></html>"
-    )
+    from base64 import b64encode
+    from pathlib import Path
+    from . import journal
+    from .pdf_export import fetch_journal_photos
+    v=journal.overview(result)
+    photos=fetch_journal_photos(v["days"]) if include_photos else {}
+    def embedded(p):
+        return "data:image/jpeg;base64,"+b64encode(p[1]).decode("ascii") if p else ""
+    def feature(p):
+        return (p[0],"") if p else None
+    cover=next(iter(photos.values()),None)
+    parts=[journal.cover_html(result,featured=feature(cover),embedded=embedded(cover))]
+    day_links="".join(f'<a href="#travel-day-{int(day.get("day") or i+1)}">第 {int(day.get("day") or i+1)} 天</a>' for i,day in enumerate(v["days"]))
+    parts.append('<nav class="mag-nav">'+day_links+'<a href="#stays">住宿</a><a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
+    for i,d in enumerate(v["days"]):
+        photo=photos.get(i)
+        parts.append(journal.chapter_html(d,featured=feature(photo),embedded=embedded(photo)))
+    parts.extend(('<section id="stays">'+journal.lodging_html(result)+'</section>',
+                  '<section id="expenses">'+journal.expense_html(result)+'</section>',
+                  '<section id="guide">'+journal.guide_html(result)+'</section>'))
+    title=v["city"]+" · 私人旅行杂志"
+    css=(Path(__file__).parent/"assets"/"journal.css").read_text(encoding="utf-8")
+    css+="""body{margin:0;background:#f2eee5;color:#232b26;font-family:system-ui,"Microsoft YaHei",sans-serif}main{max-width:1050px;margin:auto;padding:22px 16px}.mag-nav{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0 25px}.mag-nav a{color:#a24431;text-decoration:none;border-bottom:1px solid #a2443160;padding:4px 0;font-size:13px}.journal-chapter{scroll-margin-top:15px}.mag-foot{font-size:12px;color:#68695f;line-height:1.7;margin:15px 0 35px}@media print{body{background:white}main{max-width:none;padding:0}.mag-nav{display:none}.journal-chapter,.journal-panel{break-inside:auto}.journal-stop{break-inside:avoid}.journal-cover{break-after:page}.journal-hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}}"""
+    return ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{escape(title)}</title><style>{css}</style></head><body><main>"
+            +"".join(parts)+f"<p class='mag-foot'>随风 · 私人旅行杂志 / 离线保存版 · {escape(today.isoformat() if today else '')}。不联网也能看时间、地点、住宿、费用及攻略。照片为已获取的地点配图，缺图不杜撰；营业、天气、票价与路况须在出发前核实。离线文件不可直接修改线上行程，请在助手里调整后重新导出。</p></main></body></html>")

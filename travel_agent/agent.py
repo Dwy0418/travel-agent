@@ -2738,122 +2738,53 @@ TYPE_LABELS = zh_labels.ITEM_TYPE_LABELS
 TRANSPORT_LABELS = zh_labels.TRANSPORT_LABELS
 
 
-def render_markdown(result: dict[str, Any]) -> str:
-    """把结构化行程渲染成可直接导出的 Markdown 行程单。"""
-    c = result.get("constraints") or {}
-    itinerary = result.get("itinerary") or {}
-    budget = result.get("budget") or {}
-    days = itinerary.get("days") or []
-
-    lines = [f"# {itinerary.get('city') or c.get('city', '')} {c.get('days', len(days))} 天行程单", ""]
-    if itinerary.get("summary"):
-        lines += [f"> {itinerary['summary']}", ""]
-    lines.append(
-        f"- 出发日期：{c.get('start_date', '-')}　行程天数：{len(days)} 天　人数：{c.get('people', 1)} 人"
-    )
-    lines.append(
-        f"- 同行人：{'、'.join(c.get('companions') or []) or '无'}　特殊偏好：{c.get('preferences') or '无'}"
-    )
-    lines.append(
-        f"- 规划取向：{c.get('budget_style', '均衡性价比')} · 住宿 {c.get('hotel_style', '交通方便')} · "
-        f"餐饮 {c.get('food_style', '本地特色')} · 交通 {c.get('transport_priority', '少折腾')} · "
-        f"节奏 {c.get('pace', '适中')}"
-    )
-    lines.append(
-        f"- {'已计价小计' if budget.get('unknown_items') else '预计合计'}：**{budget.get('total', 0)} 元**（总预算上限 {float(c.get('budget') or 0):.0f} 元）"
-    )
-    lines.append(
-        f"- 生成状态：{zh_labels.status(result.get('status'))}　迭代：{result.get('iterations')} 轮　"
-        f"工具调用：{result.get('tool_calls')} 次　耗时：{result.get('elapsed')} 秒"
-    )
-    lines.append("")
-
-    parts = budget.get("breakdown") or {}
-    lines += ["## 预算明细", "", "| 项目 | 金额（元） |", "| --- | --- |"]
-    for key, value in parts.items():
-        lines.append(f"| {zh_labels.budget_item(key)} | {value} |")
-    lines += [f"| **{'小计' if budget.get('unknown_items') else '合计'}** | **{budget.get('total', 0)}** |", ""]
-    if budget.get("unknown_items"):
-        names = "、".join(str(name) for name in budget["unknown_items"][:6])
-        lines += [f"> {names} 等 {len(budget['unknown_items'])} 项未取得价格，未计入小计，无法确认总费用是否在预算内。", ""]
-    if budget.get("estimated_items"):
-        lines += ["> 查询到的参考价已计入小计，实际消费以预订和现场价格为准。", ""]
-    if budget.get("route_note"):
-        lines += [f"> {budget['route_note']}", ""]
-
-    for index, day in enumerate(days):
-        lines += [f"## 第{day.get('day') or index + 1}天 {day.get('date') or ''}", ""]
-        if day.get("weather_note"):
-            lines += [f"天气：{day['weather_note']}", ""]
-        lines += [
-            "| 时间 | 类型 | 安排 | 交通 | 花费（元） | 备注 |",
-            "| --- | --- | --- | --- | --- | --- |",
-        ]
+def render_markdown(result: dict[str, Any], *, include_diagnostics: bool = False) -> str:
+    """Reader-facing magazine text. Engineering traces are opt-in, not part of an export."""
+    from . import journal
+    v=journal.overview(result); c=result.get("constraints") or {}
+    itinerary=result.get("itinerary") or {}
+    lines=[f'# {v["city"].removesuffix("市")} · 私人旅行杂志', "", "SUIFENG / PRIVATE TRAVEL JOURNAL", "",
+           f'**{v["start"]} · {v["count"]} 天 · {v["people"]} 人同行 · {v["pace"]}**',
+           f'出发地：{v["origin"] or "未指定"}  |  状态：{v["status"]}', "",
+           f'**已计价小计 {journal.money(v["total"])} · 总预算 {journal.money(v["cap"])}**',
+           journal.budget_caption(v), ""]
+    if v["summary"]: lines.extend(["> "+v["summary"],""])
+    lines.extend(["## 每日行程",""])
+    for n,day in enumerate(v["days"],1):
+        lines.extend([f'### 第{n}天 · {journal.day_title(day)}',
+                      f'{journal.text(day.get("date"),"日期待定")} · {journal.weather(day)}',""])
+        photos=journal.day_photos(day,1)
+        if photos: lines.extend([f'本日影像：{photos[0][0]}（地图地点配图见 PDF/随身版）',""])
         for item in day.get("items") or []:
-            note = item.get("note") or ""
-            if item.get("route"):
-                leg = item["route"]
-                note = f"从{leg['from']}出发约{leg['minutes']}分钟 · {note}"
-            if item.get("address"):
-                note = f"{item['address']}　{note}".strip()
-            if item.get("open_time"):
-                note = f"营业 {item['open_time']}　{note}".strip()
-            if item.get("price_url"):
-                title = "酒店详情" if item.get("type") == "hotel" else "价格来源"
-                note += f" · [{title}]({item['price_url']})"
-            if item.get("venue_url"):
-                note += f" · [查看官网]({item['venue_url']})"
-            if item.get("menu_url"):
-                note += f" · [店家菜单]({item['menu_url']})"
-            price = "待核实" if str(item.get("cost_basis") or "").lower() == "unknown" and _item_cost(item) <= 0 else item.get("cost", 0)
-            if item.get("cost_basis") == "free":
-                price = "免费"
-            lines.append(
-                "| {time} | {type} | {name} | {transport} | {cost} | {note} |".format(
-                    time=f"{item.get('start', '')}-{item.get('end', '')}",
-                    type=zh_labels.item_type(item.get("type")),
-                    name=item.get("name", ""),
-                    transport=zh_labels.transport(item.get("transport")),
-                    cost=price,
-                    note=note.replace("|", "/"),
-                )
-            )
-        lines.append("")
-
-    tips = itinerary.get("tips") or []
-    if tips:
-        lines += ["## 注意事项", ""] + [f"- {tip}" for tip in tips] + [""]
-
-    issues = result.get("issues") or []
-    if issues:
-        heading = ("## 需要调整的出行条件" if result.get("status") == "needs_adjustment"
-                   else "## 未解决的校验问题（已达迭代上限）")
-        lines += [heading, ""] + [f"- {issue}" for issue in issues] + [""]
-
-    key_lines = [
-        str(entry.get("line", ""))
-        for entry in result.get("trace") or []
-        if zh_labels.is_key_trace(entry) and entry.get("line")
-    ]
-    tech_lines = [
-        zh_labels.describe_technical(entry)
-        for entry in result.get("trace") or []
-        if zh_labels.is_tech_trace(entry)
-    ]
-    lines += ["## 执行过程", "", "```text"]
-    lines += key_lines[-30:]
-    lines += ["```", "", "<details><summary>技术明细（每次工具调用的参数与耗时）</summary>", "", "```text"]
-    lines += tech_lines
-    lines += [
-        "```",
-        "",
-        "</details>",
-        "",
-        "---",
-        "",
-        ("市内草稿由智谱建议地点，未查询地图或天气。" if result.get("draft") else
-         "离线样例，未查询地图或天气。" if result.get("example") else
-         f"数据来源：{'地图候选自动排程' if result.get('map_only_plan') else config.LLM_LABEL}（决策）· {' / '.join(dict(geoapify='Geoapify', tencent='腾讯位置服务', osm='OpenStreetMap', amap='高德地图').get(name, name) for name in (result.get('map_sources') or [config.map_provider()]))}（地理编码 / 地点检索 / 路径规划）· "
-         "Open-Meteo（天气）· 预算与耗时由代码计算。"),
-    ]
+            if journal.accounting(item): continue
+            kind=zh_labels.item_type(item.get("type"))
+            lines.append(f'**{journal.span(item)} · {journal.text(item.get("name"),"未命名地点")}**  ·  {kind}  ·  {journal.price(item)}')
+            note=journal.item_notes(item)
+            mode=zh_labels.transport(item.get("transport"))
+            if note or mode: lines.append("  "+ " · ".join(filter(None,(mode,note))))
+            lines.append("")
+    lines.extend(["## 住宿",""])
+    for d in v["days"]:
+        hotels=[i for i in d.get("items") or [] if i.get("type") in ("hotel","accommodation")]
+        if not hotels and int(d.get("day") or 0)<v["count"]:
+            lines.append(f'- {d.get("date") or "日期待定"}：住宿待确认，房费未知。')
+        for it in hotels:
+            lines.append(f'- {d.get("date") or "日期待定"} · {journal.text(it.get("name"))} · {journal.price(it)} · {journal.item_notes(it)}')
+    lines.extend(["","## 预算明细","", "| 项目 | 金额 |", "| --- | --- |"])
+    for key,val in v["budget"].get("breakdown",{}).items():
+        lines.append(f'| {zh_labels.budget_item(key)} | {journal.money(val)} |')
+    lines.extend([f'| **已计价小计** | **{journal.money(v["total"])}** |',"",journal.budget_caption(v),""])
+    for _,d,it in tools.iter_cost_items(itinerary):
+        if journal.price_pending(it): lines.append(f'- 第 {d.get("day")} 天 · {it.get("name")} · {journal.price(it)}')
+    lines.extend(["","## 出发攻略",""])
+    for issue in v["issues"]: lines.append("- 待确认："+issue)
+    for tip in v["tips"]: lines.append("- "+tip)
+    if not v["issues"] and not v["tips"]: lines.append("- 出发前核实开放、预约、天气和交通。")
+    lines.extend(["","---","",("离线样册，未查询地图或天气。" if result.get("example") else
+                  "市内草稿，未查询地图或天气。" if result.get("draft") else
+                  f'数据来源：{config.LLM_LABEL} / '+ " / ".join(str(x) for x in result.get("map_sources") or [config.map_provider()])+" / Open-Meteo。参考价格非实际付款。")])
+    if include_diagnostics:
+        lines.extend(["","## 执行过程","", "（仅供开发验收）","","```text"])
+        lines.extend(str(e.get("line","")) for e in (result.get("trace") or [])[-30:] if zh_labels.is_key_trace(e))
+        lines.append("```")
     return "\n".join(lines)
