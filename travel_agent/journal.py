@@ -149,7 +149,7 @@ def hero_html(photo, *, src=None, empty="暂无地点实拍"):
 
 def cover_html(result, *, featured=None, embedded=None):
     v=overview(result)
-    photo=featured if embedded is not None else cover_photo(v["days"])
+    photo=featured if embedded is not None else None
     meta=" · ".join([v["start"],f'{v["count"]} 天 / {v["people"]} 人',v["pace"]])
     route=escape(v["origin"]+" → "+v["city"]) if v["origin"] else escape(v["city"])
     title=v["city"].removesuffix("市")
@@ -161,28 +161,35 @@ def cover_html(result, *, featured=None, embedded=None):
       <div><span class="journal-label">天气</span><span class="journal-value">{escape(weather(v["days"][0]) if v["days"] else "待核实")}</span></div>
       <div><span class="journal-label">已计价小计</span><span class="journal-value">{money(v["total"])}</span></div></div>
       <div class="journal-summary">{escape(budget_caption(v))}</div>
-      </div>{hero_html(photo,src=embedded,empty="风景将从这里开始 · 暂无地点实拍")}</article></div>"""
+      </div>{hero_html(photo,src=embedded) if photo else ""}</article></div>"""
 
-def chapter_html(day, *, featured=None, embedded=None, extra=None):
+def chapter_html(day, *, featured=None, embedded=None, extra=None, place_images=None, published=False):
     n=int(day.get("day") or 1)
     photos=day_photos(day,1)
     photo=featured if embedded is not None else (photos[0] if photos else None)
     rows=[]
-    for item in day.get("items") or []:
+    for row,item in enumerate(day.get("items") or []):
         if accounting(item): continue
         label=zh_labels.item_type(item.get("type")); value=price(item)
         detail=item_notes(item)
         mode=zh_labels.transport(item.get("transport"))
         extras=extra(item) if extra else ""
+        if place_images is not None:
+            uri=place_images.get(row)
+        elif embedded is not None:
+            uri=""
+        else:
+            uri=image_url(item.get("journal_photo")) if item.get("photo_checked") else next((image_url(u) for u in item.get("photos") or [] if image_url(u)),"") if item.get("type") in ("attraction","food","meal","restaurant","hotel","accommodation") else ""
+        photo_row=('<img class="journal-place-photo" alt="'+escape(text(item.get("name")),quote=True)+'" src="'+escape(uri,quote=True)+'" referrerpolicy="no-referrer" loading="lazy">') if uri else ""
         rows.append('<div class="journal-stop"><div class="journal-time">'+escape(span(item))+'</div>'
                     '<div class="journal-stop-main"><div class="journal-kicker">'+escape(label)+'</div>'
                     '<div class="journal-name">'+escape(text(item.get("name"),"未命名地点"))+'</div>'
                     '<div class="journal-detail">'+escape(" · ".join(filter(None,(mode,detail))))+'</div>'
-                    '<div class="journal-price '+("pending" if price_pending(item) else "")+'">'+escape(value)+'</div>'+extras+'</div></div>')
-    photo_html=hero_html(photo,src=embedded,empty="本日暂无可用地点实拍")
+                    '<div class="journal-price '+("pending" if price_pending(item) else "")+'">'+escape(value)+'</div>'+photo_row+extras+'</div></div>')
+    photo_html=hero_html(photo,src=embedded,empty="本日暂无可用地点实拍") if embedded is not None and place_images is None else ""
     dc=tools.summarize_cost({"days":[day]})
     day_head=f'<div class="journal-day-head"><div class="journal-day-number">{n:02d}</div><div><div class="journal-kicker">DAY {n:02d} / THE ROUTE</div><div class="journal-day-title">{escape(day_title(day))}</div><div class="journal-day-meta">{escape(text(day.get("date"),"日期待定"))} · {escape(weather(day))}</div></div></div>'
-    return f'<div class="journal"><section class="journal-chapter" id="travel-day-{n}">{day_head}{photo_html}<div class="journal-timeline">{"".join(rows) or "<p>本日暂无可执行安排</p>"}<div class="journal-detail">当日小计 {money(dc.get("total",0))} · {dc.get("missing_count",0)} 项待核实 · 详见费用手账</div></div></section></div>'
+    return f'<div class="journal"><section class="journal-chapter" id="travel-day-{n}">{day_head}{photo_html}<div class="journal-timeline">{"".join(rows) or "<p>本日暂无可执行安排</p>"}<div class="journal-detail">当日小计 {money(dc.get("total",0))} · 详见费用手账</div></div></section></div>'
 
 def lodging_html(result):
     v=overview(result)
@@ -216,3 +223,57 @@ def panel_html(kicker,title,sub,rows):
     for left,name,detail,value in rows:
         entries.append(f'<div class="journal-entry"><span class="journal-label">{escape(left)}</span><div><div class="journal-name">{escape(name)}</div><div class="journal-detail">{escape(detail)}</div><div class="journal-price">{escape(value)}</div></div></div>')
     return f'<div class="journal"><div class="journal-panel"><div class="journal-kicker">{escape(kicker)}</div><h2>{escape(title)}</h2><p class="journal-sub">{escape(sub)}</p>{"".join(entries)}</div></div>'
+
+class ReleaseError(ValueError):
+    """A failed quality gate is not a publishable itinerary."""
+
+def release_problems(result):
+    from . import destinations
+    if result.get("example") or result.get("draft"):
+        return ["示例或未连接地图的草稿不能作为真实成稿"]
+    v=overview(result)
+    problems=list(v["issues"])
+    if result.get("status")!="ok": problems.append("规划校验未通过")
+    if not v["days"]: problems.append("缺少完整日程")
+    c=result.get("constraints") or {}
+    if c.get("days") and len(v["days"])!=int(c["days"]): problems.append("日程天数不完整")
+    if v["pending"]: problems.append(f"还有 {v['pending']} 项费用没有可靠金额")
+    if v["missing_stays"]: problems.append(f"住宿缺少 {v['missing_stays']} 晚")
+    if v["cap"] and v["total"]>v["cap"]: problems.append("总预算超出上限")
+    origin=text(c.get("origin")).removesuffix("市")
+    city=text(c.get("city")).removesuffix("市")
+    if origin and city and origin!=city and not c.get("local_only") and origin!="仅规划市内":
+        all_items=[it for day in v["days"] for it in day.get("items") or []]
+        for direction,label in (("outbound","去程"),("inbound","返程")):
+            if not any(it.get("long_haul")==direction or (it.get("type")=="transport" and text(it.get("name")).startswith(label+"：")) for it in all_items):
+                problems.append("缺少"+label+"交通安排")
+    visits=[it for day in v["days"] for it in day.get("items") or [] if it.get("type")=="attraction"]
+    for target in c.get("visit_targets") or []:
+        if not any(destinations.matches(target, it) for it in visits):
+            problems.append("缺少指定去处："+target["name"])
+    from . import revisions, validator
+    for day in v["days"]:
+        faults,unknown=revisions.check_day(day,c)
+        problems.extend(f"第{day.get('day','')}天："+fault for fault in faults)
+        critical={it.get("name") for it in day.get("items") or [] if it.get("type")=="attraction" and (it.get("needs_booking") or (number(it.get("cost")) or 0)>0)}
+        problems.extend("缺少付费/预约景点的营业时段："+name for name in unknown if name in critical)
+        previous=None
+        for it in day.get("items") or []:
+            if accounting(it): continue
+            if previous:
+                end=validator.parse_hm(previous.get("end")); start=validator.parse_hm(it.get("start"))
+                minutes=number(it.get("route_minutes") or (it.get("route") or {}).get("minutes"))
+                if end is not None and start is not None and minutes and start-end<minutes:
+                    problems.append(f"接驳时间不足：{previous.get('name')} → {it.get('name')}")
+            previous=it
+    seen=set()
+    for it in visits:
+        key=(text(it.get("name")).casefold(),it.get("lng"),it.get("lat"))
+        if key in seen: problems.append("重复景点："+text(it.get("name")))
+        seen.add(key)
+    return list(dict.fromkeys(problems))
+
+def require_release(result):
+    problems=release_problems(result)
+    if problems:
+        raise ReleaseError("本次未生成满足条件的完整旅行手册；已停止出稿。"+ "；".join(problems[:3]))

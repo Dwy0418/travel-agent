@@ -2,6 +2,7 @@
 import os, sys, json, secrets, threading, time, base64, webbrowser
 from pathlib import Path
 from datetime import date
+from urllib.parse import urlparse, parse_qs, quote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = Path(__file__).resolve().parent
@@ -10,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers
+from travel_agent import config, profile, covers, journal, pdf_export
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -18,7 +19,7 @@ config.HTTP_RETRIES = min(config.HTTP_RETRIES, 1)
 config.LLM_RETRIES = min(config.LLM_RETRIES, 1)
 config.HTTP_TIMEOUT = min(config.HTTP_TIMEOUT, 8)
 
-config.MAX_ITERATIONS = min(config.MAX_ITERATIONS, 3)
+config.MAX_ITERATIONS = min(config.MAX_ITERATIONS, 6)
 
 def cover_match(row):
     value=row.get('img') or ''
@@ -83,13 +84,15 @@ def present(r):
             if not row.get('name'): continue
             x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency')
             x['route']=take(row.get('route') or {},'from mode minutes distance_m provider summary')
+            x['journal_photo']=str(row.get('journal_photo') or '')
+            x['photo_checked']=bool(row.get('photo_checked'))
             x['photos'] = [url for url in row.get('photos') or [] if isinstance(url, str) and url.startswith('https://')][:4]
             rows.append(x)
         days.append(dict(items=rows,note=day.get('weather_note') or '',date=day.get('date')))
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
-                status=str(r.get('status') or ''),
+                status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),
                 tips=[x for x in (it.get('tips') or []) if isinstance(x,str)][:15],
                 issues=[str(s) for s in r.get('issues') or []][:15],
                 source='示例' if r.get('example') or r.get('source')=='example' else
@@ -183,11 +186,7 @@ def handle(op,p):
             stage=max(job.done.copy(),default=0)
             return dict(progress=job.live or base.PLAN_STAGES[stage][0],count=job.variant_done,
                         outline=[x.get('name') for d in ((job.outline or {}).get('itinerary') or {}).get('days', []) for x in d.get('items', []) if x.get('name')][:8])
-        plans=[present(x) for x in job.results or [job.result] if x and (x.get('itinerary') or {}).get('days')]
-        # Keep the requested journey visible when a provider covers only the destination.
-        for plan in plans:
-            plan['origin'] = job.payload.get('origin') or plan['origin']
-            add_rail(plan, job.payload)
+        plans=[present(x) for x in job.results or [job.result] if x and x.get('release_checked') and not journal.release_problems(x)]
         if not plans:return {'error':'未能生成完整行程。请检查地图和模型服务，或修改旅行条件再试。'}
         return {'plans':plans}
     raise ValueError
@@ -221,8 +220,37 @@ class Handler(BaseHTTPRequestHandler):
             p=PHOTOS.get(self.path[7:])
             if not p or not p.is_file(): return self.send_error(404)
             return self.send_data(p.read_bytes(),'image/webp')
+        if self.path.startswith('/api/pdf'):
+            return self.send_pdf()
         if self.path!='/':return self.send_error(404)
         self.send_data(SITE.read_bytes(),'text/html')
+    def send_pdf(self):
+        qs=parse_qs(urlparse(self.path).query)
+        key=(qs.get('job') or [''])[0]
+        try: vi=int((qs.get('variant') or ['0'])[0] or 0)
+        except ValueError: vi=0
+        with lock:
+            entry=jobs.get(key)
+        if not entry: return self.send_error(404, '规划已不在本机内存，请用打印另存为 PDF。')
+        jr=entry[0]
+        res=(jr.results[vi] if jr.results and 0<=vi<len(jr.results) else jr.result)
+        if not res or not res.get('release_checked'): return self.send_error(409, '暂无通过验收的行程。')
+        try:
+            data=pdf_export.build_itinerary_pdf(res,strict=True)
+        except journal.ReleaseError:
+            return self.send_error(409, '行程未通过成稿校验，请重新规划。')
+        except Exception as exc:
+            print('PDF failed', type(exc).__name__)
+            return self.send_error(500, 'PDF 生成失败，请重试。')
+        city=((res.get('constraints') or {}).get('city') or (res.get('itinerary') or {}).get('city') or '行程')
+        fname=f"{city}-私人旅行杂志.pdf"
+        self.send_response(200)
+        self.send_header('Content-Type','application/pdf')
+        self.send_header('Content-Disposition', f"attachment; filename*=UTF-8''{quote(fname)}")
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control','no-store')
+        self.end_headers()
+        self.wfile.write(data)
     def do_POST(self):
         if (self.headers.get('Host')!=host or self.headers.get('Origin')!='http://'+host
             or self.headers.get('Content-Type')!='application/json' or not self.path.startswith('/api/')):

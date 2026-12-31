@@ -7331,9 +7331,10 @@ def render_today(result):
                                           f"现在「{first.get('name')}」{first.get('start')} 开始。可撤销。")
                     st.rerun()
         snapshot = deepcopy(result)
-        act[3].download_button("下载离线随身手册（.html）", data=lambda: nowmod.carry_on_html(snapshot, today=stamp.date()).encode("utf-8"),
+        act[3].download_button("下载离线随身手册（.html）", data=lambda: nowmod.carry_on_html(snapshot, strict=not (snapshot.get("example") or snapshot.get("draft")),today=stamp.date()).encode("utf-8"),
                                file_name=f"{c.get('city') or '行程'}-随身版.html", mime="text/html",
                                key="carry_download", width="stretch", on_click="ignore",
+                               disabled=bool(journal.release_problems(snapshot)) and not (snapshot.get("example") or snapshot.get("draft")),
                                help="单文件、全内联样式，断网也能看时间、地点和待核实信息。")
 
 
@@ -9240,6 +9241,26 @@ class _PlanJob:
         except (TypeError, ValueError):
             pass
 
+    def _qualify(self, result, request):
+        # Repair once using the original hard constraints; do not publish a failed draft.
+        def problems(r):
+            faults=journal.release_problems(r)
+            if not faults and not self.cancelled.is_set():
+                self.live="正在逐站确认高清照片并检查重复"
+                _, missing=pdf_export.fetch_place_photos(r["itinerary"]["days"],r["constraints"]["city"],enrich=True)
+                faults.extend("需要补全地点高清图："+name for name in missing)
+            return faults
+        faults=problems(result)
+        if faults and not self.cancelled.is_set() and not self.payload.get("edit_day"):
+            self.live="正在自动修正规划，预算及必去地点保持不变"
+            engine=agent.TravelAgent(trace_callback=self.on_trace,cancelled=self.cancelled.is_set)
+            result=engine.run(request+"。请重新规划，只选择有真实价格、真实照片及可行接驳的地点；必须遵守总预算和指定去处。修复："+ "；".join(faults[:12]),self.payload)
+            faults=problems(result)
+        if faults or self.cancelled.is_set():
+            raise journal.ReleaseError("没有生成符合全部条件的可执行方案。本次不交付未完成的行程。"+ "；".join(faults[:2]))
+        result["release_checked"]=True
+        return result
+
     def start(self) -> None:
         def work() -> None:
             try:
@@ -9263,6 +9284,8 @@ class _PlanJob:
                     self.result = engine.run(self.request, self.payload)
                 else:
                     self.result = engine.run_two_stage(self.request, self.payload, _outline_ready)
+                if not self.payload.get("edit_day"):
+                    self.result = self._qualify(self.result,self.request)
             except BaseException as exc:  # noqa: BLE001 - 异常交给主线程展示
                 self.error = exc
                 # 先放行主线程（finished 是页面取结果的信号），再打日志：
@@ -9298,6 +9321,7 @@ class _PlanJob:
                 result = engine.run_two_stage(
                     self.request + VARIANT_SUFFIX.format(hint=hint), self.payload
                 )
+                result=self._qualify(result,self.request+VARIANT_SUFFIX.format(hint=hint))
                 result["variant"] = {"label": label, "hint": hint}
                 with lock:
                     slots[index] = result
@@ -9414,7 +9438,7 @@ def _finish_plan_job(job: _PlanJob) -> None:
         if isinstance(job.error, getattr(agent, "AgentCancelled", ())):
             return
         if isinstance(job.error, agent.AgentError):
-            st.session_state["_plan_error"] = f"这次没能规划成功：{zh_labels.friendly_error(job.error)}"
+            st.session_state["_plan_error"] = str(job.error) if isinstance(job.error,journal.ReleaseError) else f"这次没能规划成功：{zh_labels.friendly_error(job.error)}"
         else:
             st.session_state["_plan_error"] = "出了点小状况，请稍后再试一次。"
         return
@@ -11087,6 +11111,10 @@ def show_result(result: dict[str, Any]) -> None:
         _undo_one()
         st.rerun()
 
+    if not (result.get("example") or result.get("draft")):
+        problems=journal.release_problems(result)
+        if problems:
+            st.error("这是历史修复工作区，不是成稿。未通过完整性验收的行程无法导出。返回首页重排或调整日期。")
     render_dashboard(result, itinerary, days)
     # ci-export-call 导出与分享中心（第 6 部分）：分享链接 + 日历(.ics) + 每日路线图
     _remember_trip(result)
@@ -11176,9 +11204,9 @@ def show_result(result: dict[str, Any]) -> None:
         # 延迟生成，避免打开或修改行程时等待所有照片下载。
         snapshot = deepcopy(result)
         full_width_download(
-            "下载杂志 PDF", data=lambda: pdf_export.build_itinerary_pdf(snapshot),
+            "下载杂志 PDF", data=lambda: pdf_export.build_itinerary_pdf(snapshot,strict=not (snapshot.get("example") or snapshot.get("draft"))),
             file_name=f"{c['city']}-{c['days']}天私人旅行杂志.pdf",
-            mime="application/pdf", on_click="ignore",
+            mime="application/pdf", on_click="ignore", disabled=bool(journal.release_problems(snapshot)) and not (snapshot.get("example") or snapshot.get("draft")),
         )
 
     daily_tab, stays_tab, costs_tab, guide_tab = st.tabs(["每日行程", "住宿", "费用", "攻略"])

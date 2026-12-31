@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
-from travel_agent import journal, now, agent
+from travel_agent import journal, now, agent, pdf_export
+import io
+from PIL import Image, ImageDraw
 
 class JournalTest(unittest.TestCase):
     def sample(self):
@@ -27,7 +29,46 @@ class JournalTest(unittest.TestCase):
             self.assertIn(value,out)
         self.assertNotIn("https://example.com",out)
         self.assertNotIn("<script",out)
-        self.assertIn("暂无地点实拍",now.carry_on_html(self.sample(),include_photos=False))
+        self.assertIn("本日暂无可用地点实拍",now.carry_on_html(self.sample(),include_photos=False))
+        self.assertEqual(out.count("data:image/jpeg;base64,"),1)
+
+
+class PublicationTest(unittest.TestCase):
+    def result(self):
+        return {"status":"ok","constraints":{"city":"乌鲁木齐","days":1,"people":2,"budget":500},
+                "itinerary":{"days":[{"day":1,"date":"2027-01-01","items":[
+                    {"name":"地点甲","type":"attraction","start":"09:00","end":"11:00","open_time":"08:00-18:00","cost":80,"cost_basis":"estimated","photos":["https://example.test/a"]},
+                    {"name":"地点乙","type":"food","start":"12:00","end":"13:00","open_time":"10:00-20:00","cost":60,"cost_basis":"estimated","photos":["https://example.test/b"]}]}]}}
+    def img(self,flip=False):
+        image=Image.new("RGB",(1200,800),"white")
+        draw=ImageDraw.Draw(image)
+        draw.rectangle((0,0,550,800),fill="black")
+        if flip: image=image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        b=io.BytesIO();image.save(b,"JPEG");return b.getvalue()
+    def test_release_rejects_over_budget_and_route_gap(self):
+        r=self.result()
+        r["constraints"]["budget"]=100
+        r["itinerary"]["days"][0]["items"][1]["route_minutes"]=95
+        faults=journal.release_problems(r)
+        self.assertTrue(any("超出" in x for x in faults))
+        self.assertTrue(any("接驳时间不足" in x for x in faults))
+        with self.assertRaises(journal.ReleaseError): pdf_export.build_itinerary_pdf(r,strict=True)
+    def test_content_dedup_and_strict_missing(self):
+        r=self.result(); a=self.img()
+        with patch("travel_agent.pdf_export._fetch_photo",return_value=a):
+            photos,missing=pdf_export.fetch_place_photos(r["itinerary"]["days"])
+            self.assertEqual(len(photos),1);self.assertEqual(missing,["地点乙"])
+            with self.assertRaises(journal.ReleaseError): pdf_export.build_itinerary_pdf(r,strict=True)
+    def test_distinct_images_export_and_offline_embedding(self):
+        r=self.result();a,b=self.img(),self.img(True)
+        with patch("travel_agent.pdf_export._fetch_photo",side_effect=lambda u:a if u.endswith("/a") else b):
+            self.assertFalse(journal.release_problems(r))
+            photos,missing=pdf_export.fetch_place_photos(r["itinerary"]["days"],enrich=True)
+            self.assertEqual(len(photos),2);self.assertFalse(missing)
+            self.assertTrue(pdf_export.build_itinerary_pdf(r,strict=True).startswith(b"%PDF"))
+            html=now.carry_on_html(r,strict=True)
+            self.assertEqual(html.count("data:image/jpeg;base64,"),2)
+            self.assertNotIn("https://example.test",html)
 
 if __name__=="__main__":
     unittest.main()

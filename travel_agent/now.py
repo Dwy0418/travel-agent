@@ -195,32 +195,40 @@ h1{font-size:20px;margin:0 0 4px}
 
 
 
-def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos: bool = True) -> str:
+def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos: bool = True, strict: bool = False) -> str:
     """Self-contained editorial travel booklet. Photos embed only at download time; no live calls when opened."""
     from html import escape
     from base64 import b64encode
     from pathlib import Path
     from . import journal
-    from .pdf_export import fetch_journal_photos
+    from .pdf_export import fetch_journal_photos, fetch_place_photos
     v=journal.overview(result)
-    photos=fetch_journal_photos(v["days"]) if include_photos else {}
+    if strict:
+        journal.require_release(result)
+        place_photos, missing=fetch_place_photos(v["days"],v["city"]) if include_photos else ({},["图片"])
+        if missing: raise journal.ReleaseError("地点照片未达到出稿标准")
+        photos={}
+    else:
+        place_photos=None
+        photos=fetch_journal_photos(v["days"]) if include_photos else {}
     def embedded(p):
         return "data:image/jpeg;base64,"+b64encode(p[1]).decode("ascii") if p else ""
     def feature(p):
         return (p[0],"") if p else None
-    cover=next(iter(photos.values()),None)
+    cover=None
     parts=[journal.cover_html(result,featured=feature(cover),embedded=embedded(cover))]
     day_links="".join(f'<a href="#travel-day-{int(day.get("day") or i+1)}">第 {int(day.get("day") or i+1)} 天</a>' for i,day in enumerate(v["days"]))
     parts.append('<nav class="mag-nav">'+day_links+'<a href="#stays">住宿</a><a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
     for i,d in enumerate(v["days"]):
         photo=photos.get(i)
-        parts.append(journal.chapter_html(d,featured=feature(photo),embedded=embedded(photo)))
+        images={j:embedded(p) for (n,j),p in place_photos.items() if n==i} if place_photos is not None else None
+        parts.append(journal.chapter_html(d,featured=feature(photo),embedded=embedded(photo),place_images=images,published=strict))
     parts.extend(('<section id="stays">'+journal.lodging_html(result)+'</section>',
                   '<section id="expenses">'+journal.expense_html(result)+'</section>',
                   '<section id="guide">'+journal.guide_html(result)+'</section>'))
     title=v["city"]+" · 私人旅行杂志"
     css=(Path(__file__).parent/"assets"/"journal.css").read_text(encoding="utf-8")
-    css+="""body{margin:0;background:#f2eee5;color:#232b26;font-family:system-ui,"Microsoft YaHei",sans-serif}main{max-width:1050px;margin:auto;padding:22px 16px}.mag-nav{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0 25px}.mag-nav a{color:#a24431;text-decoration:none;border-bottom:1px solid #a2443160;padding:4px 0;font-size:13px}.journal-chapter{scroll-margin-top:15px}.mag-foot{font-size:12px;color:#68695f;line-height:1.7;margin:15px 0 35px}@media print{body{background:white}main{max-width:none;padding:0}.mag-nav{display:none}.journal-chapter,.journal-panel{break-inside:auto}.journal-stop{break-inside:avoid}.journal-cover{break-after:page}.journal-hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}}"""
+    css+="""body{margin:0;background:#f2eee5;color:#232b26;font-family:system-ui,"Microsoft YaHei",sans-serif}main{max-width:1050px;margin:auto;padding:22px 16px}.mag-nav{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0 25px}.mag-nav a{color:#a24431;text-decoration:none;border-bottom:1px solid #a2443160;padding:4px 0;font-size:13px}.journal-chapter{scroll-margin-top:15px}.mag-foot{font-size:12px;color:#68695f;line-height:1.7;margin:15px 0 35px}@media print{body{background:white}main{max-width:none;padding:0}.mag-nav{display:none}.journal-chapter,.journal-panel{break-inside:auto}.journal-stop{break-inside:avoid}.journal-cover{break-after:auto}.journal-hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}}"""
     return ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{escape(title)}</title><style>{css}</style></head><body><main>"

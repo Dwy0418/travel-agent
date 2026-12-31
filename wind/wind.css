@@ -91,3 +91,7 @@
 @media print{@page{size:A4;margin:15mm}.printout.private-journal{display:block;background:#faf7f0;print-color-adjust:exact;-webkit-print-color-adjust:exact}.printout .pj-cover{min-height:235mm;break-after:page;padding:14mm 7mm}.printout .pj-page{break-before:page;break-inside:auto;padding:7mm}.printout .pj-row{break-inside:avoid}.printout .pj-cover h1{font-size:40pt}.printout .pj-page h2{font-size:23pt}.printout .journal-day-photo img{height:62mm;max-height:none}.printout .pj-cover .journal-day-photo img{height:94mm}.printout .journal-day-photo{break-inside:avoid}.printout .pj-row h3{font-size:13pt}}
 
 .pj-demo-photo{height:clamp(130px,22vh,260px);background-image:var(--day-art);background-size:870% auto;background-position:49.5% var(--day-pos)}@media print{.printout .pj-demo-photo{height:62mm}}
+
+.pj-place-photo{margin:8px 0;break-inside:avoid}.pj-place-photo img{width:auto;max-width:100%;max-height:250px;object-fit:contain;display:block}.journal-day-photo img{object-fit:contain}@media print{.printout .pj-page,.printout .pj-cover{break-before:auto;break-after:auto;min-height:0;padding:4mm 0}.printout .pj-place-photo img{max-height:52mm}.printout .pj-row{break-inside:avoid}}
+
+.complete-photo img{display:block;width:100%;height:100%;object-fit:contain}.complete-photo{aspect-ratio:1.6;overflow:hidden;background:transparent}
