@@ -612,7 +612,7 @@ def validate(
     # 同城不该有「大交通」：模型经常把「去程：北京市→北京市（高铁）」写成一条 ¥830 的交通，
     # 距离 0 被当成 800+ 公里的票价，预算直接被拉高一半。
     issues.extend(_same_city_transport_issues(itinerary, constraints))
-    issues.extend(_daily_closing_issues(itinerary))
+    issues.extend(_daily_closing_issues(itinerary, constraints))
     weather = weather_map(itinerary, constraints, router)
     companion_text = " ".join(constraints.get("companions") or [])
     elder = any(word in companion_text for word in ELDER_WORDS)
@@ -968,7 +968,7 @@ def validate(
     return issues
 
 
-def _daily_closing_issues(itinerary: dict[str, Any]) -> list[str]:
+def _daily_closing_issues(itinerary: dict[str, Any], constraints: dict[str, Any] | None = None) -> list[str]:
     """闭得住：当天最后一个景点到当晚住宿直线过远时提示就近收尾。
 
     只使用景点 / 住宿条目里已有的坐标，本地按直线距离估算（haversine），
@@ -1007,6 +1007,16 @@ def _daily_closing_issues(itinerary: dict[str, Any]) -> list[str]:
             float(hotel["lng"]), float(hotel["lat"]),
         ) / 1000.0
         if distance_km > DAILY_CLOSING_MAX_KM:
+            if (constraints or {}).get("_publication"):
+                # A real day trip can return to the same base; validate actual legs, not a fixed radius.
+                i=day_items.index(last_attr);j=day_items.index(hotel)
+                chain=[it for it in day_items[i:j+1] if it.get("type") in ("attraction","food","hotel") and it.get("lng") is not None and it.get("lat") is not None] if i<j else []
+                def fits(prev,cur):
+                    route=cur.get("route") or {};minutes=route.get("minutes") or cur.get("route_minutes")
+                    a,b=parse_hm(prev.get("end")),parse_hm(cur.get("start"))
+                    return bool(route.get("provider") and route.get("from")==prev.get("name") and isinstance(minutes,(float,int)) and minutes>0 and a is not None and b is not None and b-a>=minutes)
+                if len(chain)>1 and all(fits(a,b) for a,b in zip(chain,chain[1:])) and (parse_hm(hotel.get("end")) or 1440)<=21*60:
+                    continue
             issues.append(
                 f"{label}最后一个景点「{last_attr.get('name') or '末个景点'}」到当晚住宿"
                 f"「{hotel.get('name') or '住宿'}」直线约 {distance_km:.0f} 公里，夜里折返过远、"

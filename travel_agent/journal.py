@@ -265,14 +265,23 @@ def release_problems(result):
         critical={it.get("name") for it in day.get("items") or [] if it.get("type")=="attraction" and (it.get("needs_booking") or (number(it.get("cost")) or 0)>0)}
         problems.extend("缺少付费/预约景点的营业时段："+name for name in unknown if name in critical)
         previous=None
+        venues={}
         for it in day.get("items") or []:
             if accounting(it): continue
-            if previous:
-                end=validator.parse_hm(previous.get("end")); start=validator.parse_hm(it.get("start"))
-                minutes=number(it.get("route_minutes") or (it.get("route") or {}).get("minutes"))
-                if end is not None and start is not None and minutes and start-end<minutes:
-                    problems.append(f"接驳时间不足：{previous.get('name')} → {it.get('name')}")
-            previous=it
+            route=it.get("route") or {};minutes=number(it.get("route_minutes") or route.get("minutes"))
+            if minutes and route.get("cross_city_access"):
+                depart=validator.parse_hm(route.get("depart_at"));start=validator.parse_hm(it.get("start"))
+                if depart is None or start is None or start-depart<minutes:
+                    problems.append(f"跨城接驳时间不足：{route.get('from')} → {it.get('name')}")
+            elif minutes:
+                origin=venues.get(route.get("from")) if route.get("from") else previous
+                if origin:
+                    end=validator.parse_hm(origin.get("end"));start=validator.parse_hm(it.get("start"))
+                    if end is not None and start is not None and start-end<minutes:
+                        problems.append(f"接驳时间不足：{origin.get('name')} → {it.get('name')}")
+            if it.get("type") in ("attraction","food","meal","restaurant","hotel","accommodation"):
+                venues[it.get("name")]=it
+                previous=it
     seen=set()
     restaurants=[it for day in v["days"] for it in day.get("items") or [] if it.get("type") in ("food","meal","restaurant")]
     for it in visits+restaurants:

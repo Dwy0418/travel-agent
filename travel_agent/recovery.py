@@ -279,3 +279,26 @@ def canonical_required_sights(plan,c,candidates):
                     it.update(name=parent["name"],lng=parent["lng"],lat=parent["lat"],query_city=parent.get("query_city"),address=parent.get("address") or "",open_time=parent.get("open_time") or "")
                     changed+=1
     return changed
+
+
+def ensure_publication_rest(plan,c):
+    if not c.get("_publication") or not (c.get("slow_pace") or c.get("relaxed")) or c.get("edit_day"):return 0
+    count=0
+    for day in plan.get("days") or []:
+        items=day.get("items") or []
+        def adequate(it):
+            a,b=validator.parse_hm(it.get("start")),validator.parse_hm(it.get("end"))
+            return it.get("type") in ("food","meal","rest") and a is not None and b is not None and b-a>=45 and a<=870 and b>=690
+        if any(map(adequate,items)) or not any(it.get("type")=="attraction" for it in items):continue
+        blocked=list(items);last=None
+        for it in items:
+            route=it.get("route") or {};minutes=route.get("minutes") or it.get("route_minutes") or 0
+            if route.get("cross_city_access"):
+                a=validator.parse_hm(route.get("depart_at"))
+            else:a=validator.parse_hm(last.get("end")) if last else None
+            if a is not None and minutes>0:blocked.append({"start":validator.fmt_hm(a),"end":validator.fmt_hm(min(1440,a+minutes))})
+            if it.get("type") in ("attraction","food","hotel"):last=it
+        a,b=validator._free_slot(blocked,45,(690,870))
+        if a and b:
+            items.append({"type":"rest","name":"午间休息","start":a,"end":b,"cost":0,"cost_basis":"free","transport":"walking"});items.sort(key=lambda x:validator.parse_hm(x.get("start")) or 1440);count+=1
+    return count

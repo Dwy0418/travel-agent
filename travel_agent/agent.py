@@ -1105,6 +1105,11 @@ class TravelAgent:
                     continue
                 name = str(item.get("name") or "").strip()
                 pool = pools[kind]
+                if kind=="hotel" and self.publication and not c.get("hotel_requirements") and not validator.required_place(item,c):
+                    from . import publication_inventory
+                    rates=self.state.get("publication_hotel_rates") or {}
+                    offered=publication_inventory.dated_hotels(pool,rates,day.get("date") or c.get("start_date"))
+                    if offered: pool=offered
                 if kind in ("food", "attraction") and not validator.required_place(item, c):
                     current = validator.day_date(day, c, index)
                     pool = [p for p in pool if current.weekday() not in validator.closed_weekdays(p.get("open_time") or "")]
@@ -1126,7 +1131,12 @@ class TravelAgent:
                         pool = local
                         if not match or not local_to_anchor(match):
                             match = None
-                if kind == "hotel" and hotel and not validator.required_place(item, c):
+                    elif self.publication and pool:
+                        def dist(p): return tools.haversine_m(anchor["lng"],anchor["lat"],p["lng"],p["lat"])
+                        threshold=min(map(dist,pool))+5000
+                        pool=[p for p in pool if dist(p)<=threshold]
+                        if match not in pool: match=None
+                if kind == "hotel" and hotel and hotel in pool and not validator.required_place(item, c):
                     if not nearby_sights or all(tools.haversine_m(it["lng"], it["lat"], hotel["lng"], hotel["lat"]) <= 25000 for it in nearby_sights):
                         match = hotel
                 if kind == "food" and match and match["name"] in used:
@@ -1390,11 +1400,21 @@ class TravelAgent:
             ) / 1000.0
             if far <= validator.DAILY_CLOSING_MAX_KM:
                 continue
+            if self.publication:
+                from . import publication_inventory
+                if (day.get("date") or c.get("start_date")) in (self.state.get("publication_hotel_rates") or {}).get(publication_inventory.key(hotel),{}):
+                    # Keep a priced hotel, then judge actual return travel in route validation.
+                    continue
+            day_pool=pool
+            if self.publication:
+                from . import publication_inventory
+                day_pool=publication_inventory.dated_hotels(pool,self.state.get("publication_hotel_rates") or {},day.get("date") or c.get("start_date"))
+                if not day_pool: continue
             candidates = [
-                p for p in pool
+                p for p in day_pool
                 if p.get("lng") is not None and p.get("lat") is not None
                 and str(p.get("name") or "").strip() not in used
-            ] or pool
+            ] or day_pool
             ref = (last_attr["lng"], last_attr["lat"])
             nearest = self._pick_by_route(ref, candidates)
             if nearest is None:
@@ -2145,6 +2165,11 @@ class TravelAgent:
                     cost_text = "地图标注免费" if poi.get("fee") == "no" else "票价待查"
                     if keyword.split("·")[-1] in ("酒店", "美食"):
                         hint = "可按日查房价" if poi.get("hotel_key") else ""
+                        if self.publication and keyword.split("·")[-1]=="酒店" and "publication_hotel_rates" in self.state:
+                            from . import publication_inventory
+                            hint=publication_inventory.quote_label(poi,self.state["publication_hotel_rates"])
+                            if not hint:continue
+                            hint="已查每晚全团参考价："+hint
                         if keyword == "美食" and (poi.get("menu") or poi.get("website")):
                             hint = "有官网"
                         lines.append(f"  · {poi.get('name')} | {poi.get('address') or ''} | {hint} | {photo_hint}")
@@ -2157,6 +2182,8 @@ class TravelAgent:
             lines.append("在用户偏好和距离相近时，优先选可按日查房价的酒店与有官网的餐厅。价格由程序查询，不猜金额。")
             if self.publication:
                 lines.append("正式成稿优先选择带真实地点图库、可查询营业和价格的同区候选。不同景点/餐厅不重复，用户点名去处必须保留；缺价不能写零。")
+                if self.state.get("publication_hotel_rates"):
+                    lines.append("只允许使用上述实际列出对应日期房价的酒店；如果某个片区没有已查房价酒店，安排当天往返已查价住宿城市，不能在该片区过夜。")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
@@ -2205,6 +2232,11 @@ class TravelAgent:
         return self._plan_loop(c, started)
 
     def _plan_loop(self, c: dict[str, Any], started: float) -> dict[str, Any]:
+        if self.publication and not c.get("edit_day") and "publication_hotel_rates" not in self.state:
+            from . import publication_inventory
+            rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,self.state.setdefault("price_cache",{}))
+            self.state["publication_hotel_rates"]=rates
+            self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，正式编排只使用有报价日期","prepare")
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": self._user_prompt(c["request"], c)},
@@ -2464,6 +2496,8 @@ class TravelAgent:
             if adjusted:
                 leg_cost,leg_notes=self._leg_transport(parsed)
                 self._trace(f"已依据实测路线平移 {adjusted} 个时段并重新校验接驳","validation")
+            if recovery.ensure_publication_rest(parsed,c):
+                self._trace("已在不占用已核实接驳的空档补充午间休息","validation")
             # 即使最终因校验未通过而停在 max_iterations，也要把最后一稿的估算车费落回明细，
             # 否则模型漏写 transport 条目时 transport 桶会一直是 0。
             self.state["leg_transport"] = (leg_cost, leg_notes)

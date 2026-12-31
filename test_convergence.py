@@ -86,3 +86,22 @@ class ConvergenceTest(unittest.TestCase):
         p={"days":[{"items":[{"type":"attraction","name":"天山天池风景区-福寿观"}]}]}
         candidates=[{"name":"天山天池风景区","lng":88.1,"lat":43.9,"query_city":"阜康市"}]
         self.assertEqual(recovery.canonical_required_sights(p,c,candidates),1);self.assertEqual(p["days"][0]["items"][0]["name"],"天山天池风景区")
+
+    def test_hotel_inventory_uses_exact_night_and_no_unknown(self):
+        from travel_agent import publication_inventory as inv
+        a={"name":"A","lng":80,"lat":40,"hotel_key":"key-a"};b={"name":"B","lng":81,"lat":41}
+        def apply(plan,c,ps,cache):
+            for day in plan["days"]:
+                for it in day["items"]:
+                    it.update(cost=100 if day["date"]=="2027-01-01" else None,price_pending=day["date"]!="2027-01-01")
+        with patch.object(inv.pricing,"apply",side_effect=apply):
+            rates=inv.hotel_calendar([a,b],{"start_date":"2027-01-01","days":3},{})
+        self.assertEqual(inv.dated_hotels([a,b],rates,"2027-01-01"),[a]);self.assertEqual(inv.dated_hotels([a,b],rates,"2027-01-02"),[])
+
+    def test_verified_return_is_not_arbitrary_distance_rejection(self):
+        from travel_agent import validator
+        a={"name":"景区","type":"attraction","lng":87,"lat":43,"end":"16:00"}
+        h={"name":"酒店","type":"hotel","lng":88,"lat":43,"start":"18:00","end":"18:30","route":{"from":"景区","minutes":110,"provider":"amap"}}
+        p={"days":[{"items":[a,h]},{}]}
+        self.assertEqual(validator._daily_closing_issues(p,{"_publication":True}),[])
+        h["route"]["minutes"]=130;self.assertTrue(validator._daily_closing_issues(p,{"_publication":True}))
