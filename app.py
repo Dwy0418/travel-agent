@@ -9253,7 +9253,7 @@ class _PlanJob:
         faults=problems(result)
         if faults and not self.cancelled.is_set() and not self.payload.get("edit_day"):
             self.live="正在自动修正规划，预算及必去地点保持不变"
-            engine=agent.TravelAgent(trace_callback=self.on_trace,cancelled=self.cancelled.is_set)
+            engine=agent.TravelAgent(trace_callback=self.on_trace,cancelled=self.cancelled.is_set,publication=True)
             result=engine.run(request+"。请重新规划，只选择有真实价格、真实照片及可行接驳的地点；必须遵守总预算和指定去处。修复："+ "；".join(faults[:12]),self.payload)
             faults=problems(result)
         if faults or self.cancelled.is_set():
@@ -9273,6 +9273,7 @@ class _PlanJob:
                 engine = agent.TravelAgent(
                     trace_callback=self.on_trace,
                     cancelled=self.cancelled.is_set,
+                    publication=not self.payload.get("edit_day"),
                 )
 
                 def _outline_ready(outline: dict[str, Any] | None) -> None:
@@ -9317,6 +9318,7 @@ class _PlanJob:
                 engine = agent.TravelAgent(
                     trace_callback=self.on_trace,
                     cancelled=self.cancelled.is_set,
+                    publication=not self.payload.get("edit_day"),
                 )
                 result = engine.run_two_stage(
                     self.request + VARIANT_SUFFIX.format(hint=hint), self.payload

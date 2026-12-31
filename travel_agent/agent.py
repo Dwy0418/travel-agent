@@ -621,7 +621,9 @@ class TravelAgent:
         trace_callback: Callable[[dict[str, Any]], None] | None = None,
         chat: Callable[..., tuple[dict[str, Any], dict[str, Any]]] = llm.chat,
         cancelled: Callable[[], bool] | None = None,
+        publication: bool = False,
     ) -> None:
+        self.publication = publication
         self.trace_callback = trace_callback
         self._chat = chat
         # 取消只在轮次边界生效：已经飞出去的 HTTP 请求收不回来，
@@ -2034,19 +2036,22 @@ class TravelAgent:
             for keyword, items in pois.items():
                 lines.append(f"「{keyword}」：")
                 for poi in items:
+                    photo_hint = f"地点图库 {len(poi.get('photos') or [])} 张" if self.publication else ""
                     cost_text = "地图标注免费" if poi.get("fee") == "no" else "票价待查"
                     if keyword.split("·")[-1] in ("酒店", "美食"):
                         hint = "可按日查房价" if poi.get("hotel_key") else ""
                         if keyword == "美食" and (poi.get("menu") or poi.get("website")):
                             hint = "有官网"
-                        lines.append(f"  · {poi.get('name')} | {poi.get('address') or ''} | {hint}")
+                        lines.append(f"  · {poi.get('name')} | {poi.get('address') or ''} | {hint} | {photo_hint}")
                         continue
                     lines.append(
                         f"  · {poi.get('name')} | {poi.get('query_city') or c['city']} | lng={poi.get('lng')}, lat={poi.get('lat')} | "
                         f"{cost_text} | {poi.get('open_time') or '营业时间未知'} | "
-                        f"{'室内' if validator.is_indoor(poi) else '户外'}"
+                        f"{'室内' if validator.is_indoor(poi) else '户外'} | {photo_hint}"
                     )
             lines.append("在用户偏好和距离相近时，优先选可按日查房价的酒店与有官网的餐厅。价格由程序查询，不猜金额。")
+            if self.publication:
+                lines.append("正式成稿优先选择带真实地点图库、可查询营业和价格的同区候选。不同景点/餐厅不重复，用户点名去处必须保留；缺价不能写零。")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
@@ -2344,6 +2349,12 @@ class TravelAgent:
             # 车费已经写进明细条目时就不能再当 extra_transport，否则预算会重复计算
             issues = validator.validate(parsed, c, router=self._validate_router,
                                         extra_transport=(0.0 if transport_added else leg_cost) + longhaul_cost)
+            if self.publication:
+                unknown_prices=[str(item.get("name")) for _,_,item in tools.iter_cost_items(parsed)
+                                if item.get("price_pending") or item.get("cost_basis")=="unknown"]
+                if unknown_prices:
+                    issues.append("这些地点没有可靠报价，不能出稿："+ "、".join(dict.fromkeys(unknown_prices[:12]))+
+                                  "。优先从同片区、已有营业和报价依据的候选中替换可选地点；保留指定必去地点，不得捏造价格。")
             # 室内候选确实不够时，这条约束无论模型怎么改都过不了：豁免重排，改为明确告知用户，
             # 否则会一路空转到迭代上限（E01 的 max_iterations 就是这么来的）。
             indoor_note = self._indoor_shortfall(parsed, c)
