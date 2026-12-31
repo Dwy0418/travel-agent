@@ -68,7 +68,9 @@ class DraftRecovery(unittest.TestCase):
         return agent.TravelAgent(chat=self.chat).run("美食 + 熊猫基地", self.constraints)
 
     def assert_complete(self, result):
-        self.assertEqual(result["status"], "ok", result["issues"])
+        self.assertEqual(result["status"], "needs_adjustment", result["issues"])
+        self.assertEqual(result["budget"]["budget_status"], "incomplete")
+        self.assertTrue(all("费用尚有" in issue for issue in result["issues"]), result["issues"])
         self.assertFalse(result["constraints"]["pet"])
         days = result["itinerary"]["days"]
         self.assertEqual([d["day"] for d in days], [1, 2, 3])

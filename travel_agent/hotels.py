@@ -12,7 +12,12 @@ from . import config, osm_map, tools
 
 BASE = "https://data.xotelo.com/api/"
 # 仅缓存公开目的地标识。其他城市从 Wikidata 的 Tripadvisor ID 获取。
-LOCATION_IDS = {"珠海": "g297418", "zhuhai": "g297418", "巴黎": "g187147", "paris": "g187147"}
+LOCATION_IDS = {"珠海": "g297418", "zhuhai": "g297418", "巴黎": "g187147", "paris": "g187147",
+                # Tripadvisor 公开城市目录标识，不是房价。
+                # https://www.tripadvisor.com/Hotels-g297466-Urumqi_Xinjiang_Uygur-Hotels.html
+                # https://www.tripadvisor.com/Hotels-g303778-Turpan_Xinjiang_Uygur-Hotels.html
+                "乌鲁木齐": "g297466", "urumqi": "g297466",
+                "吐鲁番": "g303778", "turpan": "g303778"}
 
 
 def wikidata(field, *, title="", qid=""):
@@ -43,7 +48,7 @@ def _name(text):
 
 def catalog(city, center, map_hotels):
     """只把目录中有精确坐标的酒店加入候选。同店名称和距离均吻合才合并地图信息。"""
-    loc = LOCATION_IDS.get(city.strip().removesuffix("市").casefold()) or wikidata("P3134", title=city)
+    loc = LOCATION_IDS.get(city.strip().removesuffix("市").casefold()) or wikidata("P3134", title=city) or (wikidata("P3134", title=city.removesuffix("市")) if city.endswith("市") else "")
     if re.fullmatch(r"\d+", loc):
         loc = "g" + loc
     if not re.fullmatch(r"g\d+", loc):

@@ -179,7 +179,9 @@ class Engine(TestCase):
             )
         self.assertEqual(seen, ["outline"])
         self.assertEqual(chat.call_count, 1)
-        self.assertEqual(final["status"], "ok")
+        self.assertEqual(final["status"], "needs_adjustment")
+        self.assertEqual(final["budget"]["budget_status"], "incomplete")
+        self.assertTrue(all("费用尚有" in issue for issue in final["issues"]), final["issues"])
 
 
 class Interface(TestCase):

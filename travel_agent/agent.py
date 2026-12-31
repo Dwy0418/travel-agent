@@ -10,7 +10,7 @@ import time
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from . import config, geo_map, hotels, llm, long_haul, natural, pricing, profile, recovery, schemas, tools, validator, zh_labels
+from . import config, destinations, geo_map, hotels, llm, long_haul, natural, pricing, profile, recovery, schemas, tools, validator, zh_labels
 from .store import prefs as _prefs
 
 #: 技术明细（原始参数、坐标、耗时）只进后台日志文件，不上屏。
@@ -252,12 +252,13 @@ def _ensure_transport_items(itinerary: dict[str, Any], by_day: dict[int, float])
                 if item.get("lng") is not None and item.get("lat") is not None
             ]
             ref = stops[-1] if stops else {}
+            long_access = any((it.get("route") or {}).get("cross_city_access") for it in items)
             items.append(
                 {
                     "start": "",
                     "end": "",
                     "type": "transport",
-                    "name": "市内交通（估算）",
+                    "name": "跨城及市内接驳（估算补差）" if long_access else "市内交通（估算）",
                     "lng": ref.get("lng"),
                     "lat": ref.get("lat"),
                     "cost": round(amount, 1),
@@ -266,7 +267,7 @@ def _ensure_transport_items(itinerary: dict[str, Any], by_day: dict[int, float])
                     "open_time": "",
                     "transport": "driving",
                     "walk_km": 0.0,
-                    "note": "市内接驳按路线估算",
+                    "note": "跨城及市内接驳按路线估算，已扣除当天已有车费" if long_access else "市内接驳按路线估算",
                     "auto_fixed": True,
                 }
             )
@@ -426,6 +427,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         ),
         "complete_meals": bool(raw.get("confirmed") or raw.get("complete_meals")),
         "request": request,
+        "visit_targets": destinations.extract(request, selected["must_do"], city),
         # 约束提取的落地口径：validator 与提示词共用，避免各说各话。
         "elder": elder,
         "child": child,
@@ -558,6 +560,8 @@ def constraint_lines(c: dict[str, Any]) -> str:
         )
     if c.get("hotel_requirements"):
         lines.append(f"- 住宿硬要求：{c['hotel_requirements']}；地图无法验证设施时标注待向酒店确认，不得声称已核实")
+    if c.get("visit_targets"):
+        lines.append("- 用户点名的去处（不得无声省略）：" + "、".join(t["name"] for t in c["visit_targets"]) + "；跨城单独安排并核实交通。")
     if c.get("must_do"):
         lines.append(f"- 一定要安排：{c['must_do']}；若无法查到真实地点，明确说明未满足，不要杜撰")
     if c.get("budget_conflict"):
@@ -912,6 +916,7 @@ class TravelAgent:
                 item["cost"], item["cost_basis"] = 0, "unknown"
             item["note"] = reason
             item["address"] = poi.get("address") or ""
+            item["query_city"] = poi.get("query_city")
             item["walk_km"] = config.WALK_KM_PER_ATTRACTION
             item["needs_booking"] = False
             item["swapped_from"] = old
@@ -1100,10 +1105,28 @@ class TravelAgent:
                         continue
                     pool = [p for p in pool if p["name"] not in used | reserved_sights and
                             (not c.get("indoor") or validator.is_indoor(p))]
+                nearby_sights = [it for it in items if it.get("type") == "attraction" and it.get("lng") is not None and it.get("lat") is not None]
+                if kind in ("food", "hotel") and nearby_sights and not validator.required_place(item, c):
+                    anchor = min(nearby_sights, key=lambda it: abs((validator.parse_hm(it.get("start")) or 0)
+                                 - (validator.parse_hm(item.get("start")) or 0)))
+                    def local_to_anchor(p):
+                        return tools.haversine_m(anchor["lng"], anchor["lat"], p["lng"], p["lat"]) <= 25000
+                    local = [p for p in pool if local_to_anchor(p)]
+                    if local:
+                        pool = local
+                        if not match or not local_to_anchor(match):
+                            match = None
                 if kind == "hotel" and hotel and not validator.required_place(item, c):
-                    match = hotel
+                    if not nearby_sights or all(tools.haversine_m(it["lng"], it["lat"], hotel["lng"], hotel["lat"]) <= 25000 for it in nearby_sights):
+                        match = hotel
                 if kind == "food" and match and match["name"] in used:
                     match = None
+                if kind == "hotel" and match and not match.get("hotel_key") and not c.get("hotel_requirements") and not validator.required_place(item, c):
+                    # 已核实酒店目录中的同区附近酒店报价可作为替代；原店无价不能套用别家价格。
+                    quote_constraints = dict(c, start_date=day.get("date") or c.get("start_date"))
+                    quoted = pricing.compare_hotels(pool, match, quote_constraints, self.state.setdefault("price_cache", {}))
+                    if quoted:
+                        match = quoted
                 if not match:
                     candidates = [p for p in pool if p["name"] not in used] or pool
                     if kind == "food":
@@ -1136,12 +1159,14 @@ class TravelAgent:
                         return (not any(w in text for w in preferences), not bool(p.get("address")),
                                 distance + (0 if source else 800))
                     if kind == "hotel" and not c.get("hotel_requirements") and c.get("hotel_style") in ("交通方便", "省钱实用"):
-                        match = pricing.compare_hotels(candidates, ref, c, self.state.setdefault("price_cache", {}))
+                        match = pricing.compare_hotels(candidates, ref, dict(c, start_date=day.get("date") or c.get("start_date")), self.state.setdefault("price_cache", {}))
                     if not match:
                         match = min(candidates, key=rank)
                 changed = name != match["name"]
                 item.update(name=match["name"], lng=match["lng"], lat=match["lat"],
                             address=match.get("address") or "", open_time=match.get("open_time") or "")
+                if match.get("query_city"):
+                    item["query_city"] = match["query_city"]
                 item["coordinate_system"] = "WGS-84" if config.is_overseas(c.get("city", "")) else "GCJ-02"
                 used.add(match["name"])
                 if kind == "attraction":
@@ -1390,11 +1415,19 @@ class TravelAgent:
             # 海外行程坐标是 WGS-84，只交给全球路线服务
             valid = dict(valid)
             valid["overseas"] = config.is_overseas(self._city())
-            if not valid["overseas"] and valid["mode"] != "transit":
-                providers = {r.get("map_provider") for r in list(self.state.get("tool_results_cache", {}).values())
-                             if r.get("pois") and r.get("success") and r.get("map_provider")}
-                if providers == {"geoapify"}:
-                    valid["prefer_geoapify"] = True
+            # 明确要求跨城，且至少一个端点来自目标城市的真实检索结果，
+            # 才允许较长驾车/公交路线通过体检。市内错误坐标仍按旧阈值拦截。
+            c = self.state.get("user_constraints") or {}
+            target_cities = {t["city"] for t in c.get("visit_targets") or []
+                             if not _same_city_name(t["city"], c.get("city", ""))}
+            if target_cities and not valid["overseas"]:
+                points = [(valid.get("origin_lng"), valid.get("origin_lat")),
+                          (valid.get("dest_lng"), valid.get("dest_lat"))]
+                if any(p.get("query_city") in target_cities and any(
+                    all(v is not None for v in (*pt, p.get("lng"), p.get("lat"))) and
+                    tools.haversine_m(*pt, p["lng"], p["lat"]) < 250 for pt in points)
+                       for _, p in self._poi_candidates()):
+                    valid["allow_intercity"] = True
         cache: dict[str, Any] = self.state.setdefault("tool_results_cache", {})
         cache_key = f"{name}:{json.dumps(valid, sort_keys=True, ensure_ascii=False)}"
         failures = self.state.setdefault("route_failures", {})
@@ -1517,6 +1550,9 @@ class TravelAgent:
         pairs: list[
             tuple[int, dict[str, Any], dict[str, Any], str, tuple[Any, Any], tuple[Any, Any]]
         ] = []
+        previous_hotel = None
+        cross_day = set()
+        travel_constraints = self.state.get("user_constraints") or {}
         for day_index, day in enumerate(itinerary.get("days") or []):
             stops = [
                 item
@@ -1525,6 +1561,19 @@ class TravelAgent:
                 and self._num(item.get("lng")) is not None
                 and self._num(item.get("lat")) is not None
             ]
+            if stops and travel_constraints.get("visit_targets"):
+                # 从前一晚酒店去次日首站；没有前晚酒店时，首日市内从目的地中心估计。
+                anchor = previous_hotel
+                if day_index == 0 and not anchor and (not travel_constraints.get("origin")
+                        or _same_city_name(travel_constraints["origin"], travel_constraints["city"])):
+                    if travel_constraints.get("lng") is not None:
+                        anchor = {"name": travel_constraints["city"] + "出发点", "lng": travel_constraints["lng"], "lat": travel_constraints["lat"]}
+                first = stops[0]
+                if anchor and tools.haversine_m(anchor["lng"], anchor["lat"], first["lng"], first["lat"]) > 25000:
+                    cross_day.add(len(pairs))
+                    pairs.append((day_index, dict(anchor, end="07:00"), first, "driving",
+                                  (anchor["lng"], anchor["lat"]), (first["lng"], first["lat"])))
+                previous_hotel = next((it for it in reversed(stops) if it.get("type") == "hotel"), None)
             for prev, cur in zip(stops, stops[1:]):
                 mode = cur.get("transport")
                 mode = mode if mode in ("driving", "walking", "transit", "bicycle") else "driving"
@@ -1557,14 +1606,22 @@ class TravelAgent:
                     routes[idx] = route
 
         self.state["route_issues"] = []
-        for (day_index, prev, cur, mode, _origin, _dest), route in zip(pairs, routes):
+        daily_route_minutes = {}
+        for route_index, ((day_index, prev, cur, mode, _origin, _dest), route) in enumerate(zip(pairs, routes)):
             if not route or not route.get("success"):
                 self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」路线未核实")
                 continue
             minutes = max(1, round(float(route.get("duration_sec") or 0) / 60))
+            daily_route_minutes[day_index] = daily_route_minutes.get(day_index, 0) + minutes
             cur["route_minutes"] = minutes
             cur["route"] = {"from": prev["name"], "mode": mode, "minutes": minutes,
                             "distance_m": route.get("distance_m"), "provider": route.get("map_provider")}
+            if route_index in cross_day:
+                cur["route"]["from_previous_night"] = day_index > 0
+                cur["route"]["cross_city_access"] = True
+                arrival = validator.parse_hm(cur.get("start"))
+                if arrival is not None:
+                    cur["route"]["depart_at"] = validator.fmt_hm(max(0, arrival - minutes))
             if route.get("summary"):
                 # 海外公交的真实换乘链（如「步行 3 分 → 地铁 E 2 分」），结果页直接展示
                 cur["route"]["summary"] = str(route["summary"])
@@ -1573,7 +1630,7 @@ class TravelAgent:
             end, start = validator.parse_hm(prev.get("end")), validator.parse_hm(cur.get("start"))
             if end is not None and start is not None and start - end < minutes:
                 self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，交通时间不足")
-            if mode == "walking" or day_index in paid_days:
+            if mode == "walking" or (day_index in paid_days and not any(pairs[idx][0] == day_index for idx in cross_day)):
                 continue
             cost = self._num(route.get("cost_yuan")) or 0.0
             if cost <= 0:
@@ -1581,6 +1638,21 @@ class TravelAgent:
             total += cost
             by_day[day_index] = round(by_day.get(day_index, 0.0) + cost, 1)
             notes.append(f"{prev.get('name') or '?'}→{cur.get('name') or '?'} {cost:.0f} 元")
+        if travel_constraints.get("visit_targets"):
+            cross_days = {pairs[idx][0] for idx in cross_day}
+            for day_index, day in enumerate(itinerary.get("days") or []):
+                if day_index not in cross_days:
+                    continue
+                covered = sum(_item_cost(it) for it in day["items"] if it.get("type") == "transport")
+                if covered and day_index in by_day:
+                    deduction = min(covered, by_day[day_index])
+                    total -= deduction
+                    by_day[day_index] = round(by_day[day_index] - deduction, 1)
+                dwell = sum(max(0, (validator.parse_hm(it.get("end")) or 0) - (validator.parse_hm(it.get("start")) or 0))
+                            for it in day["items"] if it.get("type") == "attraction")
+                total_min = dwell + daily_route_minutes.get(day_index, 0) + config.LUNCH_MINUTES
+                if total_min > config.DAILY_HOURS * 60:
+                    self.state["route_issues"].append(f"第{day_index+1}天计入跨城接驳后总耗时约{total_min/60:.1f}小时，超过每日可用时间；请减少可选景点或改为合理过夜安排")
         self.state["leg_by_day"] = by_day if total > 0 else {}
         return round(total, 1), notes
 
@@ -1775,10 +1847,16 @@ class TravelAgent:
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             c = self.state.get("user_constraints") or {}
             center = (c["lng"], c["lat"]) if c.get("lng") is not None and c.get("lat") is not None else None
-            futures = [pool.submit(tools.execute_tool, name, dict(valid, center=center,
-                                   prefer_geoapify=self.state.get("city_provider") == "geoapify")
-                                   if name == "search_poi" and center else valid)
-                       for name, valid, _ in prepared]
+            def arguments(name, valid):
+                if name != "search_poi":
+                    return valid
+                args = dict(valid)
+                if center and _same_city_name(valid["city"], c["city"]):
+                    args["center"] = center
+                if any(t["kind"] == "sight" and t["name"] == valid["keyword"] for t in c.get("visit_targets") or []):
+                    args["exact_search"] = True
+                return args
+            futures = [pool.submit(tools.execute_tool, name, arguments(name, valid)) for name, valid, _ in prepared]
             for (name, valid, key), future in zip(prepared, futures):
                 try:
                     result = future.result()
@@ -1816,21 +1894,27 @@ class TravelAgent:
             )
         keywords = list(self.PREFETCH_KEYWORDS)
         keywords.append(("博物馆", 8))
-        # 单独检索用户点名的场馆，避免将同名公交站或周边商户当成景点。
-        requested = set()
-        for fragment in re.split(r"[+＋、，,；;\n]", c.get("request") or ""):
-            target = re.sub(r"^(?:我想去|想去|必去|去|游览|参观)", "", fragment.strip())
-            if geo_map.named_sight(target) and target not in requested:
-                keywords.append((target, 4))
-                requested.add(target)
-            if len(requested) >= 2:
-                break
+        # 点名景点和跨城目的地优先检索，独立城市的候选不能沿用主城市中心坐标。
+        targets = c.get("visit_targets") or []
+        requested = [t for t in targets if t["kind"] == "sight"]
+        # 兼容旧版裸景点短语（例如「美食 + 熊猫基地」），只补检索，不强加硬约束。
+        for part in re.split(r"[+＋、，,；;\n]", c.get("request") or ""):
+            part = part.strip()
+            if geo_map.named_sight(part) and not any(t["name"] == part for t in requested):
+                requested.append({"name": part, "kind": "sight", "city": c["city"]})
+        requested_tasks = [("search_poi", {"city": t["city"], "keyword": t["name"], "count": 5})
+                           for t in requested]
+        extra_cities = list(dict.fromkeys(t["city"] for t in targets if not _same_city_name(t["city"], c["city"])))
+        for city in extra_cities:
+            requested_tasks.extend(("search_poi", {"city": city, "keyword": keyword, "count": count})
+                                   for keyword, count in (("景点", 6), ("美食", 8), ("酒店", 6)))
         if not c.get("indoor") and (c.get("slow_pace") or c.get("budget_style") == "省钱优先"):
             keywords.append(("公园", 5))
         # 用户点名的景观类型直接进候选，模型才有真实可用的点位可挑
         for style in (c.get("styles") or [])[:2]:
             if all(kw != style for kw, _ in keywords):
                 keywords.append((style, 4))
+        tasks += requested_tasks
         tasks += [
             ("search_poi", {"city": c["city"], "keyword": kw, "count": n})
             for kw, n in keywords
@@ -1848,23 +1932,27 @@ class TravelAgent:
             if name == "get_weather":
                 weather = result.get("days") or []
             elif name == "search_poi":
-                keyword = str(args.get("keyword"))
+                keyword, city = str(args.get("keyword")), str(args.get("city"))
                 result["pois"] = [p for p in result.get("pois") or [] if geo_map.visitor_candidate(p)]
-                if keyword in requested:
+                if any(keyword == t["name"] for t in requested):
                     result["pois"] = [p for p in result.get("pois") or [] if geo_map.matches_sight(keyword, p)]
                     for p in result["pois"]:
                         p["requested"] = keyword
-                pois[keyword] = (result.get("pois") or [])[: self.PREFETCH_KEEP]
+                for p in result["pois"]:
+                    p["query_city"] = city
+                    if keyword == "景点" and any(t["kind"] == "city" and _same_city_name(city, t["city"]) for t in targets):
+                        p["requested"] = city.removesuffix("市")
+                label = keyword if _same_city_name(city, c["city"]) else f"{city}·{keyword}"
+                pois[label] = (result.get("pois") or [])[: self.PREFETCH_KEEP]
 
         for name, args, result in self._prefetch_results(tasks):
             collect(name, args, result)
         # 并发预取偶尔被地图接口限流 / 超时（实测 E01 的「博物馆」整组丢失，
         # 室内占比从此无候选可用、模型空转到迭代上限）：关键候选缺失时串行补查一次。
-        retry = [
-            ("search_poi", {"city": c["city"], "keyword": kw, "count": n})
-            for kw, n in keywords
-            if kw not in ("美食", "酒店") and not pois.get(kw)
-        ]
+        retry = [(name, args) for name, args in tasks if name == "search_poi"
+                 and args["keyword"] not in ("美食", "酒店")
+                 and not pois.get(args["keyword"] if _same_city_name(args["city"], c["city"])
+                                  else f"{args['city']}·{args['keyword']}")]
         if retry:
             self._trace(
                 f"{self._rp()}关键候选缺失，串行补查 {len(retry)} 组",
@@ -1882,6 +1970,19 @@ class TravelAgent:
                 self.state["tool_results_cache"]['search_poi:{"keyword":"酒店","source":"Xotelo"}'] = catalog
                 self._remember_places(catalog)
                 pois["酒店"] = sorted(existing + extra, key=lambda p: not p.get("hotel_key"))
+        for city in extra_cities:
+            hotel_label = f"{city}·酒店"
+            existing = pois.get(hotel_label) or []
+            if existing and any(r.get("map_provider") for r in self.state["tool_results_cache"].values()):
+                anchor = existing[0]
+                extra = hotels.catalog(city, (anchor["lng"], anchor["lat"]), existing)
+                if extra:
+                    for p in extra:
+                        p["query_city"] = city
+                    catalog = {"success": True, "pois": extra, "price_source": "Xotelo"}
+                    self.state["tool_results_cache"][f'search_poi:{{"keyword":"酒店","city":"{city}","source":"Xotelo"}}'] = catalog
+                    self._remember_places(catalog)
+                    pois[hotel_label] = sorted(existing + extra, key=lambda p: not p.get("hotel_key"))
         self.state["prefetch"] = {"weather": weather, "pois": pois}
         if self.state.get("weather_unavailable"):
             self._trace(
@@ -1936,14 +2037,14 @@ class TravelAgent:
                 lines.append(f"「{keyword}」：")
                 for poi in items:
                     cost_text = "地图标注免费" if poi.get("fee") == "no" else "票价待查"
-                    if keyword in ("酒店", "美食"):
+                    if keyword.split("·")[-1] in ("酒店", "美食"):
                         hint = "可按日查房价" if poi.get("hotel_key") else ""
                         if keyword == "美食" and (poi.get("menu") or poi.get("website")):
                             hint = "有官网"
                         lines.append(f"  · {poi.get('name')} | {poi.get('address') or ''} | {hint}")
                         continue
                     lines.append(
-                        f"  · {poi.get('name')} | lng={poi.get('lng')}, lat={poi.get('lat')} | "
+                        f"  · {poi.get('name')} | {poi.get('query_city') or c['city']} | lng={poi.get('lng')}, lat={poi.get('lat')} | "
                         f"{cost_text} | {poi.get('open_time') or '营业时间未知'} | "
                         f"{'室内' if validator.is_indoor(poi) else '户外'}"
                     )
@@ -2007,7 +2108,7 @@ class TravelAgent:
                  and not c.get("must_do") and not c.get("hotel_requirements")
                  and not c.get("arrive_time") and not c.get("return_time")
                  and (not c.get("origin") or _same_city_name(c["origin"], c["city"])))
-        if (c.get("complete_meals") or ready) and not c.get("edit_day") and sights:
+        if (c.get("complete_meals") or ready) and not c.get("edit_day") and not c.get("visit_targets") and sights:
             c["complete_meals"] = True
             self.state["prefetched_plan"] = True
             messages = [
@@ -2118,6 +2219,17 @@ class TravelAgent:
                                         (self.state.get("prefetch") or {}).get("weather") or [])
             if filled:
                 self._trace("已用本次地图候选补齐景点，涉及第 " + "、".join(map(str, filled)) + " 天", "validation")
+            if c.get("visit_targets"):
+                for d in parsed["days"]:
+                    for item in d["items"]:
+                        if item.get("type") == "attraction":
+                            match = next((p for p in self._attraction_pool() if p["name"] == item.get("name")), None)
+                            if match:
+                                item.update(query_city=match.get("query_city"), lng=match["lng"], lat=match["lat"])
+            inserted = recovery.ensure_visit_targets(parsed, c, self._attraction_pool(),
+                                                       (self.state.get("prefetch") or {}).get("weather") or [])
+            if inserted:
+                self._trace("已补入用户点名去处：" + "、".join(inserted), "validation")
             removed = recovery.limit_visits(parsed, c, self._attraction_pool())
             if removed:
                 self._trace("按每日景点上限精简了 " + "、".join(removed), "validation")
@@ -2384,6 +2496,34 @@ class TravelAgent:
             budget["route_note"] = "点间交通费按路线估算并已写入当天的交通条目"
         cap = float(c.get("budget") or 0)
         budget = tools.apply_cap(budget, cap)
+        budget["remaining_for_unpriced"] = round(max(0, cap - budget["known_total"]), 1) if cap else None
+        missing = {}
+        for _, _, item in tools.iter_cost_items(itinerary):
+            if item.get("price_pending") or item.get("cost_basis") == "unknown":
+                kind = {"hotel": "住宿", "food": "餐饮", "meal": "餐饮", "attraction": "门票", "transport": "交通"}.get(item.get("type"), "其他")
+                missing[kind] = missing.get(kind, 0) + 1
+        budget["pending_by_category"] = missing
+        budget["budget_status"] = ("over" if budget.get("over") else "incomplete" if budget.get("missing_count") else "within_estimate")
+        budget["budget_verified"] = not budget.get("missing_count") and not budget.get("estimated_items") and not budget.get("over")
+        if budget.get("missing_count"):
+            counts = "、".join(f"{key}{n}项" for key, n in missing.items())
+            issues.append(f"费用尚有 {budget['missing_count']} 项未核实（{counts or '见明细'}）；"
+                          f"已计入小计 {budget['known_total']:.0f} 元，不代表总费用，无法确认符合预算。"
+                          + (f"剩余预算 {budget['remaining_for_unpriced']:.0f} 元需覆盖所有未核实项。" if cap else ""))
+            if status == "ok":
+                status = "needs_adjustment"
+        if itinerary.get("days"):
+            travel_tips = []
+            if missing:
+                travel_tips.append("出发前核对待核实的酒店房价、餐饮人均和景点门票，确认全部支出后再预订。")
+            if c.get("visit_targets"):
+                named = "、".join(t["name"] for t in c["visit_targets"])
+                travel_tips.append(f"{named}：出发前核对景区开放、区间交通和跨城返程安排；实际车程变化时预留接驳余量。")
+            if self.state.get("weather_unavailable"):
+                travel_tips.append("天气尚未核实，出发前查看目的地天气并准备室内备选。")
+            if not itinerary.get("tips") and not travel_tips:
+                travel_tips.append("出发前核对各站开放时间、预约要求与交通时间，并保存离线行程。")
+            itinerary["tips"] = _merge_tags(itinerary.get("tips") or [], travel_tips)
         if budget.get("over") and status in ("ok", "needs_adjustment"):
             note = (f"行程预计合计 {budget['total']:.0f} 元，超过设定的 {cap:.0f} 元"
                     f"（超 {budget['over_by']:.0f} 元）；可改更省钱的交通方式或住宿，或提高预算")
@@ -2420,6 +2560,20 @@ class TravelAgent:
         result["map_only_plan"] = bool(self.state.get("map_only_plan"))
         result["map_sources"] = sorted({v["map_provider"] for v in self.state["tool_results_cache"].values()
                                         if v.get("success") and v.get("map_provider")})
+        attempts = [a for v in self.state["tool_results_cache"].values() for a in v.get("map_attempts", [])]
+        if not config.is_overseas(c["city"]) and "amap" not in result["map_sources"]:
+            amap_failures = list(dict.fromkeys(a["reason"] for a in attempts if a["provider"] == "amap" and not a["ok"]))
+            if amap_failures:
+                map_note = "高德地图查询未成功，已回退其他地图：" + "；".join(amap_failures[:2])
+            elif not config.AMAP_KEY:
+                map_note = "本次运行未读取到高德 Web 服务 Key，已使用其他地图；请核对运行环境配置。"
+            elif "amap" not in config.map_candidates(c["city"]):
+                map_note = "当前 MAP_PROVIDER / MAP_PROVIDER_ORDER 设置未选择高德，已使用配置中的地图服务。"
+            else:
+                map_note = "本次未取得高德地图数据，请检查地图来源和接口配置。"
+            result["map_notice"] = map_note
+            if amap_failures and map_note not in issues:
+                issues.append(map_note)
         result["markdown"] = render_markdown(result)
         return result
 
@@ -2496,7 +2650,7 @@ class TravelAgent:
         seen: set[str] = set()
         pools = (self.state.get("prefetch") or {}).get("pois", {})
         for kw, items in pools.items():
-            if kw in {"美食", "酒店"}:
+            if kw.split("·")[-1] in {"美食", "酒店"}:
                 continue
             for poi in items:
                 name = str(poi.get("name") or "")
@@ -2547,6 +2701,7 @@ class TravelAgent:
                     {
                         "type": "attraction",
                         "name": str(poi.get("name")),
+                        "query_city": poi.get("query_city"),
                         "start": begin,
                         "end": end,
                         "lng": self._num(poi.get("lng")),
@@ -2570,6 +2725,9 @@ class TravelAgent:
                     "items": items,
                 }
             )
+        if c.get("visit_targets"):
+            recovery.ensure_visit_targets({"days": days}, c, self._attraction_pool(),
+                                          (self.state.get("prefetch") or {}).get("weather") or [])
         return days
 
 

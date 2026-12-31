@@ -9,7 +9,7 @@ import re
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
-from . import config, tools
+from . import destinations, config, tools
 
 Router = Callable[[str, dict[str, Any]], dict[str, Any]]
 
@@ -146,7 +146,8 @@ def is_indoor(item: dict[str, Any]) -> bool:
 
 def required_place(item: dict[str, Any], constraints: dict[str, Any]) -> bool:
     name = str(item.get("name") or "").strip()
-    return bool(item.get("reserved") or (name and name in str(constraints.get("must_do") or "")))
+    return bool(item.get("reserved") or item.get("locked") or (name and name in str(constraints.get("must_do") or ""))
+                or (item.get("type") == "attraction" and any(destinations.matches(t, item) for t in constraints.get("visit_targets") or [])))
 
 
 TIME_RANGE = re.compile(r"(\d{1,2})\s*[:：]\s*(\d{2})\s*[-~～至到]\s*(\d{1,2})\s*[:：]\s*(\d{2})")
@@ -878,8 +879,13 @@ def validate(
     all_attrs = [
         item for day in days for item in (day.get("items") or []) if item.get("type") == "attraction"
     ]
+    for target in constraints.get("visit_targets") or []:
+        if not any(destinations.matches(target, item) for item in all_attrs):
+            issues.append(f"未安排用户指定的必去地点「{target['name']}」，请检索真实点位并核实交通，无法安排时明确说明")
     for required in re.split(r"[、，,；;\n]+", str(constraints.get("must_do") or "")):
         required = re.sub(r"^(?:一定要去|必须去|必去|想去|去|参观|游览)", "", required.strip())
+        if any(required == t["name"] for t in constraints.get("visit_targets") or []):
+            continue
         if required and not any(word in required for word in ("吃", "住", "看", "体验", "尝", "拍", "玩", "逛")):
             if not any(required in str(it.get("name") or "") for day in days for it in day.get("items", [])):
                 issues.append(f"未安排用户指定的必去地点「{required}」")

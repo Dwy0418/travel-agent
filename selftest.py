@@ -620,8 +620,9 @@ def test_agent_self_correction() -> None:
     )
 
     check(
-        "Agent：首轮失败后重排并最终通过",
-        result["status"] == "ok",
+        "Agent：首轮失败后重排通过路线校验；价格待核实",
+        result["status"] == "needs_adjustment" and result["budget"]["budget_status"] == "incomplete"
+        and all("费用尚有" in issue for issue in result["issues"]),
         f"status={result['status']} issues={result['issues']}",
     )
     check("Agent：迭代 2 轮（一次重排）", result["iterations"] == 2, f"iterations={result['iterations']}")

@@ -61,16 +61,16 @@ def _categories(keyword: str) -> str:
 
 
 def named_sight(keyword: str) -> bool:
-    return bool(re.fullmatch(r"[\u4e00-\u9fff]{2,16}(?:基地|遗址|博物馆|博物院|公园|古镇|乐园|纪念馆|动物园)", keyword))
+    return bool(re.fullmatch(r"[\u4e00-\u9fff]{2,16}(?:基地|遗址|博物馆|博物院|公园|古镇|乐园|纪念馆|动物园|美术馆|景区|天池|峡谷|古城|湖|寺|塔|宫|陵|瀑布|草原|长城)", keyword))
 
 
 def matches_sight(keyword: str, poi: dict[str, Any]) -> bool:
     title = _text(poi.get("name"))
     category = _text(poi.get("type")).lower()
     if any(w in title + category for w in ("公交", "地铁", "停车", "交通设施", "public_transport",
-                                            "餐厅", "酒店", "住宿", "restaurant", "accommodation")):
+                                            "餐厅", "酒店", "住宿", "restaurant", "accommodation", "游客中心", "售票处", "售票点", "交通服务")):
         return False
-    return keyword in title or (keyword[:-2] in title and title.endswith(keyword[-2:]))
+    return keyword in title or (len(keyword) >= 4 and keyword[:-2] in title and title.endswith(keyword[-2:]))
 
 
 def visitor_candidate(poi: dict[str, Any]) -> bool:
@@ -94,7 +94,7 @@ def visitor_candidate(poi: dict[str, Any]) -> bool:
 
 
 def search_poi(city: str, keyword: str, count: int, key: str, fetch: Fetch,
-               center: tuple[float, float] | None = None) -> dict[str, Any]:
+               center: tuple[float, float] | None = None, exact_search: bool = False) -> dict[str, Any]:
     try:
         country = ""
         if center is None:
@@ -105,11 +105,11 @@ def search_poi(city: str, keyword: str, count: int, key: str, fetch: Fetch,
             country = geo.get("country", "")
         lon, lat = center
         limit = max(1, min(int(count or 5), 10))
-        named = named_sight(keyword)
+        named = exact_search or named_sight(keyword)
         if named:
             data = fetch(f"{BASE}/v1/geocode/search", {
                 "text": f"{city} {keyword}", "lang": "zh", "limit": 8,
-                "filter": f"circle:{lon},{lat},80000", "apiKey": key,
+                "filter": f"circle:{lon},{lat},{150000 if exact_search else 80000}", "apiKey": key,
             })
         else:
             data = fetch(f"{BASE}/v2/places", {
@@ -125,14 +125,15 @@ def search_poi(city: str, keyword: str, count: int, key: str, fetch: Fetch,
                 continue
             props = feature.get("properties") or {}
             point = _point(props, feature.get("geometry"))
-            name = _text(props.get("name"))
+            raw = (props.get("datasource") or {}).get("raw") or {}
+            name = _text(raw.get("name:zh-Hans") or raw.get("name:zh") or props.get("name"))
             if point is None or not name or any(p["name"] == name for p in pois):
                 continue
             if named:
                 category = _text(props.get("category"))
-                if not category.startswith(("entertainment.", "tourism.", "leisure.", "heritage.", "building.cultural")):
+                if not category.startswith(("entertainment.", "tourism.", "leisure.", "heritage.", "building.cultural", "natural.", "natural", "landmark")):
                     continue
-                if keyword not in name and not (keyword[:-2] in name and name.endswith(keyword[-2:])):
+                if not matches_sight(keyword, {"name": name, "type": category}):
                     continue
             if country and props.get("country") and props["country"] != country:
                 continue
@@ -140,7 +141,6 @@ def search_poi(city: str, keyword: str, count: int, key: str, fetch: Fetch,
                 continue
             if keyword == "博物馆" and "旧址" in name:
                 continue
-            raw = (props.get("datasource") or {}).get("raw") or {}
             if not visitor_candidate({"name": name, "type": props.get("categories") or props.get("category"),
                                       "access": raw.get("access")}):
                 continue

@@ -111,3 +111,74 @@ def limit_visits(plan, constraints, candidates):
             removed.append(item["name"])
             excess -= 1
     return removed
+
+
+def ensure_visit_targets(plan, constraints, candidates, weather):
+    """点名地点未被模型选中时，优先用已核实候选替换一个可变动的游览日。
+
+    不凭空创建地点，不碰预约/锁定和跨城首末日；正常路线/时间/天气校验随后执行。
+    城市目的地至少安排一个当地景点，而不是一个写了城市名的酒店或车站。
+    """
+    from . import destinations, tools
+
+    targets = constraints.get("visit_targets") or []
+    if constraints.get("edit_day") or not targets:
+        return []
+    days = plan.get("days") or []
+    if not days:
+        return []
+    rain = {r["date"] for r in weather if r.get("date") and r.get("is_outdoor_ok") is False}
+    inserted = []
+    base = (constraints.get("lng"), constraints.get("lat"))
+    cross = constraints.get("origin") and constraints["origin"].removesuffix("市") != constraints["city"].removesuffix("市")
+    for target in targets:
+        if any(destinations.matches(target, item) for day in days for item in day["items"]
+               if item.get("type") == "attraction"):
+            continue
+        used = {item.get("name") for day in days for item in day["items"] if item.get("type") == "attraction"}
+        options = [p for p in candidates if destinations.matches(target, p) and p["name"] not in used
+                   and not (constraints.get("pet") and validator.is_indoor(p))
+                   and not (constraints.get("no_mountain") and any(w in p["name"] for w in validator.MOUNTAIN_WORDS))]
+        if not options:
+            continue
+        # 远郊/跨城优先安排独立游览日，以免上午市内下午百公里外。
+        far = target["kind"] == "city" or (all(v is not None for v in base) and any(
+            tools.haversine_m(*base, p["lng"], p["lat"]) > 25000 for p in options))
+        ordered = sorted(days, key=lambda d: (d["day"] in (1, len(days)), d["day"]))
+        for day in ordered:
+            if cross and day["day"] in (1, len(days)):
+                continue
+            if (day["day"] == 1 and constraints.get("arrive_time")) or (day["day"] == len(days) and constraints.get("return_time")):
+                continue
+            items = day["items"]
+            if any(it.get("reserved") or it.get("locked") or validator.required_place(it, constraints) for it in items):
+                continue
+            attrs = [it for it in items if it.get("type") == "attraction"]
+            if not attrs:
+                continue
+            when = date.fromisoformat(day["date"])
+            begin, end = ("10:00", "12:00") if far else (attrs[0].get("start"), attrs[0].get("end"))
+            a, b = validator.parse_hm(begin), validator.parse_hm(end)
+            if a is None or b is None or b <= a:
+                continue
+            candidate = next((p for p in options
+                              if when.weekday() not in validator.closed_weekdays(p.get("open_time") or "")
+                              and not (day["date"] in rain and not validator.is_indoor(p))
+                              and (not (windows := validator.opening_windows(p.get("open_time") or ""))
+                                   or any(x <= a and b <= y for x, y in windows))), None)
+            if candidate is None:
+                continue
+            # 保留住宿/餐饮；远途当天把可变动餐食交给邻近候选重选，避免市内往返。
+            if far:
+                items[:] = [it for it in items if it.get("type") not in ("attraction", "food", "meal")]
+            else:
+                items.remove(attrs[0])
+            items.append(dict(type="attraction", name=candidate["name"], start=begin, end=end,
+                              lng=candidate["lng"], lat=candidate["lat"], transport="driving",
+                              query_city=candidate.get("query_city"), indoor=validator.is_indoor(candidate),
+                              open_time=candidate.get("open_time") or "", cost=None, cost_basis="unknown",
+                              recovered_sight=True, note="补入用户明确指定的去处"))
+            items.sort(key=lambda i: validator.parse_hm(i.get("start")) or 0)
+            inserted.append(target["name"])
+            break
+    return inserted
