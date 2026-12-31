@@ -57,3 +57,21 @@ class ConvergenceTest(unittest.TestCase):
         p={"days":[{"day":1,"items":[{"type":"hotel","name":"报价缺失门店","start":"19:00","end":"20:00","price_pending":True,"photos":["huge"]},{"type":"attraction","name":"天池","start":"11:00","end":"13:00","cost":210,"route_minutes":125,"_required_city_representative":True}]}]}
         r=json.loads(agent.TravelAgent._publication_repair_draft(p))["days"][0]["items"]
         self.assertEqual(r[0]["verified_price"],"unavailable");self.assertNotIn("photos",r[0]);self.assertEqual(r[1]["route_minutes"],125);self.assertTrue(r[1]["required"]);self.assertEqual(r[1]["verified_price"],210)
+
+    def test_priced_candidate_pool_excludes_optional_unknown_when_sufficient(self):
+        a=agent.TravelAgent(publication=True)
+        a.state={"user_constraints":{"city":"乌鲁木齐市","start_date":"2027-01-02","days":2,"visit_targets":[]}}
+        candidates=[("景点",{"name":n,"lng":87.6,"lat":43.8,"query_city":"乌鲁木齐市","type":"景点"}) for n in ("红山公园","新疆国际大巴扎","未报价景点")]
+        with patch.object(a,"_poi_candidates",return_value=candidates):
+            self.assertEqual({x["name"] for x in a._attraction_pool()},{"红山公园","新疆国际大巴扎"})
+        self.assertIn(("乌鲁木齐市","红山公园"),place_sources.search_names(["乌鲁木齐市"],"2027-01-02"))
+        self.assertFalse(place_sources.search_names(["北京市"],"2027-01-02"))
+
+    def test_verified_leg_reflow_respects_opening_and_fixed_slots(self):
+        from travel_agent import recovery
+        c={"_publication":True}
+        def plan(hours="10:00-19:00"):
+            return {"days":[{"items":[{"type":"attraction","start":"09:00","end":"10:00","route":{"cross_city_access":True},"route_minutes":180},{"type":"food","start":"10:30","end":"11:30","route_minutes":45,"open_time":hours}]}]}
+        p=plan();self.assertEqual(recovery.fit_verified_route_gaps(p,c),2)
+        self.assertEqual(p["days"][0]["items"][0]["start"],"10:00");self.assertEqual(p["days"][0]["items"][1]["start"],"11:45")
+        p=plan("10:00-12:00");self.assertEqual(recovery.fit_verified_route_gaps(p,c),0);self.assertEqual(p["days"][0]["items"][0]["start"],"09:00")

@@ -792,12 +792,22 @@ class TravelAgent:
 
     def _attraction_pool(self) -> list[dict[str, Any]]:
         """本次检索到的真实景点候选（排除餐饮、住宿类地点）。"""
-        return [
+        pool = [
             poi for keyword, poi in self._poi_candidates()
             if keyword not in ("美食", "酒店")
             and not any(w in str(poi.get("type") or "").lower() for w in
                         ("餐饮", "住宿", "酒店", "宾馆", "旅馆", "民宿", "catering", "restaurant", "accommodation", "hotel"))
         ]
+        if self.publication:
+            c=self.state.get("user_constraints") or {}
+            if c and not c.get("edit_day"):
+                from . import place_sources
+                eligible=[p for p in pool if place_sources.price(p,c["city"],c.get("start_date")) or p.get("fee")=="no" or p.get("charge") or any(t.get("kind")=="sight" and destinations.matches(t,p) for t in c.get("visit_targets") or [])]
+                cross=bool(c.get("origin") and not _same_city_name(c["origin"],c["city"]))
+                needed=max(1,int(c.get("days") or 1)-(2 if cross else 0))
+                if len({p["name"] for p in eligible})>=needed and all(any(destinations.matches(t,p) for p in eligible) for t in c.get("visit_targets") or []):
+                    return eligible
+        return pool
 
     #: 换点排序先按直线距离截前几个候选再查真实路线，避免为一个换点打出一串路线请求
     ROUTE_RANK_LIMIT = 3
@@ -1997,6 +2007,11 @@ class TravelAgent:
         for style in (c.get("styles") or [])[:2]:
             if all(kw != style for kw, _ in keywords):
                 keywords.append((style, 4))
+        if self.publication:
+            from . import place_sources
+            for city,name in place_sources.search_names([c["city"],*extra_cities],c.get("start_date")):
+                if not any(args.get("city")==city and args.get("keyword")==name for _,args in requested_tasks):
+                    requested_tasks.append(("search_poi",{"city":city,"keyword":name,"count":3}))
         tasks += requested_tasks
         tasks += [
             ("search_poi", {"city": c["city"], "keyword": kw, "count": n})
@@ -2116,9 +2131,12 @@ class TravelAgent:
         pois = data.get("pois") or {}
         if pois:
             lines.append(f"地图候选（{c.get('coordinate_system') or 'GCJ-02'} 坐标，经度在前）：")
+            eligible={p["name"] for p in self._attraction_pool()} if self.publication else None
             for keyword, items in pois.items():
                 lines.append(f"「{keyword}」：")
                 for poi in items:
+                    if eligible is not None and keyword.split("·")[-1] not in ("美食","酒店") and poi.get("name") not in eligible:
+                        continue
                     from . import place_sources
                     fact=place_sources.price(poi,c["city"],c.get("start_date"))
                     cached=place_sources.match(poi,c["city"])
@@ -2443,6 +2461,10 @@ class TravelAgent:
                     poi_done=_poi_confirmed,
                 )
             leg_cost, leg_notes = self._leg_transport(parsed)
+            adjusted=recovery.fit_verified_route_gaps(parsed,c)
+            if adjusted:
+                leg_cost,leg_notes=self._leg_transport(parsed)
+                self._trace(f"已依据实测路线平移 {adjusted} 个时段并重新校验接驳","validation")
             # 即使最终因校验未通过而停在 max_iterations，也要把最后一稿的估算车费落回明细，
             # 否则模型漏写 transport 条目时 transport 桶会一直是 0。
             self.state["leg_transport"] = (leg_cost, leg_notes)

@@ -97,7 +97,7 @@ def limit_visits(plan, constraints, candidates):
     limit = constraints.get("max_attractions")
     if not limit or constraints.get("edit_day"):
         return []
-    named = {p["name"] for p in candidates if p.get("requested")}
+    named = {p["name"] for p in candidates if p.get("requested") and (not constraints.get("_publication") or any(t.get("kind")=="sight" and t.get("name")==p.get("requested") for t in constraints.get("visit_targets") or []))}
     removed = []
     for day in plan["days"]:
         visits = [it for it in day["items"] if it.get("type") == "attraction"]
@@ -222,4 +222,37 @@ def remove_overlapping_subsites(plan,c):
             parent=re.split(r"[-—·]",text,1)[0]
             if parent!=text and parent in names and text not in c.get("request","") and not it.get("locked") and not it.get("reserved"):
                 day["items"].remove(it);count+=1
+    return count
+
+
+def fit_verified_route_gaps(plan,c):
+    """Shift unlocked stops using already measured legs, never shorten a measured route.
+
+    Leave an infeasible day untouched so the normal validator can reject it.
+    """
+    if not c.get("_publication") or c.get("edit_day"): return 0
+    count=0;days=plan.get("days") or []
+    for index,day in enumerate(days):
+        items=day.get("items") or []
+        if not items or any(it.get("reserved") or it.get("locked") for it in items): continue
+        last_end=0;venue_end=None;new=[];valid=True
+        for it in items:
+            start,end=validator.parse_hm(it.get("start")),validator.parse_hm(it.get("end"))
+            if start is None or end is None or end<=start: valid=False;break
+            route=it.get("route") or {};minutes=it.get("route_minutes") or 0
+            planned=max(start,last_end)
+            if it.get("type") in ("attraction","hotel","food"):
+                if route.get("cross_city_access"): planned=max(planned,420+minutes)
+                elif minutes and venue_end is not None: planned=max(planned,venue_end+minutes)
+            finish=planned+end-start
+            windows=validator.opening_windows(it.get("open_time") or "")
+            if (windows and it.get("type") in ("attraction","food") and not any(a<=planned and finish<=b for a,b in windows)) or finish>21*60:
+                valid=False;break
+            if index==len(days)-1 and c.get("return_time") and finish>(validator.parse_hm(c["return_time"]) or 0): valid=False;break
+            new.append((it,planned,finish));last_end=finish
+            if it.get("type") in ("attraction","food","hotel"):venue_end=finish
+        if not valid:continue
+        for it,start,end in new:
+            if it.get("start")!=validator.fmt_hm(start) or it.get("end")!=validator.fmt_hm(end):
+                it.update(start=validator.fmt_hm(start),end=validator.fmt_hm(end));count+=1
     return count

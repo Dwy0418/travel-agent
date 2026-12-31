@@ -62,3 +62,13 @@ def image(item,city):
     p=ASSETS/r["file"]
     if not p.is_file(): return None
     return ("data:image/jpeg;base64,"+base64.b64encode(p.read_bytes()).decode("ascii"),r)
+
+
+def search_names(cities, when):
+    """Find source-backed candidate names to look up on the selected map, not a preset itinerary."""
+    result=[]
+    for city in dict.fromkeys(cities):
+        for r in RECORDS:
+            if "price" in r and any(k in city for k in r["regions"]) and r["valid_from"]<=str(when)<=r["valid_to"]:
+                result.append((city,r["names"][0]))
+    return result

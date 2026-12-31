@@ -180,7 +180,8 @@ def compare_hotels(candidates, ref, constraints, cache):
     def distance(p):
         return tools.haversine_m(ref["lng"], ref["lat"], p["lng"], p["lat"])
 
-    nearby = sorted((p for p in candidates if p.get("hotel_key") and distance(p) <= 4000), key=distance)[:3]
+    max_distance=10000 if constraints.get("_publication") else 4000
+    nearby = sorted((p for p in candidates if p.get("hotel_key") and distance(p) <= max_distance), key=distance)[:3]
     if not nearby:
         return None
     items = [dict(name=p["name"], lng=p["lng"], lat=p["lat"], type="hotel") for p in nearby]
