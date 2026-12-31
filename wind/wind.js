@@ -283,7 +283,7 @@ function journalPhoto(d){
  const url=pick?.photos?.find(u=>/^https:\/\//i.test(u));
  if(url)return '<figure class="journal-day-photo"><img src="'+safe(url)+'" alt="'+safe(pick.name)+'" referrerpolicy="no-referrer" onerror="this.closest(\'figure\').classList.add(\'pj-missing\');this.remove()"><figcaption>地点配图 · '+safe(pick.name)+'</figcaption></figure>';
  const art=d.items.find(x=>x.art!=null),k=idx();
- if(plan.demo&&art&&k>=0&&k<=2){const pos=[38.7,53.3,68.9,83.9][art.art]||38.7;return '<figure class="journal-day-photo"><div class="pj-demo-photo" style="--day-art:var(--art'+(k+1)+');--day-pos:'+pos+'%"></div><figcaption>城市样册 · 氛围图（非地点实拍）</figcaption></figure>'}
+ if(plan.demo&&art&&k>=0&&k<=2){const pos=[38.7,53.3,68.9,83.9][art.art]||38.7;return '<figure class="journal-day-photo"><div class="pj-demo-photo pj-art'+k+'" style="--day-pos:'+pos+'%"></div><figcaption>城市样册 · 氛围图（非地点实拍）</figcaption></figure>'}
  return '<div class="journal-day-photo journal-empty"><span>DAY / FIELD NOTES</span><small>本日暂无地点实拍</small></div>'
 }
 function journalMarkup(){

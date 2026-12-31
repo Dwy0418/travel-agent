@@ -55,11 +55,14 @@ def build():
     for i,key in enumerate(ids):
         f=folder/('exec-'+key+'.png')
         selector = '.photo:before' if i == 0 else f'.c{i-1} .thumb,.c{i-1} .mapart:before'
+        old_prefix = selector+'{background-image:url("data:image/png;base64,'
+        selector += f',.pj-art{i-1}' if i else ''
         prefix = selector+'{background-image:url("data:image/png;base64,'
         if f.is_file():
             assets.append(prefix+base64.b64encode(f.read_bytes()).decode()+'")}')
         else:
-            assets.append(next(line for line in SITE.read_text('utf-8').splitlines() if line.startswith(prefix)))
+            line=next(line for line in SITE.read_text('utf-8').splitlines() if line.startswith((prefix,old_prefix)))
+            assets.append(prefix+line.split('base64,',1)[1])
     content=(HERE/'index.html').read_text('utf-8-sig')
     content=content.replace('/*STYLES*/',(HERE/'wind.css').read_text('utf-8-sig')+'\n'+ '\n'.join(assets))
     data=json.dumps(catalog(),ensure_ascii=False).replace('<',r'\u003c')
