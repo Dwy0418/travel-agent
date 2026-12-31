@@ -70,5 +70,16 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(html.count("data:image/jpeg;base64,"),2)
             self.assertNotIn("https://example.test",html)
 
+    def test_pdf_keeps_booking_and_photo_links_without_duplicate_annotations(self):
+        r=self.result()
+        first,second=r["itinerary"]["days"][0]["items"]
+        first.update(price_url="https://example.test/ticket",photo_source="https://example.test/credit",photo_credit="Photographer / CC BY 2.0")
+        second["price_url"]="https://example.test/ticket"
+        r["itinerary"]["tips"]=["旅行前携带身份证","旅行前携带身份证","保存离线手册"]
+        with patch("travel_agent.pdf_export.fetch_place_photos",return_value=({(0,0):("地点甲",self.img()),(0,1):("地点乙",self.img(True))},[])):
+            content=pdf_export.build_itinerary_pdf(r,strict=True)
+        self.assertEqual(content.count(b"https://example.test/ticket"),1)
+        self.assertEqual(content.count(b"https://example.test/credit"),1)
+
 if __name__=="__main__":
     unittest.main()

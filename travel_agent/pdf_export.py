@@ -19,7 +19,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 import hashlib
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -247,7 +247,7 @@ class _ItineraryPDF(FPDF):
         self.cell(self.epw*.24,6,f"{self.page_no():02d}   /   {{nb}}",align="R")
 
 
-def _text(pdf, value, size=10, color=INK, height=None, x=None, width=None):
+def _text(pdf, value, size=10, color=INK, height=None, x=None, width=None, link=None):
     pdf.set_font("noto",size=size)
     pdf.set_text_color(*color)
     if x is not None:
@@ -255,7 +255,7 @@ def _text(pdf, value, size=10, color=INK, height=None, x=None, width=None):
     else:
         pdf.set_x(pdf.l_margin)
     pdf.multi_cell(width or 0, height or max(4.2,size*.43), _clean(value),
-                   new_x="LMARGIN",new_y="NEXT")
+                   align="L",link=link,new_x="LMARGIN",new_y="NEXT")
 
 
 def _kicker(pdf, value):
@@ -288,51 +288,112 @@ def _photo_block(pdf, featured, *, height=68):
     _text(pdf,name,8,MUTED,4.5)
     pdf.ln(1)
 
-def _section(pdf, kicker, title, subtitle=""):
-    if not pdf.page_no() or pdf.will_page_break(44): pdf.add_page()
-    else: pdf.ln(6)
+def _section(pdf, kicker, title, subtitle="", compact=False):
+    if not pdf.page_no() or pdf.will_page_break(38 if compact else 44): pdf.add_page()
+    else: pdf.ln(2 if compact else 6)
     _kicker(pdf,kicker)
-    _text(pdf,title,28,INK,13)
+    _text(pdf,title,23 if compact else 28,INK,10 if compact else 13)
     if subtitle:
-        _text(pdf,subtitle,10,MUTED,5.8)
-    pdf.ln(3)
+        _text(pdf,subtitle,9 if compact else 10,MUTED,4.6 if compact else 5.8)
+    pdf.ln(1 if compact else 3)
     _rule(pdf)
 
 
-def _record(pdf, left, title, detail="", price=None, photo=None, compact=False):
-    """A split timeline / ledger row with measured wrapping and natural page breaks."""
+def _record(pdf, left, title, detail="", price=None, photo=None, compact=False, links=()):
+    """Measured, left-aligned rows. Time, content and photos share a stable grid."""
     x=pdf.l_margin
-    right=x+36
-    width=pdf.epw-36
+    right=x+32
+    width=pdf.epw-32
     pw=ph=0
-    photo_w,photo_h=(62,36) if compact else (68,52)
+    photo_w,photo_h=(57,34) if compact else (66,45)
     if photo:
         with Image.open(io.BytesIO(photo[1])) as im:
             iw,ih=im.size
         scale=min(photo_w/iw,photo_h/ih)
         pw,ph=iw*scale,ih*scale
-        width-=photo_w+4
-    pdf.set_font("noto",size=13)
-    title_lines=pdf.multi_cell(width,6.7,_clean(title),dry_run=True,output="LINES")
+        width-=photo_w+5
+    pdf.set_font("noto",size=12)
+    title_lines=pdf.multi_cell(width,6.1,_clean(title),align="L",dry_run=True,output="LINES")
     pdf.set_font("noto",size=9)
-    detail_lines=pdf.multi_cell(width,4.7,_clean(detail),dry_run=True,output="LINES") if detail else []
-    need=max(12,ph+1,6.7*max(1,len(title_lines))+4.7*len(detail_lines)+(5.3 if price else 0))+5
-    if pdf.will_page_break(min(need,90)):
+    detail_lines=pdf.multi_cell(width,4.55,_clean(detail),align="L",dry_run=True,output="LINES") if detail else []
+    need=max(12,photo_h if photo else 0,6.1*max(1,len(title_lines))+4.55*len(detail_lines)+(5 if price else 0)+(5.2 if links else 0))+4
+    if pdf.will_page_break(min(need,pdf.h-44)):
         pdf.add_page()
     y=pdf.get_y()
-    _text(pdf,left,9,OLIVE,5,x,width=32)
+    # Keep the category on its own line, rather than collapsing the time and type.
+    for n,part in enumerate(str(left).splitlines()):
+        _text(pdf,part,9 if n==0 else 8,OLIVE if n==0 else MUTED,4.6,x,width=29)
     ly=pdf.get_y()
     pdf.set_xy(right,y)
-    _text(pdf,title,13,INK,6.7,right,width)
+    _text(pdf,title,12,INK,6.1,right,width)
     if detail:
-        _text(pdf,detail,9,MUTED,4.7,right,width)
+        _text(pdf,detail,9,MUTED,4.55,right,width)
     if price:
-        _text(pdf,price,9,RUST if "待核实" in price else OLIVE,5.3,right,width)
+        _text(pdf,price,9,RUST if "待核实" in price else OLIVE,5,right,width)
+    if links:
+        link_y=pdf.get_y()
+        pdf.set_font("noto",size=8); pdf.set_text_color(*RUST)
+        pdf.set_xy(right,link_y)
+        for label,url in links:
+            w=pdf.get_string_width(label)+5
+            pdf.cell(w,5.2,label,link=url,new_x="RIGHT",new_y="TOP")
+        pdf.set_y(link_y+5.2)
     text_end=pdf.get_y()
     if photo:
-        pdf.image(io.BytesIO(photo[1]),x=pdf.w-pdf.r_margin-photo_w+(photo_w-pw)/2,y=y,w=pw,h=ph)
-    pdf.set_y(max(ly,text_end,y+ph)+3)
+        # Fit the entire original; right edges align even for portrait photos.
+        pdf.set_fill_color(*CREAM)
+        pdf.rect(pdf.w-pdf.r_margin-photo_w,y,photo_w,photo_h,"F")
+        pdf.image(io.BytesIO(photo[1]),x=pdf.w-pdf.r_margin-photo_w+(photo_w-pw)/2,y=y+(photo_h-ph)/2,w=pw,h=ph)
+    pdf.set_y(max(ly,text_end,y+(photo_h if photo else 0))+2)
     _rule(pdf)
+
+
+def _item_links(item, seen):
+    links=[]
+    kind=str(item.get("type") or "")
+    price_label=("房价参考" if kind in ("hotel","accommodation") else
+                 "购票参考" if kind=="transport" else "门票信息" if kind=="attraction" else "费用来源")
+    for key,label in (("price_url",price_label),("schedule_url","航班时刻")):
+        url=journal.image_url(item.get(key))
+        if url and url.startswith(("https://","http://")) and url not in seen:
+            seen.add(url);links.append((label,url))
+    return links
+
+
+def _day_intro(pdf, day, hero, items, height):
+    """Photo plus practical day-at-a-glance panel; full photograph, no idle strip."""
+    y=pdf.get_y();x=pdf.l_margin
+    frame_w=pdf.epw*(.60 if len(items)<=3 else .52)
+    name,data=hero
+    with Image.open(io.BytesIO(data)) as im: iw,ih=im.size
+    # For short days, let the landscape determine height instead of adding blank bands.
+    height=min(height,frame_w*ih/iw) if len(items)<=3 else height
+    scale=min(frame_w/iw,height/ih)
+    pw,ph=iw*scale,ih*scale
+    pdf.set_fill_color(*CREAM);pdf.rect(x,y,frame_w,height,"F")
+    pdf.image(io.BytesIO(data),x=x+(frame_w-pw)/2,y=y+(height-ph)/2,w=pw,h=ph)
+    panel_x=x+frame_w+7; panel_w=pdf.epw-frame_w-7
+    pdf.set_draw_color(*RULE);pdf.line(panel_x-3,y,panel_x-3,y+height)
+    pdf.set_xy(panel_x,y+1)
+    _text(pdf,"今日节奏",9,RUST,5,panel_x,panel_w)
+    start=next((str(i.get("start")) for i in items if i.get("start")),"")
+    end=next((str(i.get("end")) for i in reversed(items) if i.get("end")),"")
+    if start and end: _text(pdf,f"{start}–{end}",20,INK,10,panel_x,panel_w)
+    categories=[]
+    for kinds,label in ((("attraction",),"景点"),(("food","meal","restaurant"),"餐饮"),(("hotel","accommodation"),"住宿"),(("transport",),"交通")):
+        n=sum(i.get("type") in kinds for i in items)
+        if n: categories.append(f"{n} {label}")
+    if categories:_text(pdf,"  ·  ".join(categories),9,MUTED,5,panel_x,panel_w)
+    mins=sum(journal.number(i.get("route_minutes")) or 0 for i in items)
+    if mins: _text(pdf,f"已规划接驳约 {int(mins)} 分钟",9,OLIVE,5,panel_x,panel_w)
+    first_route=(items[0].get("route") or {}) if items else {}
+    if first_route.get("depart_at"): _text(pdf,"首段建议出发 "+str(first_route["depart_at"]),9,INK,5,panel_x,panel_w)
+    weather=journal.weather(day)
+    if weather and weather!="天气待核实":_text(pdf,weather,9,MUTED,4.5,panel_x,panel_w)
+    panel_end=pdf.get_y()
+    pdf.set_xy(x,y+height+1)
+    _text(pdf,name,8,MUTED,4.3,x,frame_w)
+    pdf.set_y(max(pdf.get_y(),panel_end)+2)
 
 
 def _cover(pdf, result, v, feature):
@@ -359,34 +420,35 @@ def _cover(pdf, result, v, feature):
     if target_names:_text(pdf,"特别去处  /  "+" · ".join(target_names),10,INK,5.5)
 
 
-def _chapter(pdf, day, index, photos):
+def _chapter(pdf, day, index, photos, seen_links=None):
     items=day.get("items") or []
+    timeline=[it for it in items if not journal.accounting(it)]
     choices=[(row,photos[(index-1,row)]) for row,it in enumerate(items) if (index-1,row) in photos]
     hero=min(choices,key=lambda x:(items[x[0]].get("type")!="attraction",x[0])) if choices else None
-    # Each day opens its own spread; never orphan a new day under yesterday.
     pdf.add_page()
     _section(pdf,f"DAY {index:02d}  /  THE ROUTE",
              journal.day_title(day),
-             f'第 {index} 天 · {journal.text(day.get("date"),"日期待定")}'+(" · "+journal.weather(day) if journal.weather(day)!="天气待核实" else ""))
-    count=sum(not journal.accounting(it) for it in items)
-    hero_height=112 if count<=2 else 85 if count==3 else 52 if count==4 else 42
-    if hero:_photo_block(pdf,hero[1],height=hero_height)
+             f'第 {index} 天 · {journal.text(day.get("date"),"日期待定")}')
+    count=len(timeline)
+    if hero:
+        hero_height=87 if count<=2 else 73 if count==3 else 50 if count==4 else 43
+        _day_intro(pdf,day,hero[1],timeline,hero_height)
+    seen_links=seen_links if seen_links is not None else set()
     _kicker(pdf,"YOUR TIMELINE")
-    for row,item in enumerate(day.get("items") or []):
-        if journal.accounting(item):
-            continue # All accounting entries remain in the separate expense ledger.
+    for row,item in enumerate(items):
+        if journal.accounting(item):continue
         kind=zh_labels.item_type(item.get("type"))
         detail=journal.item_notes(item,include_price=False)
-        if item.get("photo_credit"): detail += " · 图片："+str(item["photo_credit"])
         mode=zh_labels.transport(item.get("transport"))
         if mode and mode!="无需移动":
             detail=mode+(" · "+detail if detail else "")
         photo=None if hero and row==hero[0] else photos.get((index-1,row))
-        _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,photo=photo,compact=count>=4)
+        _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,
+                photo=photo,compact=count>=4,links=_item_links(item,seen_links))
 
 
 def _lodging(pdf,v):
-    _section(pdf,"02   /   STAYS","住宿","逐晚核对入住、地点与房费；规划建议不等于完成预订。")
+    _section(pdf,"02   /   STAYS","住宿","逐晚核对地址与参考房费；规划不等于完成预订。",compact=True)
     groups={};missing=[]
     for day in v["days"]:
         hotels=[it for it in day.get("items") or [] if it.get("type") in ("hotel","accommodation")]
@@ -394,75 +456,116 @@ def _lodging(pdf,v):
         if not hotels and int(day.get("day") or 0)<len(v["days"]):missing.append(day)
     for stays in groups.values():
         first=stays[0][1];dates="、".join(str(d.get("date") or "")[5:] for d,_ in stays)
-        detail=journal.text(first.get("address"))+" · "+" / ".join(f"{str(d.get('date') or '')[5:]} {journal.price(it)}" for d,it in stays)
+        try:
+            ds=[date.fromisoformat(str(d.get("date"))) for d,_ in stays]
+            if len(ds)>1 and all(b-a==timedelta(days=1) for a,b in zip(ds,ds[1:])):
+                dates=ds[0].strftime("%m-%d")+" 至 "+ds[-1].strftime("%m-%d")
+        except (TypeError,ValueError):pass
+        detail=journal.text(first.get("address"))+" · "+" / ".join(f"{str(d.get('date') or '')[5:]} {journal.price(it).removesuffix(' · 估算')}" for d,it in stays)
         total=sum(journal.number(it.get("cost")) or 0 for _,it in stays)
         _record(pdf,f"{len(stays)} 晚\n{dates}",journal.text(first.get("name"),"住宿待定"),detail,journal.money(total))
     for day in missing:_record(pdf,journal.text(day.get("date")),"住宿待确认","该晚没有住宿条目。","房费待核实")
     if not groups and len(v["days"])<=1:_text(pdf,"当日往返，无住宿安排。",11,MUTED)
 
 
-def _ledger(pdf,v):
-    _section(pdf,"03   /   TRAVEL EXPENSES","费用手账","费用与行程分开阅读；已计价小计不是最终消费。")
-    _text(pdf,journal.money(v["total"]),32,INK,15)
-    _text(pdf,f'预算上限 {journal.money(v["cap"])} · {journal.budget_caption(v)}',11,RUST if v["pending"] else MUTED)
+def _ledger(pdf,v,seen_links=None):
+    _section(pdf,"03   /   TRAVEL EXPENSES","费用手账","参考预算，实际消费以出票与入住价格为准。",compact=True)
+    _text(pdf,journal.money(v["total"]),27,INK,12)
+    _text(pdf,f'预算上限 {journal.money(v["cap"])} · {journal.budget_caption(v)}',10,RUST if v["pending"] else MUTED,5)
     if v["cap"]:
-        y=pdf.get_y()+3;pdf.set_fill_color(*CREAM);pdf.rect(pdf.l_margin,y,pdf.epw,3,"F")
+        y=pdf.get_y()+2;pdf.set_fill_color(*CREAM);pdf.rect(pdf.l_margin,y,pdf.epw,2.5,"F")
         pdf.set_fill_color(*(RUST if v["total"]>v["cap"] else OLIVE))
-        pdf.rect(pdf.l_margin,y,pdf.epw*min(1,max(0,v["total"]/v["cap"])),3,"F")
-        pdf.set_y(y+7)
-    for category, amount in v["budget"].get("breakdown",{}).items():
-        _record(pdf,"分类",zh_labels.budget_item(category),"",journal.money(amount))
+        pdf.rect(pdf.l_margin,y,pdf.epw*min(1,max(0,v["total"]/v["cap"])),2.5,"F")
+        pdf.set_y(y+6)
+    # Category totals read across a single strip rather than four oversized rows.
+    categories=list(v["budget"].get("breakdown",{}).items())
+    ncols=min(4,max(1,len(categories)));cw=pdf.epw/ncols
+    for row in range(0,len(categories),ncols):
+        if pdf.will_page_break(15):pdf.add_page()
+        y=pdf.get_y()
+        for j,(category,amount) in enumerate(categories[row:row+ncols]):
+            x=pdf.l_margin+j*cw
+            if j:
+                pdf.set_draw_color(*RULE);pdf.line(x,y,x,y+12)
+            pdf.set_xy(x+1,y)
+            _text(pdf,zh_labels.budget_item(category),8,MUTED,4.2,x+1,cw-2)
+            _text(pdf,journal.money(amount),12,INK,6,x+1,cw-2)
+        pdf.set_y(y+14)
+    _rule(pdf)
+    _kicker(pdf,"DAILY EXPENSES")
+    seen_links=seen_links if seen_links is not None else set()
     for day in v["days"]:
         costs=[it for it in day.get("items") or [] if it.get("type") in ("attraction","food","meal","hotel","accommodation","transport")]
         day_total=tools.summarize_cost({"days":[day]}).get("total",0)
-        notes="；".join(f"{journal.text(it.get('name'))} {journal.price(it)}" for it in costs)
-        _record(pdf,f'第 {day.get("day")} 天',journal.money(day_total),notes)
+        notes="；".join(f"{journal.text(it.get('name'))} {journal.price(it).removesuffix(' · 估算')}" for it in costs)
+        links=[link for it in costs if journal.accounting(it) for link in _item_links(it,seen_links)]
+        # A narrow daily-total column and a denser item-level breakdown.
+        x=pdf.l_margin;right=x+32;width=pdf.epw-32
+        pdf.set_font("noto",size=8.5)
+        lines=pdf.multi_cell(width,4.25,_clean(notes),align="L",dry_run=True,output="LINES") if notes else []
+        required=max(10,4.25*len(lines)+(5 if links else 0))+3
+        if pdf.will_page_break(required):pdf.add_page();_kicker(pdf,"DAILY EXPENSES / CONT.")
+        y=pdf.get_y()
+        _text(pdf,f'第 {day.get("day")} 天',8,MUTED,4.2,x,29)
+        _text(pdf,journal.money(day_total),11,INK,5.1,x,29)
+        left_end=pdf.get_y()
+        pdf.set_xy(right,y)
+        _text(pdf,notes,8.5,MUTED,4.25,right,width)
+        if links:
+            for label,url in links:_text(pdf,label,8,RUST,4.3,right,width,link=url)
+        pdf.set_y(max(pdf.get_y(),left_end)+1)
+        _rule(pdf)
     if v["budget"].get("route_note"):
-        _text(pdf,v["budget"]["route_note"],9,MUTED)
+        _text(pdf,v["budget"]["route_note"],8,MUTED,4.3)
 
 
-def _guide(pdf,result,v):
-    _section(pdf,"04   /   BEFORE YOU GO","出发攻略","先确认关键条件，再安心出发。")
+def _guide(pdf,result,v,cover=None):
+    """One compact preparation checklist; attribution is a small linked appendix."""
+    pdf.add_page()
+    _section(pdf,"04   /   BEFORE YOU GO","出发攻略","把出发前真正需要做的事集中在这里。")
     if v["issues"]:
         _kicker(pdf,"NEEDS YOUR ATTENTION")
-        for i,issue in enumerate(v["issues"],1):
-            _record(pdf,f"{i:02d}","待调整 / 待核实",issue)
-    if v["tips"]:
-        _kicker(pdf,"TRAVEL NOTES")
-        for i,tip in enumerate(v["tips"],1):
-            _record(pdf,f"{i:02d}","行前提示",tip)
-    else:
-        _record(pdf,"01","出发准备","保存离线手册及购票订单，出发日查看天气预报。")
+        for issue in v["issues"]:
+            _text(pdf,"• "+str(issue),10,RUST,5.2)
+    _kicker(pdf,"TRAVEL CHECKLIST")
+    tips=list(dict.fromkeys(str(t).strip() for t in v["tips"] if str(t).strip()))
+    if not tips: tips=["保存离线手册及购票订单，出发日查看天气预报。"]
     for entry in result.get("guide_tips") or []:
         if isinstance(entry,dict):
-            _record(pdf,"攻略",journal.text(entry.get("title") or entry.get("category"),"旅行提示"),journal.text(entry.get("text") or entry.get("body") or entry.get("note")))
-        elif entry:
-            _text(pdf,entry,10,MUTED)
+            title=journal.text(entry.get("title") or entry.get("category"))
+            body=journal.text(entry.get("text") or entry.get("body") or entry.get("note"))
+            if body:tips.append((title+"：" if title else "")+body)
+        elif entry:tips.append(str(entry))
+    # A short numbered checklist, not a separate repeated title for every sentence.
+    for n,tip in enumerate(dict.fromkeys(tips),1):
+        pdf.ln(1.3);y=pdf.get_y();x=pdf.l_margin
+        _text(pdf,f"{n:02d}",9,OLIVE,5,x,12)
+        pdf.set_xy(x+13,y)
+        _text(pdf,tip,10,INK,5.1,x+13,pdf.epw-13)
+    pdf.ln(4);_rule(pdf)
+    _text(pdf,"订票、预约与价格",13,INK,6.5)
+    _text(pdf,"每日行程中的「购票参考 / 门票信息 / 房价参考 / 航班时刻」可直接点击；请按实际库存与出票、入住政策完成预订。",9,MUTED,4.8)
+    # Preserve source/author/license and real hyperlinks without sprawling raw URLs.
     credits={}
     for day in v["days"]:
         for item in day.get("items") or []:
-            if item.get("photo_source") and item.get("photo_credit"):
-                credits[item["photo_source"]]=(item.get("name"),item["photo_credit"])
+            url=journal.image_url(item.get("photo_source"))
+            if url and url.startswith(("https://","http://")) and item.get("photo_credit"):
+                credits[url]=(journal.text(item.get("name")),journal.text(item.get("photo_credit")))
+    if cover:
+        credits[cover[2]]=("封面 · 冬日天山天池","Jacy Mao / CC BY-SA 4.0")
     if credits:
-        _kicker(pdf,"PHOTO CREDITS")
+        pdf.ln(3);_rule(pdf)
+        _text(pdf,"图片来源与授权",12,INK,6)
+        _text(pdf,"点击地点名称可查看原图及其授权信息。",8,MUTED,4.5)
         for url,(name,credit) in credits.items():
-            _text(pdf,f"{name} · {credit} · {url}",8,MUTED,4.2)
-    bookings={}
-    for day in v["days"]:
-        for it in day.get("items") or []:
-            for key,label in (("price_url","价格／购票"),("schedule_url","航班时刻")):
-                url=journal.image_url(it.get(key))
-                if url and url not in bookings:bookings[url]=(journal.text(it.get("name")),label)
-    if bookings:
-        _kicker(pdf,"BOOK & PLAN")
-        for url,(name,label) in bookings.items():
-            pdf.set_font("noto",size=9);pdf.set_text_color(*RUST);pdf.set_x(pdf.l_margin)
-            pdf.cell(0,5,_fit(pdf,name+" · "+label,pdf.epw),link=url,new_x="LMARGIN",new_y="NEXT")
+            _text(pdf,f"{name} · {credit}",8,MUTED,4.6,link=url)
     maps=result.get("map_sources") or []
     if maps:
-        _text(pdf,"地点与路线来源："+ " / ".join(str(s) for s in maps),9,MUTED)
+        pdf.ln(2)
+        _text(pdf,"地图与路线来源："+" / ".join(str(s) for s in maps),8,MUTED,4.5)
     if "osm" in maps and not result.get("example"):
-        _text(pdf,"地点数据 © OpenStreetMap contributors (openstreetmap.org/copyright)；估算路线与价格非实时承诺。",8,MUTED)
+        _text(pdf,"地点数据 © OpenStreetMap contributors；估算路线与价格非实时承诺。",8,MUTED,4.5,link="https://www.openstreetmap.org/copyright")
 
 
 def fetch_journal_photos(days):
@@ -588,12 +691,11 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
         sig=_photo_signature(cover[1])
         if not any((sig^_photo_signature(row[1])).bit_count()<=5 for row in photos.values()):feature=cover[:2]
     _cover(pdf,result,v,feature)
+    seen_links=set()
     for n,d in enumerate(v["days"]):
-        _chapter(pdf,d,n+1,photos)
+        _chapter(pdf,d,n+1,photos,seen_links)
     pdf.add_page()
     _lodging(pdf,v)
-    _ledger(pdf,v)
-    _guide(pdf,result,v)
-    if feature and cover:
-        _text(pdf,"封面实景来源："+cover[2]+" · https://creativecommons.org/licenses/by-sa/4.0/",8,MUTED,4.2)
+    _ledger(pdf,v,seen_links)
+    _guide(pdf,result,v,cover if feature else None)
     return bytes(pdf.output())
