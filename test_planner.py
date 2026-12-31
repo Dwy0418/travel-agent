@@ -10,7 +10,7 @@ from unittest.mock import patch, Mock
 
 from streamlit.testing.v1 import AppTest
 import app
-from travel_agent import agent, config, pdf_export, revisions, studio, tools, validator
+from travel_agent import agent, config, digest, pdf_export, revisions, studio, tools, validator
 from selftest import GOOD_PLAN, as_text, install_fakes, START
 
 ROOT = Path(__file__).parent
@@ -193,6 +193,12 @@ class Interface(TestCase):
         data = patch.dict(os.environ, {"TRAVEL_AGENT_DATA": tempfile.mkdtemp()})
         data.start()
         self.addCleanup(data.stop)
+        for fixture in (
+            patch.object(digest, "cache_for", side_effect=lambda city: (city, None)),
+            patch.object(digest, "fetch_digest", return_value={"status": "empty", "items": [], "message": "离线测试"}),
+        ):
+            fixture.start()
+            self.addCleanup(fixture.stop)
         self.a = AppTest.from_file(str(ROOT / "app.py"), default_timeout=18).run()
 
     def click(self, key):

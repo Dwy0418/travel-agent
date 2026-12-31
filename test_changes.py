@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch, Mock
 from streamlit.testing.v1 import AppTest
@@ -18,6 +19,7 @@ from travel_agent import (
     agent,
     studio,
     pdf_export,
+    digest,
 )
 import app
 
@@ -255,25 +257,58 @@ class UI(TestCase):
         data = patch.dict(os.environ, {"TRAVEL_AGENT_DATA": tempfile.mkdtemp()})
         data.start()
         self.addCleanup(data.stop)
+        # UI is an offline logic test; an external site must not make it flaky.
+        for p in (
+            patch.object(digest, "cache_for", side_effect=lambda city: (city, None)),
+            patch.object(digest, "fetch_digest", return_value={"status": "empty", "items": [], "message": "离线测试"}),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
 
     def test_timing_ui(self):
-        page = AppTest.from_file(str(BASE / "app.py"), default_timeout=18).run()
-        # 首页卡片现在先进详情，再点「套用并修改」，跟真实用户路径一致
-        page.button(key="choose_feat_0").click().run()
-        fill = next(b.key for b in page.button if b.key and b.key.startswith("fill_"))
-        page.button(key=fill).click().run()
-        page.button(key="use_example").click().run()
-        before = deepcopy(page.session_state["result"]["itinerary"])
-        page.button(key="quick_0").click().run()
-        self.assertEqual(page.session_state["result"]["itinerary"], before)
-        page.button(key="discard_change").click().run()
-        self.assertEqual(page.session_state["result"]["itinerary"], before)
-        page.button(key="preview_change").click().run()
-        page.button(key="accept_1").click().run()
-        self.assertNotEqual(page.session_state["result"]["itinerary"], before)
-        page.button(key="undo_trip").click().run()
-        self.assertEqual(page.session_state["result"]["itinerary"], before)
-        self.assertFalse(page.exception)
+        started, release, finished = Event(), Event(), Event()
+
+        def slow_fetch(*args, **kwargs):
+            started.set()
+            release.wait(25)  # exceeds the AppTest timeout; UI must not wait
+            finished.set()
+            return {"status": "empty", "items": [], "message": "离线测试"}
+
+        with patch.object(digest, "fetch_digest", side_effect=slow_fetch):
+            try:
+                page = AppTest.from_file(str(BASE / "app.py"), default_timeout=18).run()
+                # 首页卡片现在先进详情，再点「套用并修改」，跟真实用户路径一致
+                page.button(key="choose_feat_0").click().run()
+                fill = next(b.key for b in page.button if b.key and b.key.startswith("fill_"))
+                page.button(key=fill).click().run()
+                page.button(key="use_example").click().run()
+                before = deepcopy(page.session_state["result"]["itinerary"])
+                page.button(key="quick_0").click().run()
+                self.assertEqual(page.session_state["result"]["itinerary"], before)
+                page.button(key="discard_change").click().run()
+                self.assertEqual(page.session_state["result"]["itinerary"], before)
+                page.button(key="preview_change").click().run()
+                page.button(key="accept_1").click().run()
+                self.assertNotEqual(page.session_state["result"]["itinerary"], before)
+                page.button(key="undo_trip").click().run()
+                self.assertEqual(page.session_state["result"]["itinerary"], before)
+                self.assertFalse(page.exception)
+                self.assertTrue(started.wait(1), "详情或结果页应启动后台抓取")
+                self.assertFalse(finished.is_set(), "导航和改时撤销不应等待小红书网络")
+                result_city = page.session_state["result"]["constraints"]["city"]
+                key = f"_xhs_digest::{result_city}"
+                job = page.session_state[f"{key}::job"]
+                release.set()
+                job.result(timeout=3)
+                page.run()
+                self.assertNotIn(f"{key}::job", page.session_state)
+                self.assertEqual(page.session_state[key]["status"], "empty")
+                self.assertEqual(page.session_state["result"]["itinerary"], before)
+                self.assertFalse(page.exception)
+            finally:
+                release.set()
+                if started.is_set():
+                    self.assertTrue(finished.wait(2))
 
     @patch.multiple(config, AMAP_KEY="", MAP_PROVIDER="amap", ZHIPU_API_KEY="test-only")
     def test_model_only_flow(self):

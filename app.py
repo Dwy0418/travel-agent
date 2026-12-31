@@ -7932,6 +7932,50 @@ def _detail_info_card(preset: dict[str, Any], city_short: str, province: str, to
     st.markdown("".join(html), unsafe_allow_html=True)
 
 
+def _start_digest_job(key: str, city: str, limit: int = 4) -> None:
+    """Streamlit state is owned by the UI thread; background jobs return plain dictionaries."""
+    job_key = f"{key}::job"
+    current = st.session_state.get(job_key)
+    if current is not None and not current.done():
+        return
+    st.session_state[f"{key}::attempted"] = True
+    st.session_state[job_key] = digest.start_fetch(city, limit=limit)
+
+
+def _collect_digest_job(key: str) -> bool:
+    job_key = f"{key}::job"
+    job = st.session_state.get(job_key)
+    if job is None or not job.done():
+        return False
+    st.session_state[key] = job.result()
+    st.session_state.pop(job_key, None)
+    return True
+
+
+def _digest_view(key: str, city: str, cached: dict | None, limit: int = 4):
+    if key not in st.session_state and cached is not None:
+        st.session_state[key] = cached
+    _collect_digest_job(key)
+    data = st.session_state.get(key)
+    if (st.session_state.get(f"{key}::job") is None
+            and not st.session_state.get(f"{key}::attempted")
+            and (data is None or data.get("expired"))):
+        _start_digest_job(key, city, limit)
+        _collect_digest_job(key)
+    return st.session_state.get(key), st.session_state.get(f"{key}::job") is not None
+
+
+def _digest_poll(key: str) -> None:
+    # Only the tiny status fragment is timed. Once done it disappears on the next full render.
+    if _collect_digest_job(key):
+        st.rerun()
+    st.caption("干货正在后台加载，可以继续查看、调整或保存行程。")
+
+
+if hasattr(st, "fragment"):
+    _digest_poll = st.fragment(run_every=1.0)(_digest_poll)
+
+
 def _render_detail(preset: dict[str, Any]) -> None:
     """详情正文：城市横幅 + 小红书笔记标题/正文/图集 + B 站视频 + 操作按钮。"""
     st.markdown(_QC_CITY_CSS, unsafe_allow_html=True)
@@ -7962,25 +8006,14 @@ def _render_detail(preset: dict[str, Any]) -> None:
             "</div>",
             unsafe_allow_html=True,
         )
-    xhs_key, xhs = digest.cache_for(city)
-    if xhs and xhs.get("expired") and not st.session_state.get(f"_xhs_city_refreshed::{xhs_key}"):
-        st.session_state[f"_xhs_city_refreshed::{xhs_key}"] = True
-        with st.spinner("小红书干货超过 7 天，正在更新文案和配图…"):
-            st.session_state[f"_xhs_city_payload::{xhs_key}"] = digest.fetch_digest(
-                xhs_key, limit=4, allow_refresh=True
-            )
-        st.rerun()
-    loaded_flag = f"_xhs_city_loaded::{xhs_key}"
-    if xhs is None and not st.session_state.get(loaded_flag):
-        # 默认小红书：无缓存时打开详情自动抓取一次，不再先点手动按钮；失败再回退站内预设
-        st.session_state[loaded_flag] = True
-        with st.spinner("正在抓取小红书笔记与配图…"):
-            st.session_state[f"_xhs_city_payload::{xhs_key}"] = digest.fetch_digest(
-                xhs_key or city, limit=4
-            )
-        st.rerun()
-    if xhs is None:
-        xhs = st.session_state.get(f"_xhs_city_payload::{xhs_key}")
+    xhs_key, cached = digest.cache_for(city)
+    detail_key = f"_xhs_city_payload::{xhs_key}"
+    xhs, xhs_pending = _digest_view(detail_key, xhs_key or city, cached, 4)
+    if xhs_pending:
+        st.caption("小红书干货正在后台加载，仍可套用路线或继续操作。")
+        # Dialog already runs as a fragment; don't nest a timer fragment in it.
+        if full_width_button("查看加载进度", key=f"xhs_check::{xhs_key}"):
+            st.rerun()
     xhs_items = (xhs or {}).get("items") or []
 
     # 顶部操作行：两个小按钮同行，返回在左、套用在右
@@ -8025,9 +8058,8 @@ def _render_detail(preset: dict[str, Any]) -> None:
                 st.warning(str(xhs.get("message") or "小红书内容暂时没抓到，先保留原文案。"))
         with col_r:
             _detail_info_card(preset, city_short, province, None)
-        if full_width_button("📥 用小红书笔记更新本页文案与配图", key=f"xhs_city_load::{xhs_key}"):
-            with st.spinner("正在抓取小红书笔记并下载配图…"):
-                st.session_state[f"_xhs_city_payload::{xhs_key}"] = digest.fetch_digest(xhs_key, limit=4)
+        if not xhs_pending and full_width_button("📥 用小红书笔记更新本页文案与配图", key=f"xhs_city_load::{xhs_key}"):
+            _start_digest_job(detail_key, xhs_key or city, 4)
             st.rerun()
 
     st.markdown("<div class='dt-sec'>这个地方长什么样</div>", unsafe_allow_html=True)
@@ -8042,7 +8074,7 @@ def _render_detail(preset: dict[str, Any]) -> None:
         else:
             st.info("这批小红书笔记的配图下载失败，先保留下方视频。")
     else:
-        st.info("小红书笔记还没抓到，稍后点「重新抓取」试试。")
+        st.info("正在后台获取图文，路线可先查看。" if xhs_pending else "小红书笔记还没抓到，稍后点「重新抓取」试试。")
 
     st.markdown("<div class='dt-sec'>先看看视频</div>", unsafe_allow_html=True)
     if xhs_items and (top.get("video") or {}).get("bvid"):
@@ -10992,41 +11024,14 @@ def _digest_card(item: dict[str, Any]) -> None:
 
 def _render_digest_body(city: str) -> None:
     key = f"_xhs_digest::{city}"
-    refreshed_key = f"_xhs_digest_refreshed::{city}"
-    # 「成都 / 成都市」两种写法要能命中同一份缓存：抓取是按实际命中的键落盘的
     cache_key, cached = digest.cache_for(city)
-    data = st.session_state.get(key)
-    if data is None and cached:
-        # 只读缓存，不发请求：7 天内打开结果页直接出内容
-        st.session_state[key] = cached
-        data = cached
-    loaded_key = f"_xhs_digest_loaded::{city}"
-    if data is None and not st.session_state.get(loaded_key):
-        # 默认小红书：无缓存时打开结果页自动抓取一次，不再先点「加载干货」；失败走下方重试
-        st.session_state[loaded_key] = True
-        with st.spinner("正在搜索热门 / 小众笔记、下载全部配图与 B 站视频…"):
-            st.session_state[key] = digest.fetch_digest(cache_key or city, limit=_DIGEST_LIMIT)
-        st.rerun()
-
+    data, pending = _digest_view(key, cache_key or city, cached, _DIGEST_LIMIT)
+    if pending:
+        _digest_poll(key)
     if data is None:
-        st.caption(
-            "内容来自小红书公开笔记（非 AI 生成）：博主正文全文 + 整本实拍图集 + B 站相关视频，"
-            "每批链接固定 7 天。"
-        )
-        if full_width_button("🔁 重新抓取干货", key=f"xhs_load::{city}"):
-            with st.spinner("正在搜索热门 / 小众笔记、下载全部配图与 B 站视频…"):
-                st.session_state[key] = digest.fetch_digest(cache_key or city, limit=_DIGEST_LIMIT)
+        if not pending and full_width_button("🔁 重新抓取干货", key=f"xhs_load::{city}"):
+            _start_digest_job(key, cache_key or city, _DIGEST_LIMIT)
             st.rerun()
-        return
-
-    # 缓存过期：只在本次页面会话里刷新一次；不刷新页面不会反复抓
-    if data.get("expired") and not st.session_state.get(refreshed_key):
-        st.session_state[refreshed_key] = True
-        with st.spinner("缓存超过 7 天，正在更新热门 / 小众笔记…"):
-            st.session_state[key] = digest.fetch_digest(
-                cache_key or city, limit=_DIGEST_LIMIT, allow_refresh=True
-            )
-        st.rerun()
         return
 
     status = data.get("status")
@@ -11058,20 +11063,10 @@ def _render_digest_body(city: str) -> None:
             f"本批链接固定 7 天（下次更新 {data.get('expires_at') or '-'}），期间打开只读缓存、不重复抓；"
             "正文与配图全文全量来自小红书原笔记，视频为 B 站公开视频补位，版权归各自原作者。"
         )
-    elif status != "ok":
+    elif status != "ok" and not pending:
         if full_width_button("🔁 重试一次", key=f"xhs_retry::{city}"):
-            with st.spinner("正在重试抓取…"):
-                st.session_state[key] = digest.fetch_digest(city, limit=_DIGEST_LIMIT)
+            _start_digest_job(key, cache_key or city, _DIGEST_LIMIT)
             st.rerun()
-
-
-def _digest_fragment(city: str) -> None:
-    _render_digest_body(city)
-
-
-if hasattr(st, "fragment"):
-    # 只重跑这一块：点「加载干货」不会把整页行程重新渲染一遍
-    _digest_fragment = st.fragment(_digest_fragment)
 
 
 def render_digest_block(result: dict[str, Any]) -> None:
@@ -11080,7 +11075,7 @@ def render_digest_block(result: dict[str, Any]) -> None:
     if not city:
         return
     st.subheader("📕 小红书干货")
-    _digest_fragment(city)
+    _render_digest_body(city)
 
 
 def _pick_plan_choice(index: int) -> None:

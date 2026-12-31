@@ -32,7 +32,9 @@ import os
 import re
 import shutil
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import threading
+import uuid
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -130,7 +132,7 @@ def _read_cache(path: Path, ttl: int) -> dict[str, Any] | None:
 
 def _write_cache(path: Path, payload: dict[str, Any]) -> None:
     try:
-        tmp = path.with_suffix(".tmp")
+        tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
         tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
     except Exception:  # noqa: BLE001 - 缓存写失败不影响本次展示
@@ -833,3 +835,56 @@ def fetch_digest(
         if cached:
             return _stale_payload(cached, stats, f"抓取异常（{type(exc).__name__}），先沿用上一批缓存。")
         return _empty("error", f"抓取过程异常：{type(exc).__name__}", stats)
+
+
+# A page render must never wait for remote searches, note parsing or image/video downloads.
+# A single city shares its running job across detail/result pages; cap concurrent cities
+# so rapid navigation cannot create an unbounded set of requests.
+_BACKGROUND_LOCK = threading.Lock()
+_BACKGROUND_JOBS: dict[str, Future] = {}
+_BACKGROUND_LIMIT = 2
+
+
+def _background_error(key: str, message: str) -> dict[str, Any]:
+    # Even a broken/read-only cache must not leave the Future unresolved.
+    try:
+        cached = peek_cache(key)
+    except (OSError, ValueError):
+        cached = None
+    return _stale_payload(cached, {}, message) if cached else _empty("error", message, {})
+
+
+def start_fetch(city: str, *, limit: int = 4, allow_refresh: bool = True) -> Future:
+    """Start/attach to a bounded async digest fetch; callers may poll .done() without blocking."""
+    key = re.sub(r"\s+", "", str(city or ""))
+    identity = key.removesuffix("市")
+    with _BACKGROUND_LOCK:
+        existing = _BACKGROUND_JOBS.get(identity)
+        if existing is not None and not existing.done():
+            return existing
+        job = Future()
+        if not key:
+            job.set_result(_empty("empty", "缺少目的地，无法加载干货。", {}))
+            return job
+        running = sum(not f.done() for f in _BACKGROUND_JOBS.values())
+        if running >= _BACKGROUND_LIMIT:
+            job.set_result(_background_error(key, "正在后台加载其他目的地的干货，请稍后重试。"))
+            return job
+        _BACKGROUND_JOBS[identity] = job
+
+        def run():
+            try:
+                job.set_result(fetch_digest(key, limit=limit, allow_refresh=allow_refresh))
+            except Exception as exc:  # worker failure stays a user-visible recoverable result
+                job.set_result(_background_error(key, f"后台加载失败（{type(exc).__name__}），可稍后重试。"))
+            finally:
+                with _BACKGROUND_LOCK:
+                    if _BACKGROUND_JOBS.get(identity) is job:
+                        _BACKGROUND_JOBS.pop(identity, None)
+
+        try:
+            threading.Thread(target=run, name="travel-digest", daemon=True).start()
+        except RuntimeError:
+            _BACKGROUND_JOBS.pop(identity, None)
+            job.set_result(_background_error(key, "后台加载暂不可用，请稍后重试。"))
+        return job
