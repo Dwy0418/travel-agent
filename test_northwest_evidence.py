@@ -58,6 +58,29 @@ class NorthwestSourcesTest(unittest.TestCase):
         self.assertEqual([x["name"] for x in destinations.extract("禁止去红山公园","天山天池、红山公园","乌鲁木齐市",explicit_only=True)],["天山天池"])
         from travel_agent import validator
         self.assertFalse(validator.required_place({"name":"红山公园","type":"attraction"},{"must_do":"天山天池、不要去红山公园"}))
+    def test_roadtrip_hotel_must_not_use_distant_other_region(self):
+        from travel_agent.agent import TravelAgent
+        a=TravelAgent(publication=True)
+        attr=dict(name="那拉提草原",type="景点",query_city="新源县",lng=84.0,lat=43.2)
+        far=dict(name="奎屯酒店",type="酒店",query_city="奎屯市",lng=85,lat=44.4)
+        near=dict(name="那拉提酒店",type="酒店",query_city="新源县",lng=84.01,lat=43.21)
+        meal=dict(name="当地餐厅",type="餐厅",query_city="新源县",lng=84.02,lat=43.2)
+        a._attraction_pool=lambda:[attr]
+        c=dict(city="乌鲁木齐市",local_self_drive=True,hotel_requirements=["卫生"],
+               start_date="2027-09-05",days=2,hotel_style="品质酒店")
+        def plan():
+            return dict(days=[dict(date="2027-09-05",items=[
+                dict(attr,type="attraction",start="09:00",end="11:00"),
+                dict(meal,type="food",start="12:00",end="13:00"),
+                dict(far,type="hotel",start="19:30",end="20:00")]),
+                dict(date="2027-09-06",items=[dict(meal,type="food",start="12:00",end="13:00")])])
+        a._poi_candidates=lambda:[("景点",attr),("美食",meal),("酒店",far)]
+        p=plan(); issues=a._select_venues(p,c)
+        self.assertTrue(any("异地" in i for i in issues))
+        self.assertNotIn("lng",p["days"][0]["items"][-1])
+        a._poi_candidates=lambda:[("景点",attr),("美食",meal),("酒店",far),("酒店",near)]
+        p=plan();a._select_venues(p,c)
+        self.assertEqual(p["days"][0]["items"][-1]["name"],near["name"])
     def test_different_hotel_region_or_facility_rejected(self):
         h=evidence.HOTELS[0]
         for p in [dict(name=h["name"],address=h["address"],query_city="奎屯市"),
@@ -71,4 +94,3 @@ class NorthwestSourcesTest(unittest.TestCase):
         self.assertIn("参考预算/非库存",publication_inventory.quote_label(p,{publication_inventory.key(p):{when:500}}))
         self.assertEqual(place_sources.search_names(["富蕴县"],"invalid"),[])
 if __name__=="__main__": unittest.main()
-
