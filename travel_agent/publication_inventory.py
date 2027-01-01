@@ -8,6 +8,7 @@ def key(p):
 
 
 def hotel_calendar(candidates,c,cache):
+    if int(c.get("days") or 0)<=1:return {}
     unique={key(p):p for p in candidates if p.get("hotel_key") or p.get("website")}
     if not unique or not c.get("start_date") or not c.get("days"): return {}
     start=date.fromisoformat(c["start_date"])

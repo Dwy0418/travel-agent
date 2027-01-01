@@ -595,7 +595,9 @@ def constraint_lines(c: dict[str, Any]) -> str:
         lines.append(
             f"- 跨城出行共需 {max(0, int(c['days']) - 1)} 晚住宿：每一晚（含到达当晚、即使傍晚才到）都要写一条 hotel 条目并计房费，返程日不需要住宿，首晚不得漏写"
         )
-    if c.get("hotel_requirements"):
+    if int(c["days"]) == 1:
+        lines.append("- 本次为一日行程，没有过夜住宿；不安排或询价新增酒店。用户明确指定、已经固定的地点或预约仍需保留，不重复计房费。")
+    elif c.get("hotel_requirements"):
         lines.append(f"- 住宿硬要求：{c['hotel_requirements']}；地图无法验证设施时标注待向酒店确认，不得声称已核实")
     if c.get("local_self_drive"):
         lines.append("- 当地采用租车自驾，远程大交通仍然按已选飞机。连续路线按前晚住宿至下一站真实驾车接驳，普通公路不安排公交/出租车；喀纳斯、禾木夏季通常禁止社会车辆入核心区，私家车分别停贾登峪/禾木游客服务中心停车场，购买门票及区间车，往返接驳安排至少90分钟和候车缓冲，住景区内要换乘运送行李，不写自驾开入村庄。不要来回折返、不要强塞景点；先保证住宿和驾驶安全。")
@@ -1146,9 +1148,10 @@ class TravelAgent:
             items = day.setdefault("items", [])
             if c.get("edit_day") and index + 1 != c["edit_day"]:
                 continue
-            if index == len(days)-1 and len(days)>1:
-                # The morning departure from last night's hotel is not another room night.
-                items[:] = [x for x in items if x.get("type") != "hotel" or x.get("reserved") or x.get("locked")]
+            if index == len(days)-1:
+                # A day trip and the final arrival/departure day need no newly invented room night.
+                # Explicit user-selected or fixed items must still be protected.
+                items[:] = [x for x in items if x.get("type") != "hotel" or x.get("reserved") or x.get("locked") or validator.required_place(x,c)]
             # A model may put a hotel in the morning as the departure point.
             # On a cross-city arrival day schedule the overnight stay after visits.
             if index == 0 and len(days) > 1 and c.get("origin") and not _same_city_name(c["origin"], c["city"]):
@@ -2249,7 +2252,8 @@ class TravelAgent:
                     {"lng": c["lng"], "lat": c["lat"], "days": validator.weather_query_days(c)},
                 )
             )
-        keywords = list(self.PREFETCH_KEYWORDS)
+        requires_stays = int(c["days"]) > 1
+        keywords = [(kw,n) for kw,n in self.PREFETCH_KEYWORDS if requires_stays or kw != "酒店"]
         keywords.append(("博物馆", 8))
         # 点名景点和跨城目的地优先检索，独立城市的候选不能沿用主城市中心坐标。
         targets = c.get("visit_targets") or []
@@ -2264,7 +2268,8 @@ class TravelAgent:
         extra_cities = list(dict.fromkeys([*(t["city"] for t in targets if not _same_city_name(t["city"], c["city"])),*(r for r in c.get("route_regions") or [] if not _same_city_name(r,c["city"]))]))
         for city in extra_cities:
             requested_tasks.extend(("search_poi", {"city": city, "keyword": keyword, "count": count})
-                                   for keyword, count in (("景点", 6), ("美食", 8), ("酒店", 6)))
+                                   for keyword, count in (("景点", 6), ("美食", 8), ("酒店", 6))
+                                   if requires_stays or keyword != "酒店")
         if not c.get("indoor") and (c.get("slow_pace") or c.get("budget_style") == "省钱优先"):
             keywords.append(("公园", 5))
         # 用户点名的景观类型直接进候选，模型才有真实可用的点位可挑
@@ -2387,7 +2392,7 @@ class TravelAgent:
                     self.state["tool_results_cache"][f'search_poi:{{"keyword":"酒店","city":"{city}","source":"Xotelo"}}'] = catalog
                     self._remember_places(catalog)
                     pois[hotel_label] = sorted(existing + extra, key=lambda p: not p.get("hotel_key"))
-        if c.get("local_self_drive") and c.get("hotel_requirements"):
+        if requires_stays and c.get("local_self_drive") and c.get("hotel_requirements"):
             from . import roadtrip_sources
             quality_rows=roadtrip_sources.requested([c["city"],*extra_cities])
             def quality_lookup(h):
@@ -2573,21 +2578,26 @@ class TravelAgent:
         from . import active_schedule
         if self.publication and not c.get("edit_day") and "publication_hotel_rates" not in self.state:
             from . import publication_inventory
-            restored=publication_inventory.ensure_primary_catalog(self,c)
-            if restored:self._trace(f"主目的地住宿候选补查成功，恢复 {restored} 家真实酒店目录","prepare")
-            mapped=publication_inventory.localize_hotels(self,c)
-            if mapped:self._trace(f"已将 {mapped} 家酒店目录的英文名称、房价和地图实景精确合并为同一门店","prepare")
-            rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,self.state.setdefault("price_cache",{}))
-            if c.get("days",0)>1 and not publication_inventory.has_base_quotes(rates,self._hotel_pool(),c):
-                self._trace("主目的地按日房价暂未返回，正在独立重试酒店目录与报价服务","prepare")
-                publication_inventory.ensure_primary_catalog(self,c,force=True)
-                publication_inventory.localize_hotels(self,c)
-                cache=self.state.setdefault("price_cache",{})
-                for k,value in list(cache.items()):
-                    if len(k)>1 and k[1]=="hotel" and value[0][0] is None:cache.pop(k,None)
-                rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,cache)
+            if int(c["days"]) > 1:
+                restored=publication_inventory.ensure_primary_catalog(self,c)
+                if restored:self._trace(f"主目的地住宿候选补查成功，恢复 {restored} 家真实酒店目录","prepare")
+                mapped=publication_inventory.localize_hotels(self,c)
+                if mapped:self._trace(f"已将 {mapped} 家酒店目录的英文名称、房价和地图实景精确合并为同一门店","prepare")
+                rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,self.state.setdefault("price_cache",{}))
+                if c.get("days",0)>1 and not publication_inventory.has_base_quotes(rates,self._hotel_pool(),c):
+                    self._trace("主目的地按日房价暂未返回，正在独立重试酒店目录与报价服务","prepare")
+                    publication_inventory.ensure_primary_catalog(self,c,force=True)
+                    publication_inventory.localize_hotels(self,c)
+                    cache=self.state.setdefault("price_cache",{})
+                    for k,value in list(cache.items()):
+                        if len(k)>1 and k[1]=="hotel" and value[0][0] is None:cache.pop(k,None)
+                    rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,cache)
+            else:
+                rates={}
+                self._trace("一日行程无过夜住宿：不等待酒店目录、门店匹配或房价服务","prepare")
             self.state["publication_hotel_rates"]=rates
-            self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，仅用有来源参考金额的地点","prepare")
+            if int(c["days"]) > 1:
+                self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，仅用有来源参考金额的地点","prepare")
             self._trace("正在并行验证餐厅参考价与各地点真实高清图","prepare")
             photos,food_rates=publication_inventory.venue_inventory(self,c,rates)
             self._check_cancelled()
