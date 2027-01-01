@@ -37,6 +37,12 @@ travel-agent/
 └── .env.example
 ```
 
+## 跨需求验收与已发布原件复核
+
+无需模型、地图或预订接口，运行 `python -m unittest test_user_acceptance_matrix test_release_acceptance_matrix -v` 可重复验证不同消费与出行场景（紧预算、短假、慢游、明确无障碍、品质住宿、多人同行）的两入口条件、主动清除限制、房间与人均预算及独立硬约束最终发布门槛。前置输入校验通过不代表已经获得真实行程。
+
+如有正式Agent结果JSON，运行 `python -m tools.release_acceptance_matrix --accept "平日一日=path/to/actual_result.json" --reject "较短工作日=path/to/actual_result.json" --override "较短工作日:max_daily_hours=5" --report results/acceptance-diagnostic.json`（替换为本机实际文件和有意义的边界）。命令只在独立临时目录进行正式存档往返复核，不重跑外部接口、不修改原件；反事实的限制变化仅作诊断，不能冒称重生成了新手册。
+
 ## 快速开始
 
 每份通过校验的旅行计划还带有「行前准备」：按实际日期列出购票、住宿、预约、租车与个性化需求等办理动作、已获来源链接及自行确认进度；准备工作可下载成随身清单，离线手册和杂志 PDF 同步显示建议办理日。参考价与标记不是已付款订单，实际库存与出票以运营方为准。

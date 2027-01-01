@@ -158,14 +158,36 @@ def infer(text: str) -> dict[str, str]:
     elif any(w in t for w in ("舒适", "品质游", "住舒服")):
         got["budget_style"] = "舒适优先"
 
-    if any(w in t for w in ("民宿", "客栈")):
+    from . import natural
+    def positive(words):
+        for word in words:
+            for match in re.finditer(re.escape(word),t):
+                # A negation in a finished previous clause (e.g. 不差钱，住最好的)
+                # is not a negation of the newly stated hotel requirement.
+                head=re.split(r"[，,。；;！!？?]",t[:match.start()])[-1][-4:]
+                if not natural._negated(head+word,len(head)):return True
+        return False
+    if positive(("民宿", "客栈")):
         got["hotel_style"] = "特色民宿"
-    elif any(w in t for w in ("酒店安静", "安静的酒店", "睡眠", "不吵")):
+    elif positive(("酒店安静", "安静的酒店", "睡眠", "不吵", "安静休息")):
         got["hotel_style"] = "安静休息"
-    elif any(w in t for w in ("好酒店", "五星酒店", "豪华酒店", "住最好的")):
+    elif positive(("品质酒店", "好酒店", "五星酒店", "豪华酒店", "住最好的")):
         got["hotel_style"] = "品质酒店"
-    elif any(w in t for w in ("便宜酒店", "青旅", "住宿省钱")):
+    elif positive(("便宜酒店", "青旅", "住宿省钱", "省钱实用")):
         got["hotel_style"] = "省钱实用"
+
+    if any(w in t for w in ("酒店","住宿","民宿","住处","客房")):
+        details=[label for words,label in (
+            (("新一点","新开业","新装修","近期翻新"),"较新或近期翻新"),
+            (("干净","卫生好","卫生口碑"),"卫生干净"),
+            (("环境好","环境舒适"),"环境舒适"),
+            (("禁烟","无烟房","不吸烟房"),"禁烟房"),
+            (("双床房","双床"),"双床房"),
+            (("安静","不吵"),"安静"),
+            (("停车方便","停车场"),"停车方便"),
+            (("带电梯","有电梯"),"有电梯"),
+        ) if positive(words)]
+        if details:got["hotel_requirements"]="、".join(details)
 
     if any(w in t for w in ("精致餐", "米其林", "高级餐厅", "私房菜")):
         got["food_style"] = "精致餐饮"

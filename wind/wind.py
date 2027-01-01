@@ -67,7 +67,7 @@ def build():
     content=(HERE/'index.html').read_text('utf-8-sig')
     content=content.replace('/*STYLES*/',(HERE/'wind.css').read_text('utf-8-sig')+'\n'+ '\n'.join(assets))
     data=json.dumps(catalog(),ensure_ascii=False).replace('<',r'\u003c')
-    content=content.replace('/*SCRIPT*/','const routes='+data+';\n'+(HERE/'wind.js').read_text('utf-8-sig')+'\n'+(HERE/'wind-prep.js').read_text('utf-8-sig'))
+    content=content.replace('/*SCRIPT*/','const routes='+data+';\nconst preferenceRates='+json.dumps(profile.SUGGESTED_PER_PERSON_DAY,ensure_ascii=False)+';\n'+(HERE/'wind.js').read_text('utf-8-sig')+'\n'+(HERE/'wind-prep.js').read_text('utf-8-sig'))
     SITE.write_text(content,'utf-8')
     print('Built',SITE, len(catalog()), 'routes,', len(PHOTOS),'local photos')
 
@@ -168,16 +168,30 @@ def payload(p):
         if intent['mode'] and d['transport_mode']!=intent['mode']:
             raise FormIssue('想法写的是'+long_haul.MODE_LABELS[intent['mode']]+'，但所选往返方式不同；请统一出行方式后再开始。')
     if intent['local_self_drive']:d['local_self_drive']=True
-    d.update(profile.infer_needs(text))
-    if d.get('strict_accessibility') or '无障碍' in d.get('hard',[]):
-        raise FormIssue(accessibility_evidence.blocker(d))
+    explicit_needs={}
+    for key,cap in (('max_walk_km',30),('min_rest_minutes',180),('max_daily_hours',12)):
+        if key not in p:continue
+        try:value=float(p[key])
+        except (TypeError,ValueError):raise FormIssue('活动限制须为实际数字，不能默认为不限。')
+        if not 0<=value<=cap or key=='min_rest_minutes' and value!=int(value):
+            raise FormIssue('活动限制超出允许范围，请检查步行、午休与活动时长。')
+        explicit_needs[key]=value
+    if 'strict_accessibility' in p:
+        if type(p['strict_accessibility']) is not bool:raise FormIssue('请明确选择是否需要全程无障碍。')
+        explicit_needs['strict_accessibility']=p['strict_accessibility']
+    inferred_needs=profile.infer_needs(text)
+    if p.get("needs_reviewed") is not True and any(k in inferred_needs and v!=inferred_needs[k] for k,v in explicit_needs.items()):
+        raise FormIssue("想法中的活动硬要求与当前确认项不同，请进入偏好核对并应用本次限制，不会擅自取消。")
+    d.update(profile.resolve_needs(explicit_needs,text))
     for k,m in [('days',10),('people',50),('rooms',50),('budget',100000000)]:
         v=int(p[k])
         if not 1<=v<=m: raise ValueError
         d[k]=v
     if d['rooms']>d['people']:raise ValueError
+    if d.get('strict_accessibility') or '无障碍' in d.get('hard',[]):
+        raise FormIssue(accessibility_evidence.blocker(d))
     if p.get('companion'):d['companions']=[str(p['companion'])[:20]]
-    d.update(confirmed=True,request=text,budget_custom=True,per_person=None)
+    d.update(confirmed=True,request=text,budget_custom=p.get('budget_custom') is True,per_person=None)
     return d
 
 jobs={}
@@ -186,6 +200,10 @@ cancelled_clients={}
 last_seen={}
 lock=threading.RLock()
 def handle(op,p):
+    if op=='accessibility':
+        context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
+        context['request']=str(p.get('idea') or '')[:500]
+        return {'report':accessibility_evidence.checklist(context)}
     if op in ('execution_preview','execution_apply','execution_save'):
         try:
             if op=='execution_preview':return wind_execution.preview(p.get('reference'),p.get('request') or {})

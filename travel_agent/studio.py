@@ -146,9 +146,11 @@ def apply_idea(parse, city_to_region):
     if found.get("people"):
         s["f_people"] = int(found["people"])
     if found.get("per_person"):
+        s["f_per_person_target"]=float(found["per_person"])
         s["f_budget"] = round(found["per_person"] * s["f_people"])
         s["f_budget_custom"] = True
     elif found.get("budget"):
+        s["f_per_person_target"]=None
         s["f_budget"] = round(found["budget"])
         s["f_budget_custom"] = True
     for key, value in {**profile.infer(text), **profile.infer_needs(text)}.items():
@@ -219,6 +221,13 @@ def mark_preference_touched(key):
 
 def mark_budget_custom():
     st.session_state["f_budget_custom"] = True
+    st.session_state["f_per_person_target"]=None
+
+
+def sync_party_budget():
+    s=st.session_state
+    if s.get("f_per_person_target"):
+        s["f_budget"]=round(float(s["f_per_person_target"])*int(s["f_people"]))
 
 
 def mark_rooms_custom():
@@ -475,7 +484,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                     "天数", list(range(1, 11)), format_func=lambda x: f"{x} 天", key="f_days"
                 )
             with cols[4]:
-                people = st.number_input("人数", min_value=1, max_value=999999, step=None, key="f_people")
+                people = st.number_input("人数", min_value=1, max_value=999999, step=None, key="f_people",on_change=sync_party_budget)
             with cols[5]:
                 cap = st.number_input(
                     "总预算（元）", min_value=200, max_value=9999999, step=None, key="f_budget",
@@ -600,9 +609,10 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
         origin=s.get("f_origin") if s.get("f_origin_confirmed") else None
         missing_fields=[x for x in ("出发地" if not origin else "", "目的地" if not dest else "") if x]
         trip_line=(("当地市内（不含往返）" if local and origin else str(origin))+" → "+str(dest)) if origin and dest else "尚需确认"+"、".join(missing_fields)
-        budget_origin="你的总预算" if s.get("f_budget_custom") else "参考总预算"
+        budget_origin=(f"按人均 ¥{s['f_per_person_target']:,.0f} 的总预算" if s.get("f_per_person_target") else "你的总预算" if s.get("f_budget_custom") else "参考总预算")
         logistics=f"{d:%Y-%m-%d} · {length}天 / {people}人 · {budget_origin} ¥{cap:,.0f}"
         preferences=" · ".join([s["f_budget_style"],*([s["f_hotel_style"]+"住宿"] if length>1 else []),s["f_food_style"]+"餐饮",s["f_transport_priority"],s["f_pace"]])
+        if length>1 and s.get("f_hotel_requirements"):preferences+=" · 住宿条件："+str(s["f_hotel_requirements"])
         limits=[]
         if from_text.get("local_self_drive"):limits.append("当地租车／自驾")
         if s.get("f_max_walk_km"):limits.append(f"步行≤{s['f_max_walk_km']:g}km/日")

@@ -360,6 +360,9 @@ def release_problems(result):
     if result.get("status")!="ok": problems.append("规划校验未通过")
     if not v["days"]: problems.append("缺少完整日程")
     c=result.get("constraints") or {}
+    if c.get("strict_accessibility") or "无障碍" in (c.get("hard") or []):
+        from .profile import accessibility_blocker
+        problems.append(accessibility_blocker())
     if c.get("days") and len(v["days"])!=int(c["days"]): problems.append("日程天数不完整")
     if v["pending"]: problems.append(f"还有 {v['pending']} 项费用没有可靠金额")
     if v["missing_stays"]: problems.append(f"住宿缺少 {v['missing_stays']} 晚")

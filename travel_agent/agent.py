@@ -410,7 +410,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     local_self_drive = bool(raw.get("local_self_drive") or (not config.is_overseas(city) and (any(w in request for w in ("当地租车","租车自驾","自驾环线","自驾游")) or ("自驾" in request and "环线" in request))))
     roadtrip_days=raw.get("roadtrip_days") or []
     route_regions=list(dict.fromkeys(str(x).strip() for x in (raw.get("route_regions") or []) if str(x).strip()))
-    hotel_requirements=str(raw.get("hotel_requirements") or "").strip()[:100]
+    hotel_requirements=str(raw.get("hotel_requirements") or profile.infer(request).get("hotel_requirements") or "").strip()[:100]
     if not hotel_requirements and ("酒店" in request or "住宿" in request) and any(x in request for x in ("干净","卫生","新一点","新开业","新装修")):
         hotel_requirements="优先近期新开业或翻新、公开卫生口碑好、环境舒适；自驾优先停车方便"
     target_budget=float(raw.get("budget_target") or budget)

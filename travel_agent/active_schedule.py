@@ -300,12 +300,13 @@ def _rest_variants(items, need):
 def audit_day(day,c,index=0,total=None):
     """Pure final gate, including isolated rest and walking (no network calls)."""
     cap=limit_minutes(c)
-    if not cap:
+    rest=ceil(number(c.get("min_rest_minutes")))
+    walk=number(c.get("max_walk_km"))
+    if not cap and not rest and walk<=0:
         return []
     if total is None:
         total=int(c.get("days") or 1)
     items=day.get("items") or []
-    rest=ceil(number(c.get("min_rest_minutes")))
     valid_rest=None
     if rest:
         for it in items:
@@ -317,22 +318,22 @@ def audit_day(day,c,index=0,total=None):
     faults=[]
     if rest and not valid_rest and any(x.get("type") in ACTIVE for x in items):
         faults.append(f"未留出 {rest} 分钟独立午间休息")
-    try:
-        slots=_slots(items,day,c,index,total,valid_rest,rest)
-        actual=[_interval(s.item) for s in slots]
-        if _route_capacity(slots)>cap:
-            faults.append(f"游览、实测接驳和预留午餐的合计耗时超过 {cap/60:g} 小时")
-        active=[(a,b) for s,(a,b) in zip(slots,actual) if s.active]
-        if active and max(b for a,b in active)-min(a for a,b in active)>cap:
-            faults.append(f"首末活动实际跨度超过 {cap/60:g} 小时")
-        for i,(s,(a,b)) in enumerate(zip(slots,actual)):
-            if not any(lo<=a<=hi for lo,hi in s.domain):
-                faults.append(f"「{s.item.get('name','')}」超出可用营业/到返程/休息时段")
-            if i and a<actual[i-1][1]+s.gap:
-                faults.append(f"「{s.item.get('name','')}」之前实测接驳或固定安排时间不足（独立休息不得计入路程）")
-    except ScheduleConflict as exc:
-        faults.append(str(exc))
-    walk=number(c.get("max_walk_km"))
+    if cap or rest:
+        try:
+            slots=_slots(items,day,c,index,total,valid_rest,rest)
+            actual=[_interval(s.item) for s in slots]
+            if cap and _route_capacity(slots)>cap:
+                faults.append(f"游览、实测接驳和预留午餐的合计耗时超过 {cap/60:g} 小时")
+            active=[(a,b) for s,(a,b) in zip(slots,actual) if s.active]
+            if cap and active and max(b for a,b in active)-min(a for a,b in active)>cap:
+                faults.append(f"首末活动实际跨度超过 {cap/60:g} 小时")
+            for i,(s,(a,b)) in enumerate(zip(slots,actual)):
+                if not any(lo<=a<=hi for lo,hi in s.domain):
+                    faults.append(f"「{s.item.get('name','')}」超出可用营业/到返程/休息时段")
+                if i and a<actual[i-1][1]+s.gap:
+                    faults.append(f"「{s.item.get('name','')}」之前实测接驳或固定安排时间不足（独立休息不得计入路程）")
+        except ScheduleConflict as exc:
+            faults.append(str(exc))
     if walk>0:
         used=sum(v._park_walk_km(it) for it in items if it.get("type")=="attraction")
         for it in items:

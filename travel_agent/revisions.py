@@ -56,7 +56,7 @@ def check_day(day, constraints):
             problems.append(f"「{name}」超出已知营业时段")
         elif not windows:
             unknown.append(name)
-    if constraints.get("max_daily_hours"):
+    if any(constraints.get(key) for key in ("max_daily_hours","min_rest_minutes","max_walk_km")):
         from . import active_schedule
         problems.extend(active_schedule.audit_day(day,constraints,int(day.get("day") or 1)-1))
     return list(dict.fromkeys(problems)), unknown

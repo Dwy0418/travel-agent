@@ -37,9 +37,16 @@ let timer;
 function say(msg){let el=$('#toast');el.textContent=msg;el.hidden=false;clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,3500)}
 function read(k,fallback){try{return JSON.parse(localStorage.getItem('wind4.'+k))??fallback}catch{return fallback}}
 function write(k,v){try{localStorage.setItem('wind4.'+k,JSON.stringify(v));return true}catch{say('浏览器空间不足或未开放存储，请导出行程。');return false}}
-const prefs=read('prefs',{}),saved=read('saved',[]),copy=v=>JSON.parse(JSON.stringify(v));
+const habitKeys=['companion','pace','budget_style','hotel_style','food_style','transport_priority','dietary','hotel_requirements','max_walk_km','min_rest_minutes','max_daily_hours','strict_accessibility'];
+const oldPrefs=read('prefs',{}),prefs=Object.fromEntries(habitKeys.filter(k=>Object.hasOwn(oldPrefs,k)).map(k=>[k,oldPrefs[k]])),saved=read('saved',[]),copy=v=>JSON.parse(JSON.stringify(v));
+if(Object.keys(oldPrefs).some(k=>!habitKeys.includes(k)))write('prefs',prefs);
 let paused=read('paused',null);
-let form={idea:'',city:live?'':'珠海',origin:'',local_only:false,start_date:tomorrow(),days:2,people:2,rooms:1,budget:3000,transport_mode:'auto',multi:false,...prefs,...(paused?.form||{})};
+let form={idea:'',city:live?'':'珠海',origin:'',local_only:false,start_date:tomorrow(),days:2,people:2,rooms:1,rooms_custom:false,budget:3000,budget_custom:false,per_person_target:null,max_walk_km:0,min_rest_minutes:0,max_daily_hours:0,strict_accessibility:false,transport_mode:'auto',multi:false,...prefs,...(paused?.form||{})};
+function budgetReference(style,people,days){return Math.max(200,(preferenceRates[style]||preferenceRates['均衡性价比']||750)*Math.max(1,Number(people)||1)*Math.max(1,Number(days)||1))}
+function applyRoomDefault(){if(!form.rooms_custom)form.rooms=Math.max(1,Math.ceil(form.people/2))}
+function applyBudgetDefault(){if(!form.budget_custom)form.budget=budgetReference(form.budget_style,form.people,form.days)}
+function needsBrief(){return [form.max_walk_km?'步行≤'+form.max_walk_km+'公里/日':'',form.min_rest_minutes?'午休≥'+form.min_rest_minutes+'分钟':'',form.max_daily_hours?'每日活动≤'+form.max_daily_hours+'小时':'',form.strict_accessibility?'全程无障碍（硬需求）':''].filter(Boolean).join(' · ')}
+applyRoomDefault();applyBudgetDefault();
 let page='home',cover=0,active=0,day=0,plan=null,choices=[],past=null,delay=30,query='',filter='全部',limit=12,job='',pdfJob='',variant=0,client='',turn=0,loading=false,prevIdea=form.idea;
 if(paused?.status==='进行中'){
  paused.status='已暂停';write('paused',paused);
@@ -75,10 +82,12 @@ function prefsPanel(back=false){
  modal('按你的习惯安排',`<form id="prefs"><div class="pair">${Object.entries(prefOptions).map(([key,[label,...vals]])=>select(key,label,vals)).join('')}</div>
  ${field('dietary','饮食禁忌',form.dietary,'text','maxlength="80" placeholder="例如，海鲜过敏"')}
  ${field('hotel_requirements','住宿要求',form.hotel_requirements,'text','maxlength="120" placeholder="例如，带电梯、双床房"')}
- ${field('must_do','一定要安排',form.must_do,'text','maxlength="120" placeholder="例如，想在海边看日出"')}
- <label class="check"><input type="checkbox" name="remember" ${Object.keys(prefs).length?'checked':''}>记在这个浏览器，下次沿用</label>
+ ${field('must_do','本次一定要安排（不会存为长期偏好）',form.must_do,'text','maxlength="120" placeholder="例如，想在海边看日出"')}
+ <div class="needs-panel"><h3>按实际体力与时间</h3><p>只按你明确填写的要求安排，不按身份猜测；填 0 即本次不设置该限制。</p><div class="pair">${field('max_walk_km','每日步行最多（公里）',form.max_walk_km,'number','min="0" max="30" step=".1" required')}${field('min_rest_minutes','午休至少（分钟）',form.min_rest_minutes,'number','min="0" max="180" step="1" required')}${field('max_daily_hours','每日活动最多（小时）',form.max_daily_hours,'number','min="0" max="12" step="any" required')}</div><label class="check"><input type="checkbox" name="strict_accessibility" ${form.strict_accessibility?'checked':''}>全程无台阶／无障碍是硬需求</label><p class="small">目前无法证明整段路线、客房及接驳都满足时会停止正式规划，不猜测可达性。</p></div>
+ <div class="habit-save">${Object.keys(prefs).length?'<div id="habitStatus"><small>已保存常用偏好 · 仅此浏览器</small><button type="button" class="linkbtn" id="clearHabits">清除常用偏好</button></div>':''}<label class="check"><input type="checkbox" name="remember">同时更新常用偏好，供下次复用</label><p class="small">不勾选只改本次，不覆盖已有常用偏好；不保存必去地点、日期、人数或总预算。</p></div>
  <button class="cta wide">应用偏好</button></form>`);
- $('#prefs').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));let remember=d.remember;delete d.remember;Object.assign(form,d);for(let k in prefs)delete prefs[k];if(remember)Object.assign(prefs,d);write('prefs',prefs);sheet.close();if(back)confirmPlan();else say('已应用到这趟旅行')};
+ $('#prefs').onsubmit=e=>{e.preventDefault();const d=Object.fromEntries(new FormData(e.target));let remember=d.remember;delete d.remember;for(const k of ['max_walk_km','min_rest_minutes','max_daily_hours'])d[k]=Number(d[k]);d.strict_accessibility=!!d.strict_accessibility;Object.assign(form,d);form.needs_reviewed=true;applyBudgetDefault();if(remember){for(let k in prefs)delete prefs[k];Object.assign(prefs,Object.fromEntries(habitKeys.filter(k=>Object.hasOwn(d,k)).map(k=>[k,d[k]])));write('prefs',prefs)}sheet.close();if(back)confirmPlan();else say('已应用到这趟旅行')};
+ if($('#clearHabits'))$('#clearHabits').onclick=()=>{for(const k in prefs)delete prefs[k];if(write('prefs',prefs)){$('#habitStatus').remove();say('已清除常用偏好；本次已填写的要求仍保留')}};
 }
 async function parse(){
  if(prevIdea===form.idea)return;
@@ -90,14 +99,19 @@ async function parse(){
   let num=s=>Number(s)||'零一二三四五六七八九十'.indexOf(s.replace('两','二'));
   for(const [k,re] of [['days',/(\d+|[一二两三四五六七八九十])天/],['people',/(\d+|[一二两三四五六七八九十])个?人/],['budget',/预算\s*(\d+)/]]){let m=text.match(re);if(m)found[k]=num(m[1])}
  }
- for(const k of ['days','people','budget','origin','city','start_date','transport_mode'])if(found[k]||k==='city')form[k]=found[k];
+ for(const k of ['days','people','origin','city','start_date','transport_mode'])if(found[k]||k==='city')form[k]=found[k];
+ if(found.budget){form.budget=found.budget;form.budget_custom=true;form.per_person_target=null}
+ for(const k of ['max_walk_km','min_rest_minutes','max_daily_hours','strict_accessibility'])if(Object.hasOwn(found,k))form[k]=found[k];
+ form.needs_reviewed=false;
+ if(found.hotel_requirements)form.hotel_requirements=found.hotel_requirements;
  if(found.origin)form.local_only=false;
  if(found.local_only===true)form.local_only=true;
  form.transport_conflict=found.transport_conflict||[];form.local_self_drive=!!found.local_self_drive;
  form.destination_note=found.destination_note||'';
  if(found.dietary)form.dietary=found.dietary;
- if(found.per_person)form.budget=Math.round(found.per_person*form.people);
+ if(found.per_person){form.per_person_target=found.per_person;form.budget=Math.round(found.per_person*form.people);form.budget_custom=true}
  for(const k of Object.keys(prefOptions))if(found[k])form[k]=found[k];
+ applyRoomDefault();applyBudgetDefault();
  if(found.city&&cityIndex(found.city)>=0)cover=cityIndex(found.city);
  prevIdea=text;
 }
@@ -113,18 +127,19 @@ function confirmPlan(){
  ${form.destination_note?'<p class="hint small">'+safe(form.destination_note)+'</p>':''}
  <datalist id="cities">${[...new Set([...cities.map(x=>x.name),...routes.map(r=>r.city)])].map(x=>'<option value="'+safe(x)+'"></option>').join('')}</datalist>
  <div class="between">${b('moreprefs',icon('sliders')+' '+safe([form.companion,form.pace,form.budget_style].filter(Boolean).join(' · ')||'住宿、饮食和其他偏好'),'inline linkbtn')}<small id="per"></small></div>
+ <div class="matrix-review"><b>本次需求</b><span>${safe([needsBrief()||'未设置活动硬限制（可选）',form.hotel_requirements?'住宿：'+form.hotel_requirements:''].filter(Boolean).join(' · '))}</span>${form.strict_accessibility?b('accessGuide','查看官方无障碍核对表 ↗','red linkbtn'):''}</div>
  <label class="check"><input type="checkbox" name="multi" ${form.multi?'checked':''}>比较三套方案 ${live?'<small>会增加模型和地图调用</small>':''}</label>
  ${live?'':'<p class="hint small">离线样册提供珠海、巴黎和京都的示范路线。可改日期、天数、人数和预算，实际按偏好选店和查价需打开本机规划版。</p>'}
  <p id="confirmHint" class="scope-hint" role="status" hidden></p><button class="cta wide">${live?'开始规划':'打开样册'} ↗</button></form>`);
  const f=$('#confirm'),hint=$('#confirmHint'),showHint=message=>{hint.textContent=message;hint.hidden=!message;if(message)requestAnimationFrame(()=>f.querySelector('button.cta.wide')?.scrollIntoView({block:'nearest'}))};
- f.oninput=()=>{showHint('');$('#per').textContent='人均 '+money(Math.round(f.budget.value/Math.max(1,f.people.value)));if(live){const local=f.elements.local_only.checked;f.elements.origin.disabled=local;f.elements.transport_mode.disabled=local}};f.oninput();
+ f.oninput=e=>{showHint('');if(e?.target?.name==='rooms')form.rooms_custom=true;if(e?.target?.name==='budget'){form.budget_custom=true;form.per_person_target=null}if(e?.target?.name==='people'&&!form.rooms_custom)f.rooms.value=Math.max(1,Math.ceil(Number(f.people.value||1)/2));if(form.per_person_target&&e?.target?.name==='people')f.budget.value=Math.round(form.per_person_target*Math.max(1,Number(f.people.value||1)));else if(!form.budget_custom&&['people','days'].includes(e?.target?.name))f.budget.value=budgetReference(form.budget_style,f.people.value,f.days.value);$('#per').textContent=(form.per_person_target?'按人均约定':form.budget_custom?'你的预算':'参考预算')+' · 人均 '+money(Math.round(f.budget.value/Math.max(1,f.people.value)));if(live){const local=f.elements.local_only.checked;f.elements.origin.disabled=local;f.elements.transport_mode.disabled=local}};f.oninput();
  f.onsubmit=async e=>{e.preventDefault();readFields();if(!form.city||form.rooms>form.people){f.elements[!form.city?'city':'rooms'].focus();showHint(!form.city?'请填写目的地':'房间数不能多于人数');return}
  if(!live){let k=cityIndex(form.city);if(k<0||form.days>cities[k].days.length){showHint(k<0?'请选择珠海、巴黎或京都':'此样册最多 '+cities[k].days.length+' 天');return}sheet.close();examples(k,form.multi,true);return}
  if(!form.origin&&!form.local_only){showHint('还差出发地。已在当地？请明确勾选仅规划当地。');f.elements.origin.focus();return}
  const go=f.querySelector('button.cta.wide');go.disabled=true;
  try{await api('validate',form);if(!f.isConnected)return;sheet.close();generate()}catch(err){if(f.isConnected)showHint(err.message)}finally{go.disabled=false}};
 }
-function readFields(){const f=$('#confirm'),vals=Object.fromEntries(new FormData(f));if(vals.idea&&form.city&&form.city.replace(/市$/,'')!==vals.city.trim().replace(/市$/,'')&&vals.idea===form.idea&&form.fromRoute)vals.idea='';for(let k of ['days','people','rooms','budget'])vals[k]=Number(vals[k]);Object.assign(form,vals,{city:vals.city.trim(),origin:(vals.origin??form.origin??'').trim(),local_only:!!vals.local_only,multi:!!vals.multi});prevIdea=form.idea;if($('#idea'))$('#idea').value=form.idea;if($('#conditions'))$('#conditions').innerHTML=conditions()}
+function readFields(){const f=$('#confirm'),vals=Object.fromEntries(new FormData(f));if(vals.idea!==undefined&&vals.idea!==form.idea)form.needs_reviewed=false;if(vals.idea&&form.city&&form.city.replace(/市$/,'')!==vals.city.trim().replace(/市$/,'')&&vals.idea===form.idea&&form.fromRoute)vals.idea='';for(let k of ['days','people','rooms','budget'])vals[k]=Number(vals[k]);Object.assign(form,vals,{city:vals.city.trim(),origin:(vals.origin??form.origin??'').trim(),local_only:!!vals.local_only,multi:!!vals.multi});prevIdea=form.idea;if($('#idea'))$('#idea').value=form.idea;if($('#conditions'))$('#conditions').innerHTML=conditions()}
 function voice(){
  const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!Rec)return say('浏览器不支持语音输入，可以使用键盘听写。');
@@ -606,6 +621,8 @@ async function act(token){
  case 'home':home();break;
  case 'prefs':prefsPanel();break;
  case 'moreprefs':if(!$('#confirm').reportValidity())break;readFields();prefsPanel(true);break;
+ case 'accessGuide':{if($('#confirm'))readFields();const r=(await api('accessibility',form)).report;modal('无障碍出行 · 官方核对',`<p class="hint">${safe(r.scope||'官方资料核对')} · 不是整段路线可达承诺。资料查阅 ${safe(r.checked_at||'')}，实际出行需逐项确认；无需在随风提交病历或证件。</p>${(r.rows||[]).map(row=>'<section class="access-note"><h3>'+safe(row.chain)+' · '+safe(row.name)+'</h3><small>'+safe(row.status)+'</small>'+row.known.map(t=>'<p>'+safe(t)+'</p>').join('')+row.ask.map(t=>'<p><b>向现场确认：</b>'+safe(t)+'</p>').join('')+row.sources.map(q=>external(q.url,q.title)).join(' · ')+'</section>').join('')}${b('backConfirm','返回确认本次条件','cta wide')}`);break}
+ case 'backConfirm':confirmPlan();break;
  case 'voice':voice();break;
  case 'confirm':if(await parse()===false)break;if(page==='home'){$('#conditions').innerHTML=conditions();confirmPlan()};break;
  case 'cover':case 'prev':case 'next':cover=cmd==='cover'?n:(cover+(cmd==='prev'?2:1))%3;$('.stack').innerHTML=stack();$('#count').innerHTML=pageNames();if(!live&&!form.idea)form.city=cities[cover].name;if(cmd==='cover')$('#count .selected').focus({preventScroll:true});break;

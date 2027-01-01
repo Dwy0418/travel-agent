@@ -5265,6 +5265,7 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
             st.session_state["f_" + key] = value
     st.session_state["f_budget"] = int(float(payload.get("budget") or CONSTRAINT_DEFAULTS["budget"]))
     st.session_state["f_budget_custom"] = payload.get("budget") is not None
+    st.session_state["f_per_person_target"]=None
     selected_profile = profile.normalize(payload, text=str(payload.get("idea") or payload.get("request") or ""))
     for key, value in selected_profile.items():
         st.session_state["f_" + key] = value
@@ -8737,18 +8738,30 @@ def parse_plan_text(text: str, *, allow_lookup: bool = True) -> dict[str, Any]:
     if origin:
         found["origin"] = origin
 
-    place = _landmark_place(body, allow_lookup=allow_lookup)
-    if place:
-        # 「嘉应大学附近」这类说法：先按地标认城，认出来就不再看字面城市名
-        found.update(place)
+    # An explicitly named base city is enough for the first-use form; a later
+    # attraction may belong to another region and must not silently change that base.
+    # Keep live landmark lookup for requests that do not actually specify a city.
+    explicit=[]
+    for alias,hit in _CITY_ALIAS.items():
+        if len(alias)<2 or not hit[2]:continue
+        match=re.search(r"(?:^|去|到|前往|抵达)\s*"+re.escape(alias)+r"(?:市)?(?=玩|游|旅行|旅游|住|待|往返|市内|[0-9一二三四五六七八九十，,。；;\s]|$)",body)
+        if match:explicit.append((match.start(),-len(alias),hit))
+    if explicit:
+        _,_,hit=min(explicit,key=lambda row:(row[0],row[1]))
+        found["country"],found["province"],found["city"]=hit
     else:
-        hit = _pick_name(body, _CITY_ALIAS)
-        if hit and hit[2]:
-            found["country"], found["province"], found["city"] = hit
+        place = _landmark_place(body, allow_lookup=allow_lookup)
+        if place:
+            # 「嘉应大学附近」等未指定城市的旅行想法仍使用精确地标定位。
+            found.update(place)
         else:
-            prov = _pick_name(body, _PROV_ALIAS)
-            if prov:
-                found["country"], found["province"] = prov
+            hit = _pick_name(body, _CITY_ALIAS)
+            if hit and hit[2]:
+                found["country"], found["province"], found["city"] = hit
+            else:
+                prov = _pick_name(body, _PROV_ALIAS)
+                if prov:
+                    found["country"], found["province"] = prov
 
     intent=natural.transport_intent(raw,found.get("origin"),found.get("city"))
     if intent["mode"]:found["transport_mode"]=intent["mode"]
