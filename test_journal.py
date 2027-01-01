@@ -136,15 +136,25 @@ class PublicationTest(unittest.TestCase):
         r["constraints"]["local_self_drive"]=True
         r["itinerary"]["days"]=[{"day":i,"date":f"2027-01-0{i}","items":[
             {"type":"hotel","name":f"酒店{i}","lng":87-i,"lat":43+i}]} for i in (1,2,3)]
-        pdf=pdf_export._ItineraryPDF("路线测试")
-        pdf.add_page()
-        pdf_export._route_atlas(pdf,journal.overview(r),r)
-        self.assertEqual(pdf.page_no(),2)
-        self.assertTrue(bytes(pdf.output()).startswith(b"%PDF"))
-        for d in r["itinerary"]["days"]:d["items"][0].pop("lng")
+        # Bare numeric coordinates in an unreleased draft are not a verified map.
         pdf=pdf_export._ItineraryPDF("路线测试");pdf.add_page()
         pdf_export._route_atlas(pdf,journal.overview(r),r)
         self.assertEqual(pdf.page_no(),1)
+        r["release_checked"]=True
+        for d in r["itinerary"]["days"]:d["items"][0].update(coordinate_system="GCJ-02",query_city="乌鲁木齐")
+        # Synthetic formal profile isolates rendering/coordinate semantics from
+        # nightly price and other planning checks; it never represents live data.
+        profile={"formal":True,"daily":[{"title":f"第{i}天","drive_km":None,"drive_minutes":None,"drive_partial":False} for i in (1,2,3)],
+                 "drive_km":None,"known_drive_km":None,"drive_minutes":None,"known_drive_minutes":None,"mixed_segments":0}
+        with patch("travel_agent.comparison.profile",return_value=profile):
+            pdf=pdf_export._ItineraryPDF("路线测试");pdf.add_page()
+            pdf_export._route_atlas(pdf,journal.overview(r),r)
+            self.assertEqual(pdf.page_no(),2)
+            self.assertTrue(bytes(pdf.output()).startswith(b"%PDF"))
+            for d in r["itinerary"]["days"]:d["items"][0].pop("lng")
+            pdf=pdf_export._ItineraryPDF("路线测试");pdf.add_page()
+            pdf_export._route_atlas(pdf,journal.overview(r),r)
+            self.assertEqual(pdf.page_no(),1)
 
     def test_guide_drops_stale_model_recap(self):
         r=self.result()

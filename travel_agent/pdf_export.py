@@ -29,7 +29,7 @@ from fpdf.enums import TableBordersLayout
 from fpdf.fonts import FontFace
 from PIL import Image, ImageOps
 
-from . import config, tools, zh_labels, journal, http_clients, place_sources
+from . import config, tools, zh_labels, journal, http_clients, place_sources, road_atlas
 
 _logger = logging.getLogger("travel_agent.detail")
 
@@ -546,76 +546,83 @@ def _day_title(day):
 
 
 def _route_atlas(pdf,v,result):
-    """Geographically scaled overview of actual overnight coordinates.
-    Straight lines are clearly labelled as schematic, not navigation.
-    """
-    import math
-    if not (result.get("constraints") or {}).get("local_self_drive") or not 3<=len(v["days"])<=10:return
-    points=[]
-    for n,day in enumerate(v["days"],1):
-        items=day.get("items") or []
-        item=next((it for it in reversed(items) if it.get("type") in ("hotel","accommodation") or it.get("roadtrip_anchor")),None)
-        if not item:continue
-        try:
-            lng,lat=float(item["lng"]),float(item["lat"])
-            if not (-180<=lng<=180 and -90<=lat<=90):continue
-        except (KeyError,TypeError,ValueError):continue
-        points.append((n,lng,lat,_day_title(day)))
-    if len(points)<3:return
-    pdf.add_page()
-    x=pdf.l_margin;w=pdf.epw
+    """Shared verified overnight/terminal atlas; schematic day order only."""
+    atlas=road_atlas.build(result)
+    if not atlas or len(atlas["nodes"])<2:return
+    pdf.add_page();x=pdf.l_margin;w=pdf.epw
     _kicker(pdf,"01   /   THE ROUTE ATLAS")
-    _text(pdf,"沿途一览",34,INK,14,family="serif")
-    km=sum(_day_metrics([it for it in day.get("items",[]) if not journal.accounting(it)])[1] for day in v["days"])
-    _text(pdf,f"{len(v['days'])} 天 · 规划自驾约 {km:.0f} 公里（按已记录路段）",11,MUTED,5.5)
-    pdf.ln(3)
-    y=pdf.get_y();h=112
-    lowx,highx=min(p[1] for p in points),max(p[1] for p in points)
-    lowy,highy=min(p[2] for p in points),max(p[2] for p in points)
-    lat0=(lowy+highy)/2;cos=max(.2,math.cos(math.radians(lat0)))
-    dx=max(.3,(highx-lowx)*cos);dy=max(.3,highy-lowy)
-    scale=min((w-24)/dx,(h-22)/dy)
-    mx=x+w/2;my=y+h/2
-    def xy(lon,lat):
-        return mx+(lon-(lowx+highx)/2)*cos*scale,my-(lat-lat0)*scale
+    _text(pdf,"沿途一览",32,INK,13,family="serif")
+    km=atlas["drive_km"] if atlas["drive_km"] is not None else atlas["known_drive_km"]
+    km_text=(f"已记录驾车 {km:g} 公里" if km is not None else "无独立驾车里程记录")
+    dt=atlas["drive_minutes"];mixed=atlas["mixed_segments"]
+    time_text=(f"独立驾驶 {dt//60} 小时 {dt%60} 分" if dt is not None else
+               f"{mixed} 段混合接驳未拆驾驶分钟" if mixed else "无完整独立驾驶时长记录")
+    _text(pdf,f"{len(v['days'])} 天 · {km_text} · {time_text}",10,MUTED,5)
+    pdf.ln(2)
+    y=pdf.get_y();h=91
+    def xy(a,b):return x+a/atlas["width"]*w,y+b/atlas["height"]*h
     pdf.set_fill_color(*CREAM);pdf.rect(x,y,w,h,"F")
-    pdf.set_draw_color(*RULE);pdf.set_line_width(.18)
+    pdf.set_draw_color(*RULE);pdf.set_line_width(.15)
     for k in range(1,5):
-        pdf.line(x+k*w/5,y,x+k*w/5,y+h)
-        pdf.line(x,y+k*h/5,x+w,y+k*h/5)
-    coords=[(n,*xy(lon,lat)) for n,lon,lat,_ in points]
-    pdf.set_draw_color(*RUST);pdf.set_line_width(.65);pdf.set_dash_pattern(dash=2,gap=1.5)
-    for (_,a,b),(_,c,d) in zip(coords,coords[1:]):pdf.line(a,b,c,d)
+        pdf.line(x+k*w/5,y,x+k*w/5,y+h);pdf.line(x,y+k*h/5,x+w,y+k*h/5)
+    nodes={p["id"]:p for p in atlas["nodes"]}
+    pdf.set_draw_color(*RUST);pdf.set_line_width(.55);pdf.set_dash_pattern(dash=1.6,gap=1.2)
+    for first,second in atlas["edges"]:
+        a,b=nodes[first],nodes[second];ax,ay=xy(a["x"],a["y"]);bx,by=xy(b["x"],b["y"]);pdf.line(ax,ay,bx,by)
     pdf.set_dash_pattern()
-    marks=[]
-    for n,a,b in coords:
-        near=next((m for m in marks if math.hypot(a-m[0],b-m[1])<8),None)
-        if near:near[2].append(n)
-        else:marks.append([a,b,[n]])
-    for a,b,ns in marks:
-        pdf.set_fill_color(*PAPER);pdf.set_draw_color(*INK);pdf.set_line_width(.5);pdf.ellipse(a-3,b-3,6,6,"DF")
-        label="/".join(f"{n:02d}" for n in ns)
-        pdf.set_font("Times",size=10);pdf.set_text_color(*INK)
-        pdf.set_xy(a+4,b-2.5);pdf.cell(19,5,label)
-        # Place full names in the index below; the map remains free of crowded text.
-    pdf.set_xy(x+4,y+4);_text(pdf,"N  ↑",10,INK,5,x+4,20,family="serif")
-    pdf.set_xy(x+4,y+h-8)
-    _text(pdf,"按实际停靠点坐标绘制 · 连线仅作方位示意，不用于导航",8,MUTED,4,x+4,w-8)
-    pdf.set_y(y+h+5)
-    _kicker(pdf,"8-DAY INDEX" if len(v["days"])==8 else "JOURNEY INDEX")
+    for n in nodes.values():
+        true_x,true_y=xy(n["x"],n["y"]);ax,ay=xy(n["draw_x"],n["draw_y"]);lab=n.get("label")
+        if (true_x,true_y)!=(ax,ay):
+            pdf.set_draw_color(*MUTED);pdf.set_line_width(.2);pdf.line(true_x,true_y,ax,ay)
+            pdf.set_fill_color(*MUTED);pdf.ellipse(true_x-.45,true_y-.45,.9,.9,"F")
+        if lab:
+            lx,ly=xy(lab["lead_x"],lab["lead_y"])
+            pdf.set_draw_color(*MUTED);pdf.set_line_width(.18);pdf.line(ax,ay,lx,ly)
+    def diamond(ax,ay,size):
+        pdf.set_draw_color(*RUST);pdf.set_fill_color(*PAPER);pdf.set_line_width(.5)
+        pdf.polygon([(ax,ay-size),(ax+size,ay),(ax,ay+size),(ax-size,ay)],style="DF")
+    for n in nodes.values():
+        ax,ay=xy(n["draw_x"],n["draw_y"])
+        if n["kind"]=="terminal":diamond(ax,ay,2.15)
+        else:
+            pdf.set_fill_color(*PAPER);pdf.set_draw_color(*INK);pdf.set_line_width(.45);pdf.ellipse(ax-2,ay-2,4,4,"DF")
+            if len(n["days"])>1:pdf.ellipse(ax-1,ay-1,2,2)
+    for n in nodes.values():
+        lab=n.get("label")
+        if lab:
+            ax,ay=xy(lab["x"],lab["y"]);bw,bh=lab["w"]/atlas["width"]*w,lab["h"]/atlas["height"]*h
+            pdf.set_fill_color(*CREAM);pdf.rect(ax,ay,bw,bh,"F")
+            pdf.set_xy(ax+1,ay);pdf.set_font("noto",size=8);pdf.set_text_color(*INK);pdf.cell(bw-2,bh,lab["text"])
+    pdf.set_xy(x+4,y+3);_text(pdf,"N  ↑",9,INK,4,x+4,20,family="serif")
+    pdf.set_y(y+h+3)
+    ly=pdf.get_y()
+    pdf.set_fill_color(*PAPER);pdf.set_draw_color(*INK);pdf.ellipse(x+1,ly+1,3,3,"DF")
+    pdf.set_xy(x+6,ly);pdf.set_font("noto",size=8);pdf.set_text_color(*INK);pdf.cell(30,5,"住宿锚点")
+    pdf.set_draw_color(*INK);pdf.ellipse(x+40,ly+1,3,3);pdf.ellipse(x+40.75,ly+1.75,1.5,1.5)
+    pdf.set_xy(x+45,ly);pdf.cell(29,5,"同店多日")
+    diamond(x+81,ly+2.5,1.7);pdf.set_xy(x+85,ly);pdf.set_font("noto",size=8);pdf.set_text_color(*INK);pdf.cell(30,5,"返程航站区")
+    pdf.set_draw_color(*RUST);pdf.set_line_width(.55);pdf.set_dash_pattern(dash=1.6,gap=1.2);pdf.line(x+121,ly+2.5,x+130,ly+2.5);pdf.set_dash_pattern()
+    pdf.set_xy(x+133,ly);pdf.set_font("noto",size=8);pdf.set_text_color(*INK);pdf.cell(w-133,5,"连续日序（非道路）")
+    pdf.set_y(ly+6)
+    _text(pdf,"已验点位转为 WGS-84 方位示意，近邻符号用细线指回原点；非导航。航站区不是租车柜台。",8,MUTED,4,x,w)
+    if atlas["missing_days"]:_text(pdf,"缺少精确锚点：第 "+"、".join(str(n) for n in atlas["missing_days"])+" 天；不猜测连线。",8,RUST,4,x,w)
+    pdf.ln(1);_kicker(pdf,"JOURNEY INDEX  /  RECORDED ROUTE")
     cw=w/2
     for row in range(0,len(v["days"]),2):
-        y=pdf.get_y()
-        ends=[]
+        ry=pdf.get_y();ends=[]
         for j,day in enumerate(v["days"][row:row+2]):
-            n=row+j+1;cx=x+j*cw
-            pdf.set_xy(cx,y);_text(pdf,f"{n:02d}",17,RUST,8,cx,14,family="serif")
-            pdf.set_xy(cx+15,y)
-            _text(pdf,_day_title(day),12,INK,6,cx+15,cw-18,family="serif")
-            _text(pdf,str(day.get("date",""))[5:],8,MUTED,4,cx+15,cw-18)
+            n=row+j+1;cx=x+j*cw;a=atlas["days"][n-1];anchor=a.get("anchor")
+            pdf.set_xy(cx,ry);_text(pdf,f"{n:02d}",17,RUST,7,cx,14,family="serif")
+            pdf.set_xy(cx+15,ry);_text(pdf,_day_title(day),11,INK,5,cx+15,cw-17,family="serif")
+            _text(pdf,str(day.get("date",""))[5:]+" · "+a["drive_label"],8,MUTED,4,cx+15,cw-17)
+            if anchor:
+                label=("航站区定位" if anchor["kind"]=="terminal" else anchor["region"]+" · 计划住宿定位" if anchor["kind"]=="stay" else anchor["region"]+" · 锚点定位")
+                _text(pdf,label,8,RUST,4,cx+15,cw-17,link=anchor["map_url"])
+            else:_text(pdf,"无精确锚点记录",8,MUTED,4,cx+15,cw-17)
             ends.append(pdf.get_y())
-        pdf.set_y(max(ends)+3)
+        pdf.set_y(max(ends)+2)
     pdf.set_draw_color(*RULE);pdf.line(x,pdf.get_y(),x+w,pdf.get_y())
+
 
 def _day_heading(pdf,day,index,*,paired=False):
     x=pdf.l_margin;y=pdf.get_y()+2;tw=pdf.epw-40

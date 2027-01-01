@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -145,12 +145,14 @@ def present(r, reference=None):
         for mark in (visit or {}).get('stops',[]):
             row=days[mark['day']-1]['items'][mark['index']];row.update(visit_id=mark['id'],done=mark['done'])
     editorial=wind_execution.cover_meta(r,reference) if reference and r.get('release_checked') else None
+    profile=comparison.profile(r)
+    atlas=road_atlas.build(r,profile=profile)
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),source_ref=reference,
                 route_title=journal.route_title(r),cover_title=journal.cover_title(r),edition_id=journal.edition_id(r),date_label=journal.reference_date_label(r),editorial_cover=editorial,
-                comparison=comparison.profile(r),
+                comparison=profile,route_atlas=atlas,
                 formal_budget={'total':overview['total'],'cap':overview['cap'],'pending':overview['pending'],'missing_stays':overview['missing_stays'],'caption':journal.budget_caption(overview)} if r.get('release_checked') else None,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
                 preparation=prep,prep_warning=prep_warning,visit_progress=visit,visit_warning=visit_warning,
