@@ -443,19 +443,29 @@ def apply(itinerary: dict[str, Any], constraints: dict[str, Any], distance_km: f
         return_min=_minutes(inbound["start"])
     arrival = _minutes(outbound["start"]) or 8 * 60
     arrival += int(out_detail["duration_min"])
-    if len(days) == 1:
-        days[0]["items"] = _trim(
-            list(days[0].get("items") or []), arrival + 30, 14 * 60 - 60, 1, 120
-        ) + [outbound, inbound]
+    if constraints.get("max_daily_hours"):
+        # An explicit activity cap must be scheduled against the actual fixed
+        # arrival/return, never by silently trimming required visits or meals.
+        outbound["activity_buffer_after"]=60 if reference else 30
+        inbound["activity_buffer_before"]=120 if reference else 60
+        for day in days:
+            day["items"] = sorted([x for x in day.get("items") or [] if not _is_long_haul(x)],key=_sort_key)
+        days[0]["items"] = [outbound] + days[0]["items"]
+        days[-1]["items"] = days[-1]["items"] + [inbound]
     else:
-        days[0]["items"] = [outbound] + _trim(
-            list(days[0].get("items") or []), arrival + (60 if reference else 30), None, 2, 180
-        )
-        days[-1]["items"] = _trim(
-            list(days[-1].get("items") or []), None, return_min - (120 if reference else 60), 2, 180
-        ) + [inbound]
-    for day in days:
-        day["items"] = sorted(day.get("items") or [], key=_sort_key)
+        if len(days) == 1:
+            days[0]["items"] = _trim(
+                list(days[0].get("items") or []), arrival + 30, 14 * 60 - 60, 1, 120
+            ) + [outbound, inbound]
+        else:
+            days[0]["items"] = [outbound] + _trim(
+                list(days[0].get("items") or []), arrival + (60 if reference else 30), None, 2, 180
+            )
+            days[-1]["items"] = _trim(
+                list(days[-1].get("items") or []), None, return_min - (120 if reference else 60), 2, 180
+            ) + [inbound]
+        for day in days:
+            day["items"] = sorted(day.get("items") or [], key=_sort_key)
 
     sources = {out_detail["source"], in_detail["source"]}
     if sources=={"published_reference"}:

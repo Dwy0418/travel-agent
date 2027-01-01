@@ -1911,6 +1911,8 @@ class TravelAgent:
                 shortened = start - minutes
                 if route_index in cross_day:
                     self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，跨城接驳时间不足")
+                elif travel_constraints.get("max_daily_hours"):
+                    self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，交通时间不足")
                 elif (prev.get("type") == "attraction" and begin is not None and shortened - begin >= 60
                         and not any(prev.get(k) for k in ("locked", "reserved", "needs_booking"))
                         and not validator.required_place(prev, travel_constraints)):
@@ -2511,6 +2513,7 @@ class TravelAgent:
         return self._plan_loop(c, started)
 
     def _plan_loop(self, c: dict[str, Any], started: float) -> dict[str, Any]:
+        from . import active_schedule
         if self.publication and not c.get("edit_day") and "publication_hotel_rates" not in self.state:
             from . import publication_inventory
             restored=publication_inventory.ensure_primary_catalog(self,c)
@@ -2722,7 +2725,7 @@ class TravelAgent:
                             item.update(start=start, end=end, transport="driving", indoor=None)
                         if c.get("slow_pace"):
                             day["items"].append(dict(name="午间休息", type="rest", start="13:00", end="13:45", cost=0))
-            fixed_times = validator.autofix_times(parsed)
+            fixed_times = 0 if c.get("max_daily_hours") else validator.autofix_times(parsed)
             if fixed_times:
                 self._trace(f"代码已平移 {fixed_times} 处时间，不再让模型整份重排", "validation")
             if not c.get("edit_day") and not parsed.get("_publication_clustered"):
@@ -2782,13 +2785,13 @@ class TravelAgent:
             mode_fixed = validator.autofix_route_mode(parsed, router=self._validate_router)
             if mode_fixed:
                 self._trace(f"代码已把 {mode_fixed} 段耗时超过 2 小时的步行/公交改为驾车", "validation")
-            trimmed = validator.autofix_dwell(parsed, c, router=self._validate_router)
+            trimmed = 0 if c.get("max_daily_hours") else validator.autofix_dwell(parsed, c, router=self._validate_router)
             if trimmed:
                 self._trace(
                     f"代码已按单日 8 小时上限压缩 {trimmed} 个景点的游览时长，不再整份重排",
                     "validation",
                 )
-            moved = validator.autofix_hours(parsed)
+            moved = 0 if c.get("max_daily_hours") else validator.autofix_hours(parsed)
             if moved:
                 self._trace(f"代码已把 {moved} 个景点的时间挪进营业时段", "validation")
             # 末站到当晚住宿太远（夜里折返）时，就近换一家检索到的真实酒店
@@ -2811,17 +2814,28 @@ class TravelAgent:
                     "poi_progress",
                     poi_done=_poi_confirmed,
                 )
-            leg_cost, leg_notes = self._leg_transport(parsed)
-            capacity_fixed=recovery.fit_cross_city_capacity(parsed,c)
-            if capacity_fixed:
-                leg_cost,leg_notes=self._leg_transport(parsed)
-                self._trace(f"已按实测跨城接驳和每日8小时上限微调 {capacity_fixed} 处游览停留，保留必去景点","validation")
-            adjusted=recovery.fit_verified_route_gaps(parsed,c)
-            if adjusted:
-                leg_cost,leg_notes=self._leg_transport(parsed)
-                self._trace(f"已依据实测路线平移 {adjusted} 个时段并重新校验接驳","validation")
-            if recovery.ensure_publication_rest(parsed,c):
-                self._trace("已在不占用已核实接驳的空档补充午间休息","validation")
+            if active_schedule.limit_minutes(c):
+                # Resolve source-backed opening windows before moving any actual stop.
+                pricing.apply(parsed, c, self._poi_candidates(), self.state.setdefault("price_cache", {}))
+            leg_cost, leg_notes = self._leg_transport(parsed)
+            if active_schedule.limit_minutes(c):
+                repaired=active_schedule.repair(parsed,c)
+                self.state["route_issues"]=active_schedule.remove_resolved_route_issues(
+                    self.state.get("route_issues") or [],repaired["solved"])
+                self.state["route_issues"].extend(repaired["issues"])
+                if repaired["changed"]:
+                    self._trace(f"已按用户单日活动上限、营业与实测接驳重排 {repaired['changed']} 处时段，保留必去地点、午休和入住","validation")
+            else:
+                capacity_fixed=recovery.fit_cross_city_capacity(parsed,c)
+                if capacity_fixed:
+                    leg_cost,leg_notes=self._leg_transport(parsed)
+                    self._trace(f"已按实测跨城接驳和每日8小时上限微调 {capacity_fixed} 处游览停留，保留必去景点","validation")
+                adjusted=recovery.fit_verified_route_gaps(parsed,c)
+                if adjusted:
+                    leg_cost,leg_notes=self._leg_transport(parsed)
+                    self._trace(f"已依据实测路线平移 {adjusted} 个时段并重新校验接驳","validation")
+                if recovery.ensure_publication_rest(parsed,c):
+                    self._trace("已在不占用已核实接驳的空档补充午间休息","validation")
             # 即使最终因校验未通过而停在 max_iterations，也要把最后一稿的估算车费落回明细，
             # 否则模型漏写 transport 条目时 transport 桶会一直是 0。
             self.state["leg_transport"] = (leg_cost, leg_notes)
@@ -2831,7 +2845,8 @@ class TravelAgent:
                 transport_added = _ensure_transport_items(parsed, self.state.get("leg_by_day") or {})
                 if transport_added:
                     self._trace(f"已整理 {transport_added} 天的交通条目", "validation")
-            pricing.apply(parsed, c, self._poi_candidates(), self.state.setdefault("price_cache", {}))
+            if not active_schedule.limit_minutes(c):
+                pricing.apply(parsed, c, self._poi_candidates(), self.state.setdefault("price_cache", {}))
             extra_fare = validator.autofix_transport(parsed)
             if extra_fare:
                 self._trace(f"代码已为 {extra_fare} 天补上估算车费（当天有付费出行但路线没报价）", "validation")
@@ -2975,7 +2990,14 @@ class TravelAgent:
                 for x in d.get("items", []):
                     x.pop("route", None)
                     x.pop("route_minutes", None)
-            final_leg_cost,final_leg_notes=self._leg_transport(itinerary)
+            final_leg_cost,final_leg_notes=self._leg_transport(itinerary)
+            if active_schedule.limit_minutes(c):
+                final_repair=active_schedule.repair(itinerary,c)
+                self.state["route_issues"]=active_schedule.remove_resolved_route_issues(
+                    self.state.get("route_issues") or [],final_repair["solved"])
+                self.state["route_issues"].extend(final_repair["issues"])
+                if final_repair["changed"]:
+                    self._trace(f"已按实际去返程时刻重新安排 {final_repair['changed']} 处活动，保留地点及固定交通","validation")
             if self.publication:
                 self.state["leg_transport"]=(final_leg_cost,final_leg_notes)
                 _ensure_transport_items(itinerary,self.state.get("leg_by_day") or {})

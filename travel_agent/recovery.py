@@ -276,7 +276,9 @@ def canonical_required_sights(plan,c,candidates):
         for day in plan.get("days") or []:
             for it in day.get("items") or []:
                 old=str(it.get("name") or "")
-                if (it.get("type")=="attraction" and old!=parent["name"] and old.startswith(name) and any(x in old for x in ("-","—","·")) and old not in c.get("request","") and not it.get("locked") and not it.get("reserved")):
+                if (it.get("type")=="attraction" and old!=parent["name"] and old.startswith(name)
+                        and (any(x in old for x in ("-","—","·")) or any(x in old[len(name):] for x in ("取票处","售票处","停车场","出入口","卫生间","暂停营业")))
+                        and old not in c.get("request","") and not it.get("locked") and not it.get("reserved")):
                     it.update(name=parent["name"],lng=parent["lng"],lat=parent["lat"],query_city=parent.get("query_city"),address=parent.get("address") or "",open_time=parent.get("open_time") or "")
                     changed+=1
     return changed

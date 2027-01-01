@@ -14,7 +14,7 @@ class Conflict(ValueError):
 
 
 def fixed(item):
-    return bool(item.get("long_haul") or item.get("locked"))
+    return bool(item.get("long_haul") or item.get("locked") or item.get("reserved"))
 
 
 def accounting(item):
@@ -56,7 +56,10 @@ def check_day(day, constraints):
             problems.append(f"「{name}」超出已知营业时段")
         elif not windows:
             unknown.append(name)
-    return problems, unknown
+    if constraints.get("max_daily_hours"):
+        from . import active_schedule
+        problems.extend(active_schedule.audit_day(day,constraints,int(day.get("day") or 1)-1))
+    return list(dict.fromkeys(problems)), unknown
 
 
 def delay(result, day_no, index, minutes):
