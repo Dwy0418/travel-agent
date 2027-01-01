@@ -381,12 +381,24 @@ function trip(){
  <section class="agenda"><div class="bar between">${b(choices.length>1?'compare':'mine',icon('back')+(choices.length>1?'方案对比':'我的行程'),'inline')}<div class="row">${ib('save','save','存到我的行程')}${ib('export','print','导出与分享')}</div></div>
  <div class="days">${plan.days.map((z,i)=>b('day:'+i,safe(short(z.date)),day===i?'on':'')).join('')}</div>
  <div class="summary">${plan.route_title?'<p class="route-edition">'+safe(plan.route_title)+'</p>':''}<span class="reading-day">DAY ${pad(day+1)} / 第 ${day+1} 天</span><h1>${safe(d.title||plan.city)}</h1>
- <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${scheduled.length} 项安排 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${plan.edition_id?'<small class="edition-chip">'+safe(plan.edition_id)+'</small>':''} ${b('prep','查看行前总览 →','red')} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
+ <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${scheduled.length} 项安排 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${plan.edition_id?'<small class="edition-chip">'+safe(plan.edition_id)+'</small>':''} ${b('prep','查看行前总览 →','red')} ${!sample&&plan.release_checked?b('weather','刷新当天预报','red'):''} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
  ${plan.demo?journalPhoto(d):''}<div class="stops">${items().map((it,i)=>accountingOnly(it)?'':b('stop:'+i,`<time>${safe(it.start||'—')}</time><span class="dot"><i>${it.done?icon('check',14):''}</i></span>${imageOf(it)}<span class="legend"><b>${safe(it.name)} ${isFixed(it)?icon('lock',14):''}</b><small>${it.done?'已完成':i===active?'查看详情 ↗':safe(kinds[it.type]||'行程')}</small></span>`,'stop '+(i===active?'active ':'')+(it.done?'done ':'')+(!it.journal_photo&&(it.photo_checked||!(it.photos||[]).length)&&(!sample||it.art==null)?'no-place-photo':''))).join('')}</div>
  <div class="bottom">${doneAll?'':b('adjust',icon('clock')+'调整时间','inline')}${x&&!isFixed(x)?b('swap',icon('swap')+'换一站','inline'):''}${past?ib('undo','undo','撤销上次修改'):''}</div></section>
  <aside class="next">${navbox}<div class="tools">${b('trip',icon('clock',27)+'行程','mobile')}${[['hotel','hotel','住宿'],['food','food','餐食'],['cost','cost','费用'],['prep','book','准备']].filter(([a])=>a!=='hotel'||plan.days.length>1).map(([a,ic,label])=>b(a,icon(ic,27)+label)).join('')}</div></aside></section>`);
  const tabs=$('.days');if(tabs.querySelector('.on'))tabs.scrollLeft=Math.max(0,tabs.querySelector('.on').offsetLeft-tabs.offsetLeft-tabs.clientWidth/2+38)
  fillPhotos()
+}
+async function refreshWeather(){
+ const p=plan,d=day,ref=p.source_ref;
+ if(!live||!ref||p.localEdited||!p.release_checked){modal('需要正式原件','<p>只有本机已验行程才能按实际地点和日期查询预报，不使用城市中心或今日天气替代。</p>'+b('close','保留原手册','cta wide'));return}
+ modal('第 '+(d+1)+' 天 · 当地预报','<p>按本日实际已验地点查询日预报，不读取当前位置、不自动调整路线、不代表预警、路况或预约。</p><div id="weatherReport" aria-live="polite"><p>正在读取实际地点预报…</p></div>');
+ const target=$('#weatherReport');
+ try{const q=await api('weather_refresh',{reference:ref,day:d+1});if(!target.isConnected||plan!==p||day!==d)return;target.innerHTML=`<div class="kicker">${safe(q.source)} / ${safe(q.date)}</div><p class="small">本次检查时刻 ${safe(q.queried_at_utc)} UTC · 非气象预警发布时间</p><p class="small">${safe(q.note)}</p>${q.points.length?q.points.map(weatherPoint).join(''):'<div class="hint">当天没有可用的已验代表地点，不猜测天气。</div>'}${q.unqueried.length?'<details><summary>未查询地点及原因</summary>'+q.unqueried.map(x=>'<p class="small">'+safe(x.name)+' · '+safe(x.reason)+'</p>').join('')+'</details>':''}<p>${external(q.source_url,'日预报来源与口径')}</p><p class="small">如需调整，返回当天行程使用「调整时间」或已验证「换一站」。随风不会自动改变路线、订单或价格。</p>`;}
+ catch(err){if(target.isConnected)target.innerHTML='<div class="hint">'+safe(err.message)+'</div><p class="small">原计划未修改。</p>'}
+}
+function weatherPoint(x){
+ const temp=x.min_temp!=null&&x.max_temp!=null?x.min_temp+' 至 '+x.max_temp+' °C':x.min_temp!=null?'最低 '+x.min_temp+' °C':x.max_temp!=null?'最高 '+x.max_temp+' °C':'未提供';
+ return `<article class="weather-point"><h3>${safe(x.name)}</h3><small>${safe(x.region)} · ${safe(x.timezone)} · WGS-84 ${safe(Number(x.lng).toFixed(5))}, ${safe(Number(x.lat).toFixed(5))}</small>${x.covered.length>1?'<small>同片区参考 · '+safe(x.covered.join('、'))+'</small>':''}<small>当地请求时刻 ${safe(x.query_time||'未请求')} · 可请求至 ${safe(x.horizon_end||'未知')}</small>${x.status==='forecast'?`<div class="weather-data"><div><small>${safe(x.phenomenon||'天气现象未提供')}</small><strong>${safe(temp)}</strong></div><div><small>全天降水概率最大值</small><strong>${x.precip_probability_max==null?'未提供':safe(x.precip_probability_max+'%')}</strong></div></div><small>来源返回 ${safe(x.returned_start||'')} – ${safe(x.returned_end||'')}</small>`:''}<p class="${x.status==='forecast'?'small':'hint'}">${safe(x.message)}</p>${(x.suggestions||[]).map(t=>'<p class="small">随身准备 · '+safe(t)+'</p>').join('')}${external(x.official_warning_url,'查看中央气象台官方预警（需联网）')}</article>`;
 }
 function isFixed(x){return x.locked||x.reserved||x.long_haul||x.gateway_action||x.roadtrip_anchor||['transport','hotel','accommodation'].includes(x.type)}
 function priceText(x){let [label,v]=price(x);return (v!=null&&v>0?money(v)+' · ':'')+label}
@@ -749,6 +761,7 @@ async function act(token){
  case 'undo':if(past){plan=past;past=null;day=Math.min(day,plan.days.length-1);active=firstStop();updateCurrent('已撤销上次修改，保留原版本')}break;
  case 'hotel':hotel();break;
  case 'food':food();break;
+ case 'weather':await refreshWeather();break;
  case 'prep':await prep();break;
  case 'jump':{const [di,ni]=val.split(',').map(Number);prepJump(di,ni);break}
  case 'copyPrep':await copyPrep();break;

@@ -255,7 +255,7 @@ def _at(seq: Any, idx: int) -> Any:
     return seq[idx] if isinstance(seq, list) and idx < len(seq) else None
 
 
-def get_weather(lng: float, lat: float, days: int = 3) -> dict[str, Any]:
+def get_weather(lng: float, lat: float, days: int = 3, *, timezone_name: str = "auto") -> dict[str, Any]:
     """查坐标未来 N 天日预报。查不到就说查不到：未知天气一律 unknown，不许当晴天。
 
     单行字段含义：rain_prob / weathercode 缺失为 None；is_rainy、is_outdoor_ok 三态
@@ -270,7 +270,7 @@ def get_weather(lng: float, lat: float, days: int = 3) -> dict[str, Any]:
                 "longitude": lng,
                 "daily": "temperature_2m_max,temperature_2m_min,"
                 "precipitation_probability_max,weathercode",
-                "timezone": "auto",
+                "timezone": timezone_name,
                 "forecast_days": days,
             },
             timeout=config.WEATHER_TIMEOUT,
@@ -309,6 +309,7 @@ def get_weather(lng: float, lat: float, days: int = 3) -> dict[str, Any]:
             "status": "ok",
             "days": result,
             "timezone": data.get("timezone", "Asia/Shanghai"),
+            "timezone_reported": bool(data.get("timezone")),
         }
     except Exception as exc:  # noqa: BLE001
         return {

@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -206,6 +206,9 @@ def handle(op,p):
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
         context['request']=str(p.get('idea') or '')[:500]
         return {'report':accessibility_evidence.checklist(context)}
+    if op=='weather_refresh':
+        try:return weather_refresh.refresh(wind_execution.source(p.get('reference')),p.get('day'))
+        except (weather_refresh.WeatherIssue,revisions.Conflict) as exc:return {'error':str(exc)}
     if op in ('ledger_read','ledger_add','ledger_delete'):
         try:
             result=wind_execution.source(p.get('reference'))

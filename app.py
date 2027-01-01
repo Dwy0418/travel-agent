@@ -7351,6 +7351,8 @@ def render_today(result):
         if state.get("note"):
             st.caption(state["note"])
         execution_ui.render(result, day_no, picked, _commit_revision, _undo_one)
+        from travel_agent import weather_refresh_ui
+        weather_refresh_ui.render(result,day_no)
         snapshot = deepcopy(result)
         st.download_button("下载离线随身手册（.html）", data=lambda: nowmod.carry_on_html(snapshot, strict=not (snapshot.get("example") or snapshot.get("draft")),today=stamp.date()).encode("utf-8"),
                                file_name=f"{c.get('city') or '行程'}-随身版.html", mime="text/html",
