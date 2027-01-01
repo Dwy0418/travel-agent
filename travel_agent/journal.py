@@ -218,25 +218,47 @@ def reference_date_label(result):
     return "参考出发日期" if ((result.get("itinerary") or {}).get("long_haul") or {}).get("future_reference") else "计划出发日期"
 
 
-def cover_html(result, *, featured=None, embedded=None):
+def cover_title(result):
+    c=result.get("constraints") or {}
+    return "北疆" if c.get("local_self_drive") and "北疆" in str(c.get("request") or "") else overview(result)["city"].removesuffix("市")
+
+
+def editorial_mark_uri(*,vector=False):
+    """Original source mark; pre-rendered by Inkscape, no runtime dependency."""
+    from pathlib import Path
+    from base64 import b64encode
+    name="editorial-seal.svg" if vector else "editorial-seal.png"
+    mime="image/svg+xml" if vector else "image/png"
+    path=Path(__file__).with_name("assets")/name
+    return "data:"+mime+";base64,"+b64encode(path.read_bytes()).decode("ascii") if path.is_file() else ""
+
+
+def cover_html(result, *, featured=None, embedded=None, editorial=None):
     v=overview(result)
     cover_weather=weather(v["days"][0]) if v["days"] else ""
     if result.get("release_checked") and cover_weather=="天气待核实": cover_weather="临行看预报"
     photo=featured if embedded is not None else None
-    meta=" · ".join([reference_date_label(result)+" "+v["start"],f'{v["count"]} 天 / {v["people"]} 人',v["pace"]])
+    cover_art=""
+    if editorial and embedded and embedded.startswith("data:image/jpeg;base64,"):
+        caption,source=editorial
+        cover_art=('<figure class="journal-editorial"><img loading="lazy" referrerpolicy="no-referrer" alt="'+escape(caption,quote=True)+'" src="'+escape(embedded,quote=True)+'"><figcaption>'+escape(caption)+' · <a href="'+escape(source,quote=True)+'" rel="noreferrer noopener" target="_blank">原图与许可</a></figcaption></figure>')
+    elif photo:cover_art=hero_html(photo,src=embedded)
+
+    meta=" · ".join('<span class="journal-meta-part">'+escape(part)+'</span>' for part in [reference_date_label(result)+" "+v["start"],f'{v["count"]} 天 / {v["people"]} 人',v["pace"]])
     route=escape(v["origin"]+" → "+v["city"]) if v["origin"] else escape(v["city"])
-    title="北疆" if (result.get("constraints") or {}).get("local_self_drive") and "北疆" in str((result.get("constraints") or {}).get("request") or "") else v["city"].removesuffix("市")
+    title=cover_title(result)
     signature=route_title(result)
     if signature:route+= "<br>"+escape(signature+" · "+edition_id(result))
+    elif result.get("release_checked"):route+="<br>"+escape(edition_id(result))
     return f"""<div class="journal"><article class="journal-cover"><div class="journal-cover-copy">
-      <div class="journal-kicker">SUIFENG / PRIVATE TRAVEL JOURNAL</div><div class="journal-title">{escape(title)}</div>
-      <div class="journal-sub">你的私人旅行杂志 · {escape(meta)}</div><div class="journal-summary">{route}</div>
+      <div class="journal-kicker journal-masthead"><img class="journal-edition-mark" src="{editorial_mark_uri(vector=True)}" alt="随风版记"> SUIFENG / PRIVATE TRAVEL JOURNAL</div><div class="journal-title">{escape(title)}</div>
+      <div class="journal-sub">你的私人旅行杂志 · {meta}</div><div class="journal-summary">{route}</div>
       <span class="journal-status">{escape(v["status"])}</span>
       <div class="journal-metrics"><div><span class="journal-label">目的地</span><span class="journal-value">{escape(title)}</span></div>
       <div><span class="journal-label">天气</span><span class="journal-value">{escape(cover_weather)}</span></div>
       <div><span class="journal-label">已计价小计</span><span class="journal-value">{money(v["total"])}</span></div></div>
       <div class="journal-summary">{escape(budget_caption(v))}</div>
-      </div>{hero_html(photo,src=embedded) if photo else ""}</article></div>"""
+      </div>{cover_art}</article></div>"""
 
 def chapter_html(day, *, featured=None, embedded=None, extra=None, place_images=None, published=False):
     n=int(day.get("day") or 1)

@@ -243,8 +243,9 @@ def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos:
         return "data:image/jpeg;base64,"+b64encode(p[1]).decode("ascii") if p else ""
     def feature(p):
         return (p[0],"") if p else None
-    cover=None
-    parts=[journal.cover_html(result,featured=feature(cover),embedded=embedded(cover))]
+    from . import pdf_export
+    cover=pdf_export.editorial_feature(result) if strict and include_photos else None
+    parts=[journal.cover_html(result,editorial=(cover[0],cover[2]) if cover else None,embedded=embedded(cover))]
     has_stay=v["count"]>1 or any(True for _ in journal.stays(v["days"]))
     day_links="".join(f'<a href="#travel-day-{int(day.get("day") or i+1)}">第 {int(day.get("day") or i+1)} 天</a>' for i,day in enumerate(v["days"]))
     parts.append('<nav class="mag-nav">'+day_links+'<a href="#preparation">行前准备</a>'+('<a href="#stays">住宿</a>' if has_stay else '')+'<a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')

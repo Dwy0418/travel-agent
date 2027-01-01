@@ -22,3 +22,5 @@
 地图URI依据 [高德单点标注](https://lbs.amap.com/api/uri-api/guide/mobile-web/point)、[高德路径规划](https://lbs.amap.com/api/uri-api/guide/travel/route) 与 [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started)。天气参考 [Open-Meteo Forecast API](https://open-meteo.com/en/docs)。外部地图/票务/预警链接仅在用户主动打开时使用相应服务。
 
 正式时间轴可自行标记完成或撤销，与 Streamlit 本机同步，原件及分享默认不附私人进度。重排/换站会重新阻止已完成事项被改动，修订只继承未变事项。
+
+正式封面与 PDF 共用独立已验实景照片及版记；无独立可用照片时用路线、版号和日期的文字封面，时间轴仍展示真实站点图片，不重复首站。不需安装设计工具即可运行。

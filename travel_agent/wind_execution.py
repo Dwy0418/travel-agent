@@ -184,6 +184,27 @@ def remove_saved(reference,*,confirm=False):
     return {'removed':True,'history_removed':False}
 
 _photo_indexes={}
+_editorial_covers={}
+
+
+def cover_meta(result,reference):
+    """Only cached, verified, independent route photograph; no browser URLs trusted."""
+    from . import pdf_export
+    key=(str(reference.get("id") or ""),str(reference.get("fingerprint") or ""))
+    now=time.monotonic()
+    with _guard:
+        memo=_editorial_covers.get(key)
+        if memo and memo[0]>now:cover=memo[1]
+        else:
+            cover=pdf_export.editorial_feature(result)
+            for k,(deadline,_) in list(_editorial_covers.items()):
+                if deadline<now:_editorial_covers.pop(k,None)
+            while len(_editorial_covers)>=8:_editorial_covers.pop(next(iter(_editorial_covers)))
+            _editorial_covers[key]=(now+120,cover)
+    if not cover:return None
+    from urllib.parse import quote
+    return {"caption":cover[0],"source":cover[2],"url":"/api/photo?reference="+quote(key[0])+"&fingerprint="+quote(key[1])+"&day=0&index=-1"}
+
 
 
 def photo(reference,day_no,index):
@@ -193,6 +214,13 @@ def photo(reference,day_no,index):
     The short bounded memo holds only validated photo pointers, not a mutable plan.
     """
     from . import pdf_export
+    if int(day_no)==0 and int(index)==-1:
+        result=source(reference)
+        if not cover_meta(result,reference):return None
+        key=(str(reference.get("id")),str(reference.get("fingerprint")))
+        with _guard:
+            cover=(_editorial_covers.get(key) or (0,None))[1]
+        return cover[1] if cover else None
     ref=(str((reference or {}).get('id') or ''),str((reference or {}).get('fingerprint') or ''))
     now=time.monotonic()
     with _guard:

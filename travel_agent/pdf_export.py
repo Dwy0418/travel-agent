@@ -424,13 +424,14 @@ def _day_intro(pdf,day,hero,items,height):
 
 
 
-def _edition_header(pdf,v):
+def _edition_header(pdf,v,result):
     """A compact editorial opening, with no reserved empty photo frame."""
     x=pdf.l_margin;w=pdf.epw
     pdf.set_xy(x,12)
-    _text(pdf,"随风",16,INK,7,x,50,family="serif")
+    pdf.image(str(ASSET_DIR/"editorial-seal.png"),x=x,y=11,w=9,h=9)
+    _text(pdf,"随风",16,INK,7,x+11,40,family="serif")
     pdf.set_xy(x+w*.43,13);pdf.set_font("Times",size=8);pdf.set_text_color(*RUST)
-    pdf.cell(w*.57,5,"PRIVATE TRAVEL SERIES  /  FIELD EDITION",align="R")
+    pdf.cell(w*.57,5,"FIELD EDITION  /  "+journal.edition_id(result),align="R")
     pdf.set_draw_color(*INK);pdf.set_line_width(.35);pdf.line(x,23,x+w,23)
     pdf.set_xy(x,27)
     city=v["city"].removesuffix("市")
@@ -461,14 +462,15 @@ def _cover(pdf,result,v,feature):
     """Destination-specific book jacket: image, editorial masthead, quiet colophon."""
     pdf.add_page(); x=pdf.l_margin;w=pdf.epw
     pdf.set_xy(x,13)
-    _text(pdf,"随风",19,INK,9,x,60,family="serif")
+    pdf.image(str(ASSET_DIR/"editorial-seal.png"),x=x,y=12,w=10,h=10)
+    _text(pdf,"随风",19,INK,9,x+13,47,family="serif")
     pdf.set_xy(x+w*.54,14);pdf.set_font("Times",size=10);pdf.set_text_color(*RUST)
     pdf.set_char_spacing(.8);pdf.cell(w*.46,6,"PRIVATE TRAVEL SERIES",align="R");pdf.set_char_spacing(0)
     pdf.set_draw_color(*INK);pdf.set_line_width(.45);pdf.line(x,27,x+w,27)
     pdf.set_xy(x,34)
     c=result.get("constraints") or {}
     north=bool(c.get("local_self_drive") and "北疆" in c.get("request",""))
-    city="北疆" if north else v["city"].removesuffix("市")
+    city=journal.cover_title(result)
     size=64 if len(city)<=3 else 44
     pdf.set_font("serif",size=size)
     while size>24 and pdf.get_string_width(city)>w-3:
@@ -971,6 +973,36 @@ def _photo_signature(data):
         px=list(small.getdata())
     return sum((px[y*9+x]>px[y*9+x+1])<<(y*8+x) for y in range(8) for x in range(8))
 
+def editorial_feature(result, *, photos=None):
+    """Same independently licensed cover across surfaces, never a venue duplicate.
+
+    On interactive surfaces inspect existing verified images only. Missing cache
+    or uncertain identity means typography, not an extra remote image request.
+    The PDF supplies its already-validated images to the same deduplication gate.
+    """
+    cover=place_sources.editorial_cover(result)
+    if not cover:return None
+    caption,data,source=cover
+    if not source.startswith("https://commons.wikimedia.org/wiki/") or "CC BY" not in caption:return None
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            if max(im.size)<900 or min(im.size)<360:return None
+            im.verify()
+        sig=_photo_signature(data)
+        if photos is None:
+            photos={}
+            for n,i,item in photo_locations((result.get("itinerary") or {}).get("days") or []):
+                url=journal.image_url(item.get("journal_photo"))
+                if item.get("photo_checked") is not True or not url:return None
+                if source==item.get("photo_source"):return None
+                raw=_fetch_photo(url) if url.startswith("data:image/jpeg;base64,") else (_PHOTO_CACHE.get(url) or _read_cached_photo(url))
+                if not raw:return None
+                photos[n,i]=(item.get("name"),raw)
+        if any((sig^_photo_signature(row[1])).bit_count()<=5 for row in photos.values()):return None
+    except (OSError,ValueError,TypeError):return None
+    return cover
+
+
 def _find_photo_candidates(item, city):
     urls=list(dict.fromkeys(journal.image_url(u) for u in item.get("photos") or [] if journal.image_url(u)))
     name=item.get("name")
@@ -1085,18 +1117,15 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
     if strict and missing:
         raise journal.ReleaseError("图片清晰度或完整性未通过："+ "、".join(missing))
     pdf=_ItineraryPDF(v["city"]+" · 私人旅行杂志")
-    cover=place_sources.editorial_cover(result)
-    feature=None
-    if cover:
-        sig=_photo_signature(cover[1])
-        if not any((sig^_photo_signature(row[1])).bit_count()<=5 for row in photos.values()):feature=cover[:2]
+    cover=editorial_feature(result,photos=photos)
+    feature=cover[:2] if cover else None
     photos={key:(name,_press_photo(data)) for key,(name,data) in photos.items()}
     if feature:feature=(feature[0],_press_photo(feature[1]))
     short=1<=v["count"]<=2
     inline=short and not feature
     if inline:
         pdf.add_page()
-        _edition_header(pdf,v)
+        _edition_header(pdf,v,result)
     else:
         _cover(pdf,result,v,feature)
     _route_atlas(pdf,v,result)

@@ -65,6 +65,7 @@ def build():
             line=next(line for line in SITE.read_text('utf-8').splitlines() if line.startswith((prefix,old_prefix)))
             assets.append(prefix+line.split('base64,',1)[1])
     content=(HERE/'index.html').read_text('utf-8-sig')
+    assets.append(':root{--editorial-mark:url('+journal.editorial_mark_uri(vector=True)+')}')
     content=content.replace('/*STYLES*/',(HERE/'wind.css').read_text('utf-8-sig')+'\n'+ '\n'.join(assets))
     data=json.dumps(catalog(),ensure_ascii=False).replace('<',r'\u003c')
     content=content.replace('/*SCRIPT*/','const routes='+data+';\nconst preferenceRates='+json.dumps(profile.SUGGESTED_PER_PERSON_DAY,ensure_ascii=False)+';\n'+(HERE/'wind.js').read_text('utf-8-sig')+'\n'+(HERE/'wind-prep.js').read_text('utf-8-sig'))
@@ -143,11 +144,12 @@ def present(r, reference=None):
             for x in d['items']:x.pop('done',None)
         for mark in (visit or {}).get('stops',[]):
             row=days[mark['day']-1]['items'][mark['index']];row.update(visit_id=mark['id'],done=mark['done'])
+    editorial=wind_execution.cover_meta(r,reference) if reference and r.get('release_checked') else None
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),source_ref=reference,
-                route_title=journal.route_title(r),edition_id=journal.edition_id(r),date_label=journal.reference_date_label(r),
+                route_title=journal.route_title(r),cover_title=journal.cover_title(r),edition_id=journal.edition_id(r),date_label=journal.reference_date_label(r),editorial_cover=editorial,
                 comparison=comparison.profile(r),
                 formal_budget={'total':overview['total'],'cap':overview['cap'],'pending':overview['pending'],'missing_stays':overview['missing_stays'],'caption':journal.budget_caption(overview)} if r.get('release_checked') else None,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),

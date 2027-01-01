@@ -28,6 +28,9 @@ def source_digest(root,wind_dir=None):
     for p in sorted((root/'travel_agent').glob('*.py')):files['travel_agent/'+p.name]=p
     for p in sorted(wind_dir.iterdir()):
         if p.is_file() and (p.suffix in ('.py','.js','.css') or p.name=='index.html'):files['wind/'+p.name]=p
+    for name in ('editorial-seal.svg','editorial-seal.png','journal.css'):
+        p=root/'travel_agent'/'assets'/name
+        if p.is_file():files['travel_agent/assets/'+name]=p
     if not files:raise RuntimeMismatch('没有找到正式源码文件。')
     h=sha256()
     for label,p in sorted(files.items()):

@@ -10373,7 +10373,11 @@ def _weather_desc(note: str) -> str:
 def render_dashboard(result: dict[str, Any], itinerary: dict[str, Any], days: list[dict[str, Any]]) -> None:
     """Magazine cover: a destination photograph, editorial title and honest trip status."""
     st.html(Path(__file__).parent / "travel_agent" / "assets" / "journal.css")
-    st.markdown(journal.cover_html(result),unsafe_allow_html=True)
+    cover=pdf_export.editorial_feature(result) if result.get("release_checked") else None
+    if cover:
+        from base64 import b64encode
+        st.markdown(journal.cover_html(result,editorial=(cover[0],cover[2]),embedded="data:image/jpeg;base64,"+b64encode(cover[1]).decode("ascii")),unsafe_allow_html=True)
+    else:st.markdown(journal.cover_html(result),unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
