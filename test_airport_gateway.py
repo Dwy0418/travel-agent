@@ -125,3 +125,11 @@ class AirportGateway(TestCase):
         self.assertEqual(got["next"]["long_haul"],"inbound")
         self.assertIsNone(got["leave"])
         self.assertNotIn("long_haul",now.stops_of(p["days"][-1])[-1][1])
+
+    def test_gateway_official_source_links_survive_pdf_timeline(self):
+        plan,c=fixture();out=g.install(plan,c,measure,evidence())
+        rows={i["gateway_action"]:i for d in out["days"] for i in d["items"] if i.get("gateway_action")}
+        seen=set()
+        self.assertEqual(pdf_export._item_links(rows["arrival_luggage"],seen),[("航站区指南",evidence()["terminal_url"])])
+        self.assertEqual(pdf_export._item_links(rows["pickup"],seen),[])
+        self.assertEqual(pdf_export._item_links(rows["checkin"],seen),[("乘机须知",evidence()["checkin_url"])])
