@@ -157,6 +157,8 @@ def item_notes(item, *, include_price=True, include_hotel_quality=False):
         elif route.get("self_drive") and route.get("distance_m"):
             note.append(f"自驾约 {float(route['distance_m'])/1000:.0f} 公里")
         if route.get("summary"):note.append(text(route["summary"]))
+        if route.get("mode")=="transit" and (meters:=number(route.get("walking_distance_m"))) is not None and meters>=0:
+            note.append(f"公交接驳步行约 {meters:.0f} 米")
     if item.get("address"): note.append(text(item["address"]))
     if item.get("official_address") and image_url(item.get("official_location_url")) and (not item.get("address") or text(item.get("address")) not in text(item["official_address"])):
         note.append("机构公开地址 "+text(item["official_address"])+("（与地图门牌不同）" if item.get("address") else "（地图门牌未列）"))

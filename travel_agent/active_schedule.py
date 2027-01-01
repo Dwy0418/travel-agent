@@ -306,8 +306,10 @@ def audit_day(day,c,index=0,total=None):
     cap=limit_minutes(c)
     rest=ceil(number(c.get("min_rest_minutes")))
     walk=number(c.get("max_walk_km"))
+    from . import walk_evidence
+    mode_faults=walk_evidence.mode_issues(day,c)
     if not cap and not rest and walk<=0:
-        return []
+        return mode_faults
     if total is None:
         total=int(c.get("days") or 1)
     items=day.get("items") or []
@@ -319,7 +321,7 @@ def audit_day(day,c,index=0,total=None):
             a,b=v.parse_hm(it.get("start")),v.parse_hm(it.get("end"))
             if a is not None and b is not None and min(b,870)-max(a,690)>=rest:
                 valid_rest=id(it);break
-    faults=[]
+    faults=list(mode_faults)
     if rest and not valid_rest and any(x.get("type") in ACTIVE for x in items):
         faults.append(f"未留出 {rest} 分钟独立午间休息")
     if cap or rest:
@@ -347,8 +349,10 @@ def audit_day(day,c,index=0,total=None):
                 if distance<=0:
                     faults.append("点间步行距离尚未核实")
                 used+=max(0,distance)/1000
-            elif route.get("mode")=="transit" and route.get("walking_distance_m") is not None:
-                used+=max(0,number(route.get("walking_distance_m")))/1000
+            elif route.get("mode")=="transit":
+                distance=walk_evidence.meters(route)
+                if distance is None and c.get("_walk_evidence_v2"):faults.append(f"「{it.get('name','')}」公交接驳缺少实际步行距离，无法确认上限")
+                elif distance is not None:used+=distance/1000
         if used>walk+1e-6:
             faults.append(f"园内与点间步行合计 {used:.1f} 公里超过 {walk:g} 公里")
     return list(dict.fromkeys(faults))

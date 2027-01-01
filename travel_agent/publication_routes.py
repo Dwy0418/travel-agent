@@ -1,7 +1,6 @@
 """Compare actual map route options for time and group fare; never invent a distance or cost."""
-from . import tools,validator
+from . import tools,validator,walk_evidence
 import math
-import re
 
 
 def option_mode(pair,route,prefer_fast=False):
@@ -54,9 +53,7 @@ def repair_walking_budget(pairs,routes,plan,constraints,lookup,skip=()):
         except (ValueError,TypeError):
             return None
     cap=number(constraints.get("max_walk_km"))
-    text=str(constraints.get("request") or "")
-    no_car=bool(re.search(r"不打车|不要打车|禁止打车|不坐出租|不乘出租|不用出租|不坐车|不乘车|不坐网约车|"
-                          r"全程步行|只步行|仅步行|只走路|全程公交|只坐公交|只乘公交|只坐地铁|仅公交|仅地铁",text))
+    no_car=walk_evidence.car_forbidden(constraints)
     if not cap or cap<=0 or no_car:
         return set()
     skip=set(skip)
@@ -72,9 +69,9 @@ def repair_walking_budget(pairs,routes,plan,constraints,lookup,skip=()):
             if pair[0]!=di or not route or not route.get("success"):
                 continue
             mode=route.get("mode") or pair[3]
-            if mode=="walking":
-                dist=number(route.get("distance_m"))
-                walking.append((i,dist if dist and dist>0 else None))
+            if mode in ("walking","transit"):
+                dist=walk_evidence.meters({**route,"mode":mode})
+                walking.append((i,dist))
         known=sum(m or 0 for i,m in walking)
         unknown=sum(m is None for i,m in walking)
         for i,dist in sorted(walking,key=lambda row:(row[1] is not None,-(row[1] or 0),row[0])):

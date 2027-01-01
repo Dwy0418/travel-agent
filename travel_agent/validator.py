@@ -827,6 +827,12 @@ def validate(
                     route_walk += distance / 1000
                     if not distance:
                         issues.append(f"{label}有未核实的点间步行距离，不能确认满足用户步行上限")
+                elif route.get("mode")=="transit":
+                    from . import walk_evidence
+                    distance=walk_evidence.meters(route)
+                    if distance is None and constraints.get("_walk_evidence_v2"):
+                        issues.append(f"{label}「{item.get('name','')}」公交接驳缺少实际步行距离，不能确认满足步行上限")
+                    elif distance is not None:route_walk+=distance/1000
             if venue_walk + route_walk > walk_limit + 1e-6:
                 issues.append(f"{label}园内及已查点间步行估算 {venue_walk + route_walk:.1f} 公里，"
                               f"超过用户明确的 {walk_limit:g} 公里上限；减少非必去活动或换实际更短路线，勿改写距离数字")

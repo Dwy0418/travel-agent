@@ -1835,7 +1835,10 @@ class TravelAgent:
         ] = []
         previous_hotel = None
         cross_day = set()
-        travel_constraints = self.state.get("user_constraints") or {}
+        travel_constraints = self.state.get("user_constraints") or {}
+        from . import walk_evidence
+        no_car=self.publication and walk_evidence.car_forbidden(travel_constraints)
+        only_walk=self.publication and walk_evidence.walking_only(travel_constraints)
         for day_index, day in enumerate(itinerary.get("days") or []):
             stops = [
                 item
@@ -1861,8 +1864,10 @@ class TravelAgent:
             for prev, cur in zip(stops, stops[1:]):
                 mode = cur.get("transport")
                 mode = mode if mode in ("driving", "walking", "transit", "bicycle") else "driving"
-                if travel_constraints.get("local_self_drive") and mode!="walking":
-                    mode="driving"
+                if travel_constraints.get("local_self_drive") and mode!="walking":
+                    mode="driving"
+                elif only_walk:mode="walking"
+                elif no_car and mode=="driving":mode="transit"
                 origin = (self._num(prev.get("lng")), self._num(prev.get("lat")))
                 dest = (self._num(cur.get("lng")), self._num(cur.get("lat")))
                 pairs.append((day_index, prev, cur, mode, origin, dest))
@@ -1896,7 +1901,7 @@ class TravelAgent:
                         "mode": mode,
                     },
                 )
-                if self.publication and mode=="transit" and not result.get("success"):
+                if self.publication and mode=="transit" and not result.get("success") and not no_car:
                     result=self._validate_router("plan_route",{"origin_lng":origin[0],"origin_lat":origin[1],"dest_lng":dest[0],"dest_lat":dest[1],"mode":"driving"})
                 return idx, result
 
@@ -1910,7 +1915,7 @@ class TravelAgent:
             fast_days={pairs[idx][0] for idx in cross_day}
             for idx,(pair,result) in enumerate(zip(pairs,routes)):
                 alt_mode=publication_routes.option_mode(pair,result,prefer_fast=pair[0] in fast_days)
-                if alt_mode and not (alt_mode=="walking" and travel_constraints.get("max_walk_km")):
+                if alt_mode and not (alt_mode=="walking" and travel_constraints.get("max_walk_km")) and not (no_car and alt_mode=="driving") and not only_walk:
                     options.append((idx,alt_mode,pair))
             def compare_actual(option):
                 idx,alt_mode,pair=option;_,_,_,_,origin,dest=pair
@@ -1957,6 +1962,11 @@ class TravelAgent:
             if mode=="driving":
                 cur["route"].update(driving_minutes=drive_min,drive_rest_buffer_minutes=rest_buffer)
             if route.get("estimated") is True:cur["route"]["estimated"]=True
+            if mode=="transit":
+                transit_walk=walk_evidence.meters({**route,"mode":"transit"})
+                if transit_walk is not None:cur["route"]["walking_distance_m"]=transit_walk
+                elif travel_constraints.get("_walk_evidence_v2"):
+                    self.state["route_issues"].append(f"第{day_index+1}天「{prev['name']}→{cur['name']}」公交接驳步行距离未核实")
             if travel_constraints.get("local_self_drive") and mode=="driving":cur["route"]["self_drive"]=True
             if route.get("scenic_shuttle"):
                 cur["route"].update(scenic_shuttle=True,driving_distance_m=route.get("driving_distance_m"),source_url=route.get("source_url"))
@@ -2558,7 +2568,10 @@ class TravelAgent:
         from . import food_safety,self_meals
         if (scope_block:=self_meals.scope_issue(c)):raise AgentError(scope_block)
         if (food_block:=food_safety.blocker(c)):raise AgentError(food_block)
-        c["_publication"]=self.publication
+        c["_publication"]=self.publication
+        if self.publication:
+            c["_local_transport_evidence"]=True
+            if c.get("max_walk_km"):c["_walk_evidence_v2"]=True
         self.state = {
             "user_constraints": c,
             "tool_results_cache": {},

@@ -292,8 +292,10 @@ def build(result, *, today=None):
                  f"日活动最多 {c['max_daily_hours']} 小时" if c.get("max_daily_hours") else "",
                  "全程无障碍" if c.get("strict_accessibility") else ""]
         needs = "、".join(x for x in needs if x)
+        from . import walk_evidence
+        walk_summary=walk_evidence.reference_summary(result)
         add("comfort",STAGES[1],"复核步行与休息条件",
-            "按实际入口、接驳和休息地点复核："+needs+"。地图估算不等于实际可达性或体力保障。",
+            "按实际入口、接驳和休息地点复核："+needs+"。"+walk_summary+"地图估算不等于实际可达性或体力保障。",
             "全程",_due(start,-2),(needs,[(_identity(item),_due(d),_timing(item)) for _,d,item in flat]),(),"已核对所需条件")
 
     all_identity = [(_identity(item),_due(d),_timing(item)) for _,d,item in flat]

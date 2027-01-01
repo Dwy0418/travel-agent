@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import datetime,timezone
 from math import ceil,isfinite
 import re
-from . import active_schedule as sch,config,execution,journal,navigation,revisions as rev,tools,validator as v,visit_progress
+from . import active_schedule as sch,config,execution,journal,navigation,revisions as rev,tools,validator as v,visit_progress,walk_evidence
 from .verified_swap import _reject
 
 MODES=("walking","driving","transit")
@@ -35,9 +35,9 @@ def _context(result,day_no,index,mode):
     hard_text=str(c.get("request") or "")
     # Explicit travel prohibitions remain hard; positive preferences alone are
     # not treated as prohibitions. Match original text for negated modes.
-    if mode=="driving" and (re.search(r"不打车|不要打车|禁止打车|不坐出租|不乘出租|不用出租|不坐车|不乘车|不坐网约车|只坐公交|只乘公交|只步行",hard_text) or c.get("no_car")):_reject("与原明确交通限制冲突")
+    if mode=="driving" and walk_evidence.car_forbidden(c):_reject("与原明确交通限制冲突")
     if mode=="walking" and re.search(r"不步行|禁止步行|不要步行|不能步行|只坐公交|只打车|只坐车",hard_text):_reject("与原明确交通限制冲突")
-    if mode=="transit" and re.search(r"不坐公交|不要公交|禁止公交|不乘公交|只打车|只步行",hard_text):_reject("与原明确交通限制冲突")
+    if mode=="transit" and (walk_evidence.walking_only(c) or re.search(r"不坐公交|不要公交|禁止公交|不乘公交|只打车",hard_text)):_reject("与原明确交通限制冲突")
     end=v.parse_hm(x.get("start"));boundaries=[v.parse_hm(t.get("end")) for t in rows[prev_index:index] if not sch._accounting(t)]
     if end is None or not boundaries or any(t is None for t in boundaries):_reject("原时刻不完整，不能猜测可用接驳空档")
     return c,day,rows,x,prev,a,b,max(boundaries),end
