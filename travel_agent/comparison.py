@@ -94,11 +94,37 @@ def profile(result):
             'max_activity_day':peak[0] if peak and len(span)==len(days) else None,'max_activity_minutes':peak[1] if peak and len(span)==len(days) else None}
 
 
+def _cohort_value(key,value):
+    if key in ('days','people','rooms','budget','budget_target'):
+        return _num(value)
+    if key in ('max_walk_km','min_rest_minutes','max_daily_hours'):
+        return _num(value) or 0.0
+    if key in ('local_self_drive','strict_accessibility','no_mountain','pet','complete_meals'):
+        return value is True or str(value).lower() in ('1','true','yes')
+    if key in ('hard','avoid'):
+        return tuple(sorted(str(x).strip() for x in value)) if isinstance(value,(list,tuple)) else str(value or '').strip()
+    if key in ('city','origin'):return str(value or '').strip().removesuffix('市')
+    return str(value or '').strip()
+
+
+def _cohort_value(key,value):
+    if key in ('days','people','rooms','budget','budget_target'):
+        return _num(value)
+    if key in ('max_walk_km','min_rest_minutes','max_daily_hours'):
+        return _num(value) or 0.0
+    if key in ('local_self_drive','strict_accessibility','no_mountain','pet','complete_meals'):
+        return value is True or str(value).lower() in ('1','true','yes')
+    if key in ('hard','avoid'):
+        return tuple(sorted(str(x).strip() for x in value)) if isinstance(value,(list,tuple)) else str(value or '').strip()
+    if key in ('city','origin'):return str(value or '').strip().removesuffix('市')
+    return str(value or '').strip()
+
+
 def cohort(profiles):
     if not profiles:return {'comparable':False,'differences':[],'route_goals_differ':False}
     different=[]
     for key,label in BASE_FIELDS.items():
-        vals={json.dumps(p['base'].get(key),ensure_ascii=False,sort_keys=True,default=str) for p in profiles}
+        vals={json.dumps(_cohort_value(key,p['base'].get(key)),ensure_ascii=False,sort_keys=True,default=str) for p in profiles}
         if len(vals)>1:different.append(label)
     for key in ('origin','city','start_date','days','people','budget'):
         if any(p['base'].get(key) in (None,'') or (key in ('days','people') and not _num(p['base'].get(key))) for p in profiles):different.append(BASE_FIELDS[key]+'缺少记录')

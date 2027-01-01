@@ -7431,6 +7431,7 @@ def _open_saved(row):
         st.warning("本机存档在另一入口发生变化，请刷新书架再打开；没有打开其他版本。")
         return
     result = store.restore_result(trip)
+    s.pop("_variant_report",None);s.pop("_comparison_archive",None)
     _reset_trip_controls()
     s["result"] = result
     s["_last_payload"] = dict(trip["constraints"])
@@ -7446,6 +7447,7 @@ def _open_history(row):
         st.warning("这条历史已经找不到了。")
         return
     result = store.restore_result(trip)
+    s.pop("_variant_report",None);s.pop("_comparison_archive",None)
     _reset_trip_controls()
     s["result"] = result
     s["_last_payload"] = dict(trip.get("params") or trip.get("constraints") or {})
@@ -9277,6 +9279,7 @@ VARIANT_STYLES: tuple[tuple[str, str], ...] = (
     ("经典稳妥", "以这座城市最经典的必去景点为主，动线顺、少折返，适合第一次来。"),
     ("深度小众", "多安排本地人常去的小众地点与街区，避开最热门的打卡点，愿意稍微多走一点。"),
     ("省时省力", "地点尽量集中、单日换乘和步行更少，宁可少去一个点也要留出午休和机动时间。"),
+    ("舒适连住", "在不降低硬要求或预算标准的情况下优先减少换住、连住舒适区域，安排有实际取舍差异的停留；不要照抄其他路线或只换标题。"),
 )
 #: 附加在需求末尾的侧重说明：只影响取舍，不改城市/天数/人数/预算这些硬条件
 VARIANT_SUFFIX = "\n\n【本方案侧重（不要因此改动城市、天数、人数、预算和硬需求）】{hint}"
@@ -9306,6 +9309,7 @@ class _PlanJob:
         self.variants = max(1, min(len(VARIANT_STYLES), int(variants or 1)))
         self.variant_done = 0
         self.results: list[dict[str, Any]] = []
+        self.variant_report: dict[str, Any] | None = None
         self.result: dict[str, Any] | None = None
         self.outline: dict[str, Any] | None = None
         self.error: BaseException | None = None
@@ -9414,6 +9418,7 @@ class _PlanJob:
         styles = VARIANT_STYLES[: self.variants]
         slots: list[dict[str, Any] | None] = [None] * len(styles)
         failures: list[BaseException] = []
+        failure_text: dict[int,str] = {}
         lock = threading.Lock()
 
         def one(index: int, label: str, hint: str) -> None:
@@ -9434,6 +9439,7 @@ class _PlanJob:
             except BaseException as exc:  # noqa: BLE001 - 单套失败不影响其他套
                 with lock:
                     failures.append(exc)
+                    failure_text[index]=(str(exc)[:180] if isinstance(exc,journal.ReleaseError) else zh_labels.friendly_error(exc) if isinstance(exc,agent.AgentError) else "本候选没有取得可验收原件。")
                     self.variant_done += 1
 
         threads = [
@@ -9444,10 +9450,16 @@ class _PlanJob:
             thread.start()
         for thread in threads:
             thread.join()
-        self.results = [item for item in slots
-                        if item and (item.get("itinerary") or {}).get("days")]
+        from travel_agent import variants as variant_selection
+        if self.cancelled.is_set():
+            self.error=failures[0] if failures else journal.ReleaseError("规划已取消，未生成正式多方案。")
+            return
+        outcomes=[{"label":label,"result":slots[i],"error":failure_text.get(i)} for i,(label,_) in enumerate(styles)]
+        self.results,self.variant_report=variant_selection.select(outcomes,requested=self.variants,payload=self.payload,request=self.request)
         if not self.results:
-            self.error = failures[0] if failures else RuntimeError("几套方案都没有生成成功")
+            self.error=journal.ReleaseError(self.variant_report['message']+"；".join(x['label']+"："+x['reason'] for x in self.variant_report['rejected']))
+        elif len(self.results)==1:
+            self.result=self.results[0]
 
 
 def _snapshot_form() -> None:
@@ -9478,6 +9490,7 @@ def _go_home() -> None:
     st.session_state.pop("result",None)
     st.session_state.pop("_plan_choices", None)
     st.session_state.pop("_comparison_archive",None)
+    st.session_state.pop("_variant_report",None)
     st.session_state.pop("_pdf_cache", None)
     st.session_state.pop("_outline_diff_note", None)
     st.session_state.pop("_agent_job",None)
@@ -9499,11 +9512,12 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         return False
     if not payload.get("edit_day"):
         st.session_state.pop("_comparison_archive",None)
+        st.session_state.pop("_variant_report",None)
         st.session_state.pop("compare_base",None);st.session_state.pop("compare_other",None)
         st.session_state["_last_payload"] = dict(payload)
         st.session_state.pop("_undo", None)
     st.session_state.pop("_outline_diff_note", None)
-    variants = 3 if (st.session_state.get("f_multi") and not payload.get("edit_day")) else 1
+    variants = max(2,min(4,int(st.session_state.get("f_variant_count") or 3))) if (st.session_state.get("f_multi") and not payload.get("edit_day")) else 1
     job = _PlanJob(request, payload, variants=variants)
     job.start()
     st.session_state["_agent_job"] = job
@@ -9556,6 +9570,7 @@ def _finish_plan_job(job: _PlanJob) -> None:
         else:
             st.session_state["_plan_error"] = "出了点小状况，请稍后再试一次。"
         return
+    if getattr(job,"variant_report",None):st.session_state["_variant_report"]=job.variant_report
     if len(job.results) > 1:
         # 多套方案：先进对比页，用户挑一套才落到结果页
         for item in job.results:
@@ -9563,7 +9578,7 @@ def _finish_plan_job(job: _PlanJob) -> None:
                             tips.collect_from_text(str(job.payload.get("idea") or "")))
         st.session_state["_plan_choices"] = list(job.results)
         return
-    result = job.result or {}
+    result = (job.results[0] if len(job.results)==1 else job.result) or {}
     if job.payload.get("edit_day"):
         number = job.payload["edit_day"]
         try:
@@ -11063,11 +11078,21 @@ def _comparison_delta(a,b):
     return ' · '.join(values) or '来源数据不足，不作数值比较。'
 
 
+def _variant_quality_notice():
+    report=st.session_state.get("_variant_report") or {}
+    if not report:return
+    st.info(report.get("message", ""))
+    if report.get("rejected"):
+        with st.expander("未入选候选的原因"):
+            for row in report["rejected"]:st.write(str(row.get("label"))+" · "+str(row.get("reason")))
+
+
 def _render_plan_choices(choices: list[dict[str, Any]]) -> None:
     """Compare actual source-derived tradeoffs, not model labels."""
     from travel_agent import comparison
     profiles=[comparison.profile(item) for item in choices];cohort=comparison.cohort(profiles)
     st.subheader("选一条更适合自己的路线")
+    _variant_quality_notice()
     if cohort['comparable']:
         st.caption("同行人数、日期、预算、交通、住宿及已记录硬条件一致；所有候选均通过正式校验。" + ("各路线必去地点不同，请按实际目的地取舍。" if cohort['route_goals_differ'] else "必去地点条件一致。"))
     else:
@@ -11206,6 +11231,8 @@ def show_result(result: dict[str, Any]) -> None:
     render_dashboard(result, itinerary, days)
     # ci-export-call 导出与分享中心（第 6 部分）：分享链接 + 日历(.ics) + 每日路线图
     _remember_trip(result)
+    vr=st.session_state.get("_variant_report") or {}
+    if vr.get("accepted")==1 and any(x.get("edition")==journal.edition_id(result) for x in vr.get("accepted_details") or []):_variant_quality_notice()
     if st.session_state.get("_comparison_archive"):
         if st.button("返回原方案对比（不重新生成）",key="return_comparison"):
             st.session_state["_plan_choices"]=deepcopy(st.session_state["_comparison_archive"]);st.rerun()

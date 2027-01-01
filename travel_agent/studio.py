@@ -570,10 +570,12 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 accessibility_ui.render(access_context)
             s.setdefault("f_multi", False)
             st.checkbox(
-                "并行生成 3 套方案对比", key="f_multi",
-                help="硬条件一致，取舍不同（经典稳妥 / 深度小众 / 省时省力）。"
-                     "三套同时查地点与路线，模型调用是单套的 3 倍，用时约等于最慢的一套。",
+                "生成多套正式方案对比", key="f_multi",
+                help="只保留共同核心条件、通过正式验收且具有实质差异的方案；同标题不同色不凑数。",
             )
+            if s.get("f_multi"):
+                st.selectbox("选择候选方案数量（增加模型和地图调用）",[2,3,4],index=1,key="f_variant_count")
+                st.caption("仅运行你选的候选次数；正式失败或实际路线重复时如实说明不足，不自动追加模型调用。")
         if overseas_dest:
             st.caption(
                 "海外目的地：地点与路线来自 OpenStreetMap / Geoapify，公交地铁班次来自 Transitous"

@@ -274,6 +274,8 @@ def handle(op,p):
     if op=='plan':
         try:d=payload(p)
         except FormIssue as exc:return {'error':str(exc)}
+        count=p.get('variant_count',3) if p.get('multi') else 1
+        if type(count) is not int or count not in (1,2,3,4) or p.get('multi') and count<2:return {'error':'请选择2、3或4套候选，避免额外重复调用。'}
         if not config.llm_candidates(): return {'error':'原项目还没有可用的模型配置。你可以先打开城市样册。'}
         with lock:
             client=str(p.get('client') or '')[:100]
@@ -297,7 +299,7 @@ def handle(op,p):
             req=rules
             if d['request']:
                 req+='其他旅行想法（如有冲突，以已确认的日期、地点、人数、预算和偏好为准）'+d['request']
-            job=base._PlanJob(req,d,variants=3 if p.get('multi') else 1)
+            job=base._PlanJob(req,d,variants=count)
             jobs[key]=(job,time.monotonic())
             last_seen[key]=time.monotonic()
             if client: owners[client]=key
@@ -333,7 +335,10 @@ def handle(op,p):
             if isinstance(job.error,journal.ReleaseError):return {'error':str(job.error)}
             if isinstance(job.error,agent.AgentError):return {'error':'这次没能规划成功：'+zh_labels.friendly_error(job.error)}
             return {'error':'未能生成完整行程。请检查地图和模型服务，或修改旅行条件再试。'}
-        return {'plans':plans,'comparison_context':comparison.cohort([p['comparison'] for p in plans])}
+        report=getattr(job,'variant_report',None)
+        if report:
+            for plan in plans:plan['variant_report']=report
+        return {'plans':plans,'comparison_context':comparison.cohort([p['comparison'] for p in plans]),'variant_report':report}
     raise ValueError
 
 def stop_orphaned_jobs():
