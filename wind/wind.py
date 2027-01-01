@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal
+from travel_agent import config, profile, covers, pdf_export, journal, preparation
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -74,6 +74,33 @@ def build():
 def take(d,keys):
     return {k:d[k] for k in keys.split() if k in d and isinstance(d[k],(str,float,int,bool))}
 
+PREP_CONTEXT = "rooms local_only transport_mode hotel_requirements hotel_style dietary max_walk_km min_rest_minutes max_daily_hours strict_accessibility"
+PREP_ROW = "name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul roadtrip_rental lat lng"
+
+
+def prepare_current_plan(p):
+    """Rebuild the worklist after browser-side edits; local pure computation only."""
+    c=take(p.get("context") or {},PREP_CONTEXT)
+    c.update(city=str(p.get("city") or ""),origin=str(p.get("origin") or ""),people=int(p.get("people") or 1),
+             budget=float(p.get("budget") or 0),start_date=str(p.get("start") or ""))
+    source_days=p.get("days") or []
+    if not isinstance(source_days,list) or len(source_days)>10:
+        raise ValueError("invalid preparation days")
+    days=[]
+    for i,d in enumerate(source_days):
+        items=d.get("items") or []
+        if not isinstance(items,list) or len(items)>100:
+            raise ValueError("invalid preparation items")
+        days.append(dict(day=i+1,date=str(d.get("date") or ""),items=[take(x,PREP_ROW) for x in items]))
+    c["days"]=len(days)
+    itinerary=dict(days=days,long_haul={"mode":str(p.get("long_haul_mode") or "")},
+                   _preparation_checked={k:True for k,v in (p.get("checked") or {}).items()
+                                         if isinstance(k,str) and len(k)==24 and v is True})
+    result=dict(constraints=c,itinerary=itinerary,status="needs_adjustment" if p.get("localEdited") else p.get("status"),
+                issues=[str(v)[:200] for v in (p.get("issues") or [])[:30]],example=bool(p.get("demo")))
+    return preparation.build(result)
+
+
 def present(r):
     c=r.get('constraints') or {}
     it=r.get('itinerary') or {}
@@ -82,7 +109,7 @@ def present(r):
         rows=[]
         for row in day.get('items') or []:
             if not row.get('name'): continue
-            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency')
+            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental')
             x['route']=take(row.get('route') or {},'from mode minutes distance_m provider summary')
             x['journal_photo']=str(row.get('journal_photo') or '')
             x['photo_checked']=bool(row.get('photo_checked'))
@@ -93,6 +120,8 @@ def present(r):
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),
+                prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
+                preparation=preparation.build(r),
                 tips=[x for x in (it.get('tips') or []) if isinstance(x,str)][:15],
                 issues=[str(s) for s in r.get('issues') or []][:15],
                 source='示例' if r.get('example') or r.get('source')=='example' else
@@ -124,6 +153,8 @@ cancelled_clients={}
 last_seen={}
 lock=threading.RLock()
 def handle(op,p):
+    if op=='prepare':
+        return prepare_current_plan(p)
     if op=='parse':
         t=str(p.get('idea',''))[:500]
         found=base.parse_plan_text(t,allow_lookup=False)
@@ -258,7 +289,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         try:
             size=int(self.headers.get('Content-Length','0'))
-            if not 0<size<=32768: raise ValueError
+            limit=131072 if self.path=="/api/prepare" else 32768
+            if not 0<size<=limit: raise ValueError
             obj=handle(self.path[5:],json.loads(self.rfile.read(size)))
             data=json.dumps(obj,default=str,allow_nan=False).encode()
         except (ValueError,TypeError,KeyError):

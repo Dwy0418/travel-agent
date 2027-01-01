@@ -25,7 +25,7 @@ from urllib.parse import quote, unquote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, covers, digest, draft, agent, config, journal, long_haul, natural, now as nowmod, official, pdf_export, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, covers, digest, draft, agent, config, journal, long_haul, natural, now as nowmod, official, pdf_export, preparation, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -7574,9 +7574,12 @@ def _remember_trip(result):
     # 历史记录落盘：内容真变了才写，避免每次 rerun 都碰磁盘。
     # 时间也要算进签名，否则「顺延 30 分钟」这种改动不会更新历史里的那份。
     days = (result.get("itinerary") or {}).get("days") or []
+    checked = (result.get("itinerary") or {}).get(preparation.CHECKED_KEY)
+    checked = checked if isinstance(checked,dict) else {}
     signature = (ident, len(days), sum(len(day.get("items") or []) for day in days),
                  round(float((result.get("budget") or {}).get("total") or 0)),
-                 tuple(str(item.get("start") or "") for day in days for item in day.get("items") or []))
+                 tuple(str(item.get("start") or "") for day in days for item in day.get("items") or []),
+                 tuple(sorted(k for k,v in checked.items() if isinstance(k,str) and v is True)))
     if s.get("_history_sig") != signature:
         ok, _ = store.push_history(result, s.get("_last_payload"))
         if ok:
@@ -11148,6 +11151,41 @@ def _render_plan_choices(choices: list[dict[str, Any]]) -> None:
         st.rerun()
 
 
+def render_preparation(result: dict[str, Any]) -> None:
+    """Work list computed from the final plan, not from model-written tips."""
+    prep = preparation.build(result)
+    st.markdown(journal.preparation_header_html(prep), unsafe_allow_html=True)
+    if prep["blockers"]:
+        with st.expander(f"先处理 {len(prep['blockers'])} 项规划问题", expanded=True):
+            for issue in prep["blockers"]:
+                st.text(issue)
+    if not prep["tasks"]:
+        return
+    focus = next((task["stage"] for task in prep["tasks"] if not task["done"]),preparation.STAGES[0])
+    for stage in preparation.STAGES:
+        tasks = [task for task in prep["tasks"] if task["stage"] == stage]
+        if not tasks:
+            continue
+        with st.expander(f"{stage}  ·  {sum(t['done'] for t in tasks)} / {len(tasks)} 项", expanded=stage==focus):
+            for task in tasks:
+                st.markdown(journal.preparation_task_html(task), unsafe_allow_html=True)
+                if not prep["demo"]:
+                    ident = str(result.get("_local_id") or "current")
+                    label = "撤销完成标记" if task["done"] else task["action"]
+                    if st.button(label, key="prep_"+ident+"_"+task["id"], help="仅记录你自行完成的事情，不会下单或修改行程。"):
+                        if preparation.mark(result, task["id"], not task["done"]):
+                            ok, reason = store.update_preparation(ident, result["itinerary"][preparation.CHECKED_KEY])
+                            if not ok:
+                                st.session_state["_prep_save_warning"] = reason
+                            st.rerun()
+    warning = st.session_state.pop("_prep_save_warning", "")
+    if warning:
+        st.warning(warning)
+    st.caption("此清单不会改变预约时段。已订的固定时段可在每日行程中另行锁定。")
+    st.download_button("下载随身行前清单", data=preparation.export_text(result), mime="text/plain",
+                       file_name="随风-行前清单.txt", key="prep_download", on_click="ignore")
+
+
 def show_result(result: dict[str, Any]) -> None:
     c = result["constraints"]
     itinerary = result["itinerary"]
@@ -11267,7 +11305,7 @@ def show_result(result: dict[str, Any]) -> None:
             mime="application/pdf", on_click="ignore", disabled=bool(journal.release_problems(snapshot)) and not (snapshot.get("example") or snapshot.get("draft")),
         )
 
-    daily_tab, stays_tab, costs_tab, guide_tab = st.tabs(["每日行程", "住宿", "费用", "攻略"])
+    daily_tab, prep_tab, stays_tab, costs_tab, guide_tab = st.tabs(["每日行程", "行前准备", "住宿", "费用", "攻略"])
     with daily_tab:
         st.markdown("#### 旅途中，随手调整")
         render_today(result)
@@ -11284,6 +11322,8 @@ def show_result(result: dict[str, Any]) -> None:
                     st.write(row)
             else:
                 st.info("这次没有生成可展示的行程，请调整需求后重试。")
+    with prep_tab:
+        render_preparation(result)
     with stays_tab:
         st.markdown(journal.lodging_html(result),unsafe_allow_html=True)
     with costs_tab:

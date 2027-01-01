@@ -19,7 +19,7 @@ MAX_PAYLOAD_BYTES = 20 * 1024 * 1024
 
 #: 分享副本里一律抹掉的字段：私人备注、住址、票务与实时位置
 PRIVATE_KEYS = ("note", "notes", "remark", "address", "home", "hotel_address",
-                "ticket_no", "order_no", "phone", "lng", "lat", "loc")
+                "ticket_no", "order_no", "phone", "lng", "lat", "loc", "_preparation_checked")
 #: 行程里必须保留的可核对信息，导入时缺了就拒收
 REQUIRED_DAY_KEYS = ("day", "items")
 
@@ -131,6 +131,20 @@ def save_trip(result: dict, name: str = "") -> tuple[bool, str]:
     if ok:
         result["_local_id"] = trip_id
     return ok, why or f"已保存到 {data_dir() / 'trips.json'}"
+
+
+def update_preparation(trip_id: str, checked: dict) -> tuple[bool, str]:
+    """Save only the user's preparation marks for an existing saved trip.
+    Unsaved/current trips still keep marks in history through push_history.
+    """
+    data = _trips()
+    for trip in data["trips"]:
+        if trip.get("id") == trip_id:
+            trip.setdefault("itinerary", {})["_preparation_checked"] = {
+                k: True for k,v in checked.items() if isinstance(k,str) and v is True
+            }
+            return _write("trips.json", data)
+    return True, ""
 
 
 def rename_trip(trip_id: str, name: str) -> tuple[bool, str]:

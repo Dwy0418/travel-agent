@@ -28,35 +28,107 @@ function prepLine(x,di,i){
  const link=x.price_url||x.venue_url||x.menu_url||x.website||x.menu;
  return '<div class="prep-row"><div class="prep-row-main">'+b('jump:'+di+','+i,'<b>'+safe(x.name)+'</b><small>'+safe(x.start||'时间待定')+' · '+safe(amount)+'</small>'+(x.price_source?'<small>'+safe(x.price_source)+'</small>':''),'prep-place')+'</div><div class="prep-row-links">'+external(link,'查看来源')+(x.price_url&&x.venue_url?external(x.venue_url,x.long_haul?'班次与订票':'查看官网'):'')+' '+(['food','meal','restaurant','hotel','accommodation','attraction'].includes(x.type)?b('mapAt:'+di+','+i,'地图 ↗','prep-link'):'')+'</div></div>'
 }
-function prep(){
+const prepStages=['尽早办理','出发前两天','出发当天'];
+function prepPayload(p){
+ const fields='name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul roadtrip_rental lat lng'.split(' ');
+ const row=x=>Object.fromEntries(fields.filter(k=>x[k]!=null).map(k=>[k,x[k]]));
+ return {context:p.prep_context||{},city:p.city,origin:p.origin,start:p.start,people:p.people,budget:p.budget,
+  long_haul_mode:p.long_haul_mode,localEdited:!!p.localEdited,status:p.status,issues:p.issues||[],checked:p.prepChecked||{},
+  days:p.days.map(d=>({date:d.date,items:[...(d.items||[]),...(d.extra||[])].map(row)}))};
+}
+function prepTaskText(p){
+ const q=p.preparation;
+ if(!q)return ['行前准备：请返回本机规划版生成实际办理清单。'];
+ return ['已自行确认 '+q.done+' / '+q.total+' 项（非订单确认）',
+  '建议办理日并非官方开售或截止时间。',
+  ...(q.blockers||[]).map(x=>'先处理：'+x),
+  ...prepStages.flatMap(stage=>[stage,...q.tasks.filter(t=>t.stage===stage).flatMap(t=>[
+   (t.done?'[已自行确认] ':'[ ] ')+t.title+' · '+t.when,
+   '建议办理日 '+t.due_label+' · '+t.detail,
+   ...t.links.map(link=>link.label+'：'+link.url)])])];
+}
+function prepTaskPrintLines(p){
+ const q=p.preparation;
+ if(!q)return ['样册仅供体验，不含真实订单或办理安排。'];
+ return ['行前清单 · 已自行确认 '+q.done+' / '+q.total+' 项。建议办理日不是官方截止时间。',
+  ...q.blockers.map(x=>'先处理：'+x),
+  ...q.tasks.map(t=>t.stage+' · '+(t.due||'日期确定后')+' · '+t.title+' · '+t.when+(t.done?' · 已自行确认':' · 未标记'))];
+}
+function prepTaskRow(t){
+ const links=t.links.map(link=>external(link.url,safe(link.label))).filter(Boolean).join(' · ');
+ return '<article class="prep-task-row"><div class="kicker">建议办理日 · '+safe(t.due_label)+'</div><h3>'+safe(t.title)+'</h3><p class="prep-task-when">'+safe(t.when)+'</p><p>'+safe(t.detail)+'</p>'+(links?'<div class="prep-task-links">'+links+'</div>':'')+
+ '<label class="check"><input type="checkbox" data-prep-task-id="'+safe(t.id)+'" '+(t.done?'checked':'')+'>'+safe(t.action)+'</label></article>';
+}
+function nextPrepText(q){
+ const pending=q.tasks.find(t=>!t.done);
+ return q.blockers?.length?'先完成下面的规划问题，再按清单办理。':pending?'下一件事 · '+pending.title+'（建议 '+pending.due_label+'）':q.total?'已自行确认全部事项；实际行程仍以订单和公告为准。':'尚无具体办理事项。';
+}
+function readyMarkup(q){
+ if(!q)return '';
+ const blockers=(q.blockers||[]).map(x=>'<li>'+safe(x)+'</li>').join('');
+ const percent=q.total?Math.round(q.done/q.total*100):0;
+ const focus=q.tasks.find(t=>!t.done)?.stage||prepStages[0];
+ return '<section class="prep-ready"><div class="kicker">READY TO TRAVEL / 你的出发清单</div><div class="between prep-ready-head"><div><h2>出发之前，一件一件准备好</h2><p>建议办理日用于安排准备工作，不代表官方开售或截止时间。完成标记由你自行确认，随风不会代订、查验订单或保证余票。</p></div><div class="prep-ready-count"><strong id="prep-count">'+q.done+' / '+q.total+'</strong><span>项已自行确认</span></div></div><div class="prep-progress" aria-hidden="true"><i id="prep-progress" style="width:'+percent+'%"></i></div><p id="prep-next" class="prep-next">'+safe(nextPrepText(q))+'</p>'+(blockers?'<div class="hint"><b>先处理规划问题</b><ul class="prep-list">'+blockers+'</ul></div>':'')+
+ prepStages.map((stage,i)=>{const tasks=q.tasks.filter(t=>t.stage===stage);return tasks.length?'<details class="prep-stage" '+(stage===focus?'open':'')+'><summary>'+safe(stage)+' <span data-stage-count="'+i+'">'+tasks.filter(t=>t.done).length+' / '+tasks.length+' 项</span></summary>'+tasks.map(prepTaskRow).join('')+'</details>':''}).join('')+
+ '<p class="prep-footnote">完成标记只记录实际准备情况，不自动锁定或修改行程；固定预约请到对应站点设置。</p><div class="actions">'+b('copyPrep','复制随身清单','plain')+b('export','导出随身行程','cta')+'</div></section>';
+}
+function updatePrepProgress(q){
+ q.done=q.tasks.filter(t=>t.done).length;
+ $('#prep-count').textContent=q.done+' / '+q.total;
+ $('#prep-next').textContent=nextPrepText(q);
+ $('#prep-progress').style.width=(q.total?Math.round(q.done/q.total*100):0)+'%';
+ document.querySelectorAll('[data-stage-count]').forEach(el=>{const tasks=q.tasks.filter(t=>t.stage===prepStages[Number(el.dataset.stageCount)]);el.textContent=tasks.filter(t=>t.done).length+' / '+tasks.length+' 项'});
+}
+async function prep(){
  if(!plan)return home();
- const a=tripAudit(plan),t=total(plan),summary=budgetSummary(plan,t);
+ const current=plan;
+ if(!plan.demo&&live){
+  view('prep','<div class="screen">'+nav('')+'<main class="wrap prep"><div class="kicker">BEFORE YOU GO</div><h1>整理你的出发清单</h1><p role="status">正在从当前行程提取酒店、票务和需要核对的条件…</p>'+b('trip','返回每天行程 →','plain')+'</main></div>');
+  try{
+   const q=await api('prepare',prepPayload(plan));
+   if(plan!==current||page!=='prep')return;
+   plan.preparation=q;
+   plan.prepChecked=Object.fromEntries(q.tasks.filter(t=>t.done).map(t=>[t.id,true]));
+   if(saved.some(x=>x.id===plan.id))save(false);
+  }catch{
+   if(plan!==current||page!=='prep')return;
+   plan.preparation=null;
+  }
+ }
+ renderPrep();
+}
+function renderPrep(){
+ if(!plan)return home();
+ const a=tripAudit(plan),t=total(plan),summary=budgetSummary(plan,t),q=plan.demo?null:plan.preparation;
  const included=a.lodging.filter(x=>x.items.length).length;
  const eaten=a.dining.filter(x=>x.items.length).length;
- const sample=plan.demo?'<div class="hint">这份是城市样册，地点与时间为设计示意，费用均未核价。</div>':(['needs_adjustment','max_iterations'].includes(plan.status)||plan.issues?.length)?'<div class="hint">规划器提示有待调整的条件。请先看页面下方的提醒，再决定是否按这份行程出发。</div>':'';
+ const sample=plan.demo?'<div class="hint">这份是城市样册，地点与时间为设计示意，不提供真实预订清单或价格。</div>':!q?'<div class="hint">当前无法从行程生成最新办理清单。请回到本机规划服务重试，不使用过期清单。</div>':'';
  const hotelRows=a.nights?a.lodging.map(v=>'<div class="prep-group"><h3>第 '+(v.day+1)+' 晚 · '+safe(short(a.days[v.day].date))+'</h3>'+(v.items.length?v.items.map(x=>prepLine(x,v.day,a.days[v.day].items.indexOf(x))).join(''):'<p class="prep-gap">未选到具体酒店，住宿不计入预算。</p>')+'</div>').join(''):'<p class="prep-gap">当天往返，没有过夜住宿。</p>';
  const mealRows=a.dining.map(v=>'<div class="prep-group"><h3>第 '+(v.day+1)+' 天 · '+safe(short(a.days[v.day].date))+'</h3>'+(v.items.length?v.items.map(x=>prepLine(x,v.day,a.days[v.day].items.indexOf(x))).join(''):'<p class="prep-gap">尚未选到具体餐厅。</p>')+'</div>').join('');
  const rideRows=a.days.map((d,di)=>(d.items||[]).map((x,i)=>({x,di,i})).filter(v=>v.x.type==='transport').map(v=>prepLine(v.x,v.di,v.i)).join('')).join('');
- const bookingRows=a.booking.map(v=>prepLine(v.x,v.di,v.i)).join('')||'<p class="prep-gap">行程中没有标记必须预约的地点。出发前仍建议查看场馆公告。</p>';
- const pendingRows=a.unknown.slice(0,12).map(v=>'<li>'+b((v.i<a.days[v.di].items.length?'jump:':'amount:')+v.di+','+v.i,safe(v.x.name)+' · 第 '+(v.di+1)+' 天','prep-link')+'</li>').join('')+(a.unknown.length>12?'<li>另有 '+(a.unknown.length-12)+' 项，请打开费用明细查看。</li>':'');
- const tasks=[...a.unresolved.filter(s=>!s.includes('费用还没有')),a.unknown.length?'核实 '+a.unknown.length+' 项费用':'',...(!plan.demo?['核对营业时间与交通班次']:[])].filter(Boolean);
  view('prep','<div class="screen">'+nav('')+'<main class="wrap prep"><div class="between prep-head"><div><div class="kicker">BEFORE YOU GO &nbsp; / &nbsp; 行前总览</div><h1>'+safe(plan.city)+'，准备好了吗？</h1><p class="muted">'+safe(plan.days.length)+' 天 · '+safe(plan.people)+' 人 · '+safe(short(plan.start))+' 出发</p></div>'+b('trip','返回每天行程 →','plain')+'</div>'+sample+
+ (q?readyMarkup(q):'')+'<details class="prep-resources" '+(!q?'open':'')+'><summary>参考信息 · 住宿、餐食、交通与费用</summary>'+
  '<div class="prep-stats"><div><strong>'+included+' / '+a.nights+'</strong><span>晚住宿已列出</span></div><div><strong>'+eaten+' / '+a.days.length+'</strong><span>'+(plan.demo?'天用餐区域示意':'天餐食已列出')+'</span></div><div><strong>'+a.unknown.length+'</strong><span>项费用待核实</span></div></div>'+
  '<div class="prep-grid"><section class="prep-section"><div class="between"><h2>住在哪里</h2>'+b('hotel','只看住宿','prep-link')+'</div>'+hotelRows+'</section>'+
  '<section class="prep-section"><div class="between"><h2>吃什么</h2>'+b('food','只看餐食','prep-link')+'</div>'+mealRows+'</section>'+
  '<section class="prep-section"><h2>怎么走</h2>'+(!rideRows?'<p class="prep-gap">行程没有单列交通条目。步行路线或车费请在每天行程中核实。</p>':rideRows)+'</section>'+
- '<section class="prep-section"><h2>预约与费用</h2><h3>需要预约</h3>'+bookingRows+'<h3>预算</h3><p class="red"><b>'+safe(summary.description)+'</b></p><p>'+safe(summary.amount)+'</p><p>来源价格与手动填写 '+money(t.known)+' · 估算 '+money(t.estimate)+' · '+a.unknown.length+' 项未核价</p>'+(a.unknown.length?'<ul class="prep-list">'+pendingRows+'</ul>':'')+b('cost','打开费用明细 →','prep-link')+'</section></div>'+
- '<section class="prep-section prep-tasks"><div class="between"><h2>出发前还要确认</h2>'+b('copyPrep','复制待办','prep-link')+'</div>'+(tasks.length?tasks.map(s=>'<label class="check"><input type="checkbox" data-prep-task="'+safe(s)+'" '+(plan.checked?.[s]?'checked':'')+'>'+safe(s)+'</label>').join(''):'<p class="prep-gap">目前没有待办项。出发前仍请核对营业、预约和班次。</p>')+b('export','导出随身行程','cta')+'</section></main></div>');
- document.querySelectorAll('[data-prep-task]').forEach(input=>input.onchange=()=>{plan.checked ||= {};plan.checked[input.dataset.prepTask]=input.checked;if(saved.some(x=>x.id===plan.id))save(false)});
+ '<section class="prep-section"><h2>预算参考</h2><p class="red"><b>'+safe(summary.description)+'</b></p><p>'+safe(summary.amount)+'</p>'+b('cost','打开费用明细 →','prep-link')+'</section></div></details></main></div>');
+ if(q)document.querySelectorAll('[data-prep-task-id]').forEach(input=>input.onchange=()=>{
+  const task=q.tasks.find(t=>t.id===input.dataset.prepTaskId);if(!task)return;
+  task.done=input.checked;plan.prepChecked ||= {};
+  if(task.done)plan.prepChecked[task.id]=true;else delete plan.prepChecked[task.id];
+  updatePrepProgress(q);
+  if(saved.some(x=>x.id===plan.id))save(false)
+ });
 }
+
 function food(){
  if(!plan)return;
  const rows=plan.days.map((d,di)=>'<h3>第 '+(di+1)+' 天</h3>'+(d.items||[]).map((x,i)=>['food','meal','restaurant'].includes(x.type)?prepLine(x,di,i):'').join('')).join('');
  modal('吃什么','<p>已安排的餐厅会按天列在这里。点店名可查看位置、菜单和费用来源。</p>'+rows+b('prep','查看行前总览','cta wide'))
 }
 async function copyPrep(){
- const a=tripAudit(plan);
- const lines=[plan.city+' · '+plan.days.length+' 天 · 行前待办',...a.unresolved,'请核对营业时间、预约与交通班次'].filter(Boolean);
+ const lines=[plan.city+' · '+plan.days.length+' 天 · 行前清单',...prepTaskText(plan)].filter(Boolean);
  try{await navigator.clipboard.writeText(lines.join('\n'));say('待办已复制')}
  catch{modal('行前待办','<pre class="result-text">'+safe(lines.join('\n'))+'</pre>')}
 }

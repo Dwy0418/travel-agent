@@ -44,3 +44,19 @@
 @media(max-width:700px){.journal-cover{grid-template-columns:1fr}.journal-cover-copy{padding:25px}.journal-cover .journal-hero{min-height:220px;aspect-ratio:1.7}.journal-title{font-size:43px}.journal-day-head{padding:15px;gap:12px}.journal-day-number{min-width:65px;font-size:50px}.journal-timeline{padding:7px 14px 14px}.journal-stop{grid-template-columns:74px minmax(0,1fr);gap:9px}.journal-stop-main{padding-left:10px}.journal-time{font-size:13px}.journal-name{font-size:17px}.journal-panel{padding:17px}.journal-entry{grid-template-columns:74px minmax(0,1fr);gap:12px}.journal-chapter .journal-hero{min-height:175px;aspect-ratio:1.9}.journal-value{font-size:20px}}
 
 .journal-cover:has(>.journal-cover-copy:only-child){grid-template-columns:minmax(0,1fr);min-height:0}.journal-place-photo{display:block;width:auto;max-width:100%;max-height:340px;object-fit:contain;margin:12px 0 4px;border-radius:2px}.journal-hero img{object-fit:contain}.journal-hero.no-photo{display:none}
+
+/* Dated preparation worklist, shared by web and offline journal. */
+.journal-preparation{padding:24px 30px;background:linear-gradient(120deg,#faf7f0 65%,#e4e9de)}
+.journal-prep-progress{display:flex;gap:12px;align-items:baseline;color:var(--olive)}
+.journal-prep-progress strong{font:500 43px/1.2 Georgia,serif;letter-spacing:-.05em}
+.journal-prep-progress strong span{font-size:24px;color:var(--muted)}
+.journal-prep-progress>span{font-size:13px}
+.journal-prep-row{border-top:1px solid var(--line);padding:14px 0 5px}
+.journal-prep-row .journal-name{font-family:"Songti SC","SimSun",Georgia,serif;font-size:18px}
+.journal-prep-when{font-size:12px;font-variant-numeric:tabular-nums;color:var(--olive);margin:4px 0}
+.journal-prep-state{font-size:12px;color:var(--olive);margin-top:7px;overflow-wrap:anywhere}
+.journal-prep-state a{color:var(--a);text-decoration:underline;text-underline-offset:3px}
+.journal-prep-heading{font-family:"Songti SC","SimSun",Georgia,serif;font-weight:600;margin:20px 0 8px;color:var(--olive)}
+@media(max-width:700px){.journal-preparation{padding:18px}.journal-prep-row{padding:12px 0 4px}}
+@media print{.journal-prep-row{break-inside:avoid}}
+.journal-prep-next{font-size:15px;color:var(--olive);font-weight:600;margin:11px 0;overflow-wrap:anywhere}

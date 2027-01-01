@@ -299,7 +299,7 @@ function journalMarkup(){
  const days=plan.days.map((d,i)=>'<section class="pj-page"><div class="pj-kicker">DAY '+pad(i+1)+' / THE ROUTE</div><h2>'+safe(d.title||('第 '+(i+1)+' 天 · '+plan.city))+'</h2><p>'+safe(d.date)+' · '+safe(d.note||'天气待核实')+'</p>'+(plan.demo?journalPhoto(d):'')+rows(d.items)+'</section>').join('');
  const stays=plan.days.map((d,i)=>{let h=d.items.filter(x=>['hotel','accommodation'].includes(x.type));return h.length?'<h3>'+safe(d.date)+'</h3>'+rows(h):i<plan.days.length-1?'<p>'+safe(d.date)+' · 住宿待确认</p>':''}).join('');
  const costs=plan.days.map((d,i)=>'<h3>DAY '+pad(i+1)+' · '+safe(d.date)+'</h3>'+rows([...d.items,...(d.extra||[])],false)).join('');
- return '<article class="pj-cover"><p class="pj-kicker">SUIFENG / PRIVATE TRAVEL JOURNAL</p><h1>'+safe(plan.city)+'</h1><p>你的私人旅行杂志 · '+safe(plan.start)+' · '+plan.days.length+' 天 / '+safe(plan.people)+' 人</p>'+(plan.demo?journalPhoto(cover):'')+'<p>'+safe(plan.demo?'城市样册 · 地点与费用为示意':'出发前核对营业、时间、价格及预约')+'</p><h2>'+safe(sum.amount)+'</h2><p>'+safe(sum.description)+' · '+t.unknown+' 项价格待核实</p></article>'+days+'<section class="pj-page"><p class="pj-kicker">02 / STAYS</p><h2>住宿</h2><p>每晚单独查看 · 不代表已完成预订</p>'+stays+'</section><section class="pj-page"><p class="pj-kicker">03 / EXPENSES</p><h2>费用手账</h2><h3>'+safe(sum.amount)+'</h3><p>'+safe(sum.description)+' · '+t.unknown+' 项价格待核实</p>'+costs+'</section><section class="pj-page"><p class="pj-kicker">04 / FIELD GUIDE</p><h2>出发前的攻略</h2>'+[...(plan.tips||[]),...(a.unresolved||[])].map(s=>'<p class="pj-note">'+safe(s)+'</p>').join('')+'<p class="pj-note">天气、交通班次、营业与票价均以出发前核实为准。</p></section>'
+ return '<article class="pj-cover"><p class="pj-kicker">SUIFENG / PRIVATE TRAVEL JOURNAL</p><h1>'+safe(plan.city)+'</h1><p>你的私人旅行杂志 · '+safe(plan.start)+' · '+plan.days.length+' 天 / '+safe(plan.people)+' 人</p>'+(plan.demo?journalPhoto(cover):'')+'<p>'+safe(plan.demo?'城市样册 · 地点与费用为示意':'出发前核对营业、时间、价格及预约')+'</p><h2>'+safe(sum.amount)+'</h2><p>'+safe(sum.description)+' · '+t.unknown+' 项价格待核实</p></article>'+days+'<section class="pj-page"><p class="pj-kicker">02 / STAYS</p><h2>住宿</h2><p>每晚单独查看 · 不代表已完成预订</p>'+stays+'</section><section class="pj-page"><p class="pj-kicker">03 / EXPENSES</p><h2>费用手账</h2><h3>'+safe(sum.amount)+'</h3><p>'+safe(sum.description)+' · '+t.unknown+' 项价格待核实</p>'+costs+'</section><section class="pj-page"><p class="pj-kicker">04 / FIELD GUIDE</p><h2>出发前的攻略</h2>'+[...(plan.tips||[]),...prepTaskPrintLines(plan)].map(s=>'<p class="pj-note">'+safe(s)+'</p>').join('')+'<p class="pj-note">天气、交通班次、营业与票价均以出发前核实为准。</p></section>'
 }
 async function printJournal(){
  sheet.close();const el=document.createElement('div');el.className='printout private-journal';el.innerHTML=journalMarkup();document.body.append(el);
@@ -341,7 +341,7 @@ function save(notify=true){
  if(write('saved',list)){saved.splice(0,saved.length,...list);if(notify)say('已存至这个浏览器的「我的行程」')}
 }
 function snapshot(){past=copy(plan)}
-function commit(msg){plan.localEdited=true;const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);if(saved.some(p=>p.id===plan.id))save(false);trip();say(msg)}
+function commit(msg){plan.localEdited=true;plan.preparation=null;const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);if(saved.some(p=>p.id===plan.id))save(false);trip();say(msg)}
 function costs(){
  const t=total(plan),limit=plan.budget,summary=budgetSummary(plan,t);
  modal('费用手册',`<small>${safe(plan.people)} 人 · 人民币</small><h3>${safe(summary.description)}</h3><div class="between"><span class="cost">${safe(summary.amount)}</span><span>${limit?'预算 '+money(limit):'未设预算'}</span></div>
@@ -460,14 +460,14 @@ function exportView(){
  const t=total(plan),a=tripAudit(plan),summary=budgetSummary(plan,t);
  const header=[plan.city+' · '+plan.days.length+' 天 · '+plan.people+' 人',plan.start+' 出发'+(plan.origin?' · '+plan.origin+'出发':''),plan.demo?'城市样册 · 地点、时间、费用为示意':'规划结果 · 出发前核实营业、预约和班次',summary.description,summary.amount+'（来源价格与手动填写 '+money(t.known)+'，估算 '+money(t.estimate)+'）',t.unknown+' 项费用待核实'];
  const days=plan.days.map((d,i)=>'\n第 '+(i+1)+' 天 '+d.date+(d.note?' · '+d.note:'')+'\n'+[...d.items,...(d.extra||[])].map(x=>[(x.start||'时间待定')+(x.end?'–'+x.end:''),x.name+'（'+(kinds[x.type]||x.type||'行程')+'）',priceText(x),x.note||'',x.price_source||'',x.address?'地址 '+x.address:'',routeText(x)?'路程 '+routeText(x):'',[...new Set([x.price_url,x.venue_url,x.menu_url,x.website,x.menu].filter(Boolean))].join('  ')].filter(Boolean).join('  ')).join('\n'));
- const closing=['\n出发前还要确认',...(a.unresolved.length?a.unresolved:['核对营业时间与交通班次']),'\n费用待核实项',...a.unknown.map(v=>'第 '+(v.di+1)+' 天 · '+v.x.name)];
+ const closing=['\n出发前还要确认',...prepTaskText(plan),'\n费用待核实项',...a.unknown.map(v=>'第 '+(v.di+1)+' 天 · '+v.x.name)];
  const text=[...header,...days,...closing].join('\n');
  modal('带上你的私人旅行杂志','<p>每一天独立成章，住宿、费用与出发攻略分别查看。修改后导出当前版本。</p><div class="actions">'+b('copy','复制文字','plain')+b('print','打印 / 存为 PDF','plain')+b('download','下载杂志 PDF','cta')+'</div><div class="private-journal pj-preview">'+journalMarkup()+'</div><details><summary>查看可复制文字版</summary><div class="result-text">'+safe(text)+'</div></details>');
  const get=a=>sheet.querySelector('[data-a='+a+']');
  get('copy').onclick=async()=>{try{await navigator.clipboard.writeText(text);sheet.close();say('行程已复制')}catch{get('copy').textContent='请选中下方文字复制'}};
  get('print').onclick=printJournal;
  get('download').onclick=()=>{
-  if(typeof pdfJob==='undefined'||!pdfJob||variant<0||choices[variant]?.id!==plan.id||plan.localEdited){printJournal();return}
+  if(typeof pdfJob==='undefined'||!pdfJob||variant<0||choices[variant]?.id!==plan.id||plan.localEdited||Object.keys(plan.prepChecked||{}).length){printJournal();return}
   const a=document.createElement('a');a.href='/api/pdf?job='+encodeURIComponent(pdfJob)+'&variant='+variant;
   a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();a.remove();
  }
@@ -568,7 +568,7 @@ async function act(token){
  case 'undo':if(past){plan=past;past=null;active=firstStop();commit('已撤销上次修改')}break;
  case 'hotel':hotel();break;
  case 'food':food();break;
- case 'prep':prep();break;
+ case 'prep':await prep();break;
  case 'jump':{const [di,ni]=val.split(',').map(Number);prepJump(di,ni);break}
  case 'copyPrep':await copyPrep();break;
  case 'cost':costs();break;

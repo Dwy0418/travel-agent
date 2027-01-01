@@ -360,7 +360,7 @@ def _item_links(item, seen):
     kind=str(item.get("type") or "")
     price_label=("房价参考" if kind in ("hotel","accommodation") else
                  "购票参考" if kind=="transport" else "门票信息" if kind=="attraction" else "费用来源")
-    for key,label in (("price_url",price_label),("schedule_url","航班时刻")):
+    for key,label in (("price_url",price_label),("schedule_url","航班时刻"),("booking_url","预约说明"),("opening_url","开放公告")):
         url=journal.image_url(item.get(key))
         if url and url.startswith(("https://","http://")) and url not in seen:
             seen.add(url);links.append((label,url))
@@ -720,7 +720,40 @@ def _guide(pdf,result,v,cover=None):
         _kicker(pdf,"NEEDS YOUR ATTENTION")
         for issue in v["issues"]:
             _text(pdf,"• "+str(issue),10,RUST,5.2)
-    _kicker(pdf,"TRAVEL CHECKLIST")
+    from . import preparation
+    prep=preparation.build(result)
+    if prep["tasks"]:
+        _kicker(pdf,"PREPARATION / ACTION LIST")
+        _text(pdf, f"已自行确认 {prep['done']} / {prep['total']} 项 · 日期是建议办理日，不是官方截止日；未代订。",9,MUTED,4.5)
+        x=pdf.l_margin;right=x+29;width=pdf.epw-29
+        for stage in preparation.STAGES:
+            stage_tasks=[t for t in prep["tasks"] if t["stage"]==stage]
+            if not stage_tasks: continue
+            if pdf.will_page_break(30): pdf.add_page();_kicker(pdf,"PREPARATION / CONT.")
+            pdf.ln(1.4)
+            _text(pdf,stage,11,RUST,6,family="serif")
+            for task in stage_tasks:
+                title=f"{task['title']}（{task['when']}）"
+                status="已自行确认" if task["done"] else "未标记 · "+task["action"].removeprefix("已")
+                note=task.get("source_note") or (task["detail"] if task["category"] in ("dietary","comfort") else "")
+                pdf.set_font("noto",size=9.7)
+                lines=pdf.multi_cell(width,5.1,_clean(title),dry_run=True,output="LINES")
+                pdf.set_font("noto",size=8)
+                note_lines=pdf.multi_cell(width,4.2,_clean(note),dry_run=True,output="LINES") if note else []
+                height=5.1*max(1,len(lines))+4.4+4.2*len(note_lines)+2
+                if pdf.will_page_break(height):
+                    pdf.add_page();_kicker(pdf,"PREPARATION / CONT.");_text(pdf,stage,10,RUST,5.5)
+                y=pdf.get_y()
+                _text(pdf,task["due"] or "日期确定后",9,MUTED,5.1,x,27)
+                pdf.set_xy(right,y)
+                _text(pdf,title,9.7,INK,5.1,right,width)
+                _text(pdf,status,8,MUTED,4.4,right,width)
+                if note:_text(pdf,note,8,MUTED,4.2,right,width)
+                pdf.ln(.6)
+        _text(pdf,"每日行程中的来源链接可供办理参考；在随风行前准备页标记实际完成情况。",8,MUTED,4.2)
+        pdf.ln(2)
+        _rule(pdf)
+    _kicker(pdf,"TRAVEL NOTES")
     tips=list(dict.fromkeys(str(t).strip() for t in v["tips"] if str(t).strip()))
     # The model's day-by-day recap predates final venue selection. It duplicates the
     # authoritative itinerary and can refer to superseded hotels; never publish it.

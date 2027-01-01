@@ -229,6 +229,53 @@ def expense_html(result):
         if not result.get("release_checked") or accounting(it): rows.append((f'第 {day.get("day")} 天',text(it.get("name"),"费用待核实"),text(it.get("price_note") or it.get("price_source")),price(it)))
     return panel_html("03 / EXPENSES","费用手账",f'已计价小计 {money(v["total"])} / 预算 {money(v["cap"])} · {budget_caption(v)}',rows)
 
+def preparation_header_html(prep):
+    from . import preparation
+    done,total=prep["done"],prep["total"]
+    ratio=round(100*done/total) if total else 0
+    pending=next((task for task in prep["tasks"] if not task["done"]),None)
+    if prep["blockers"]:
+        next_step="先完成下面的规划问题，再按清单办理。"
+    elif pending:
+        next_step="下一件事 · "+pending["title"]+"（建议 "+pending["due_label"]+"）"
+    else:
+        next_step="已自行确认全部事项；实际行程仍以订单和公告为准。" if total else "尚无具体办理事项。"
+    return (f'<div class="journal"><section class="journal-panel journal-preparation">'
+            '<div class="journal-kicker">BEFORE YOU GO / READY TO TRAVEL</div>'
+            '<h2>出发之前，一件一件准备好</h2>'
+            f'<div class="journal-prep-progress"><strong>{done}<span> / {total}</span></strong><span>项已自行确认</span></div>'
+            f'<div class="journal-bar"><i style="width:{ratio}%"></i></div>'
+            f'<div class="journal-prep-next">{escape(next_step)}</div>'
+            f'<p class="journal-detail">{escape(preparation.NOTICE)}</p></section></div>')
+
+
+def preparation_task_html(task):
+    links=" · ".join(f'<a href="{escape(link["url"],quote=True)}" target="_blank" rel="noopener noreferrer">'
+                     f'{escape(link["label"])} ↗</a>' for link in task["links"])
+    due=task["due_label"]
+    return (f'<div class="journal"><div class="journal-prep-row">'
+            f'<div class="journal-kicker">建议办理日 · {escape(due)}</div>'
+            f'<div class="journal-name">{escape(task["title"])}</div>'
+            f'<div class="journal-prep-when">{escape(task["when"])}</div>'
+            f'<div class="journal-detail">{escape(task["detail"])}</div>'
+            f'<div class="journal-prep-state">{"已自行确认" if task["done"] else "尚未标记完成"}'
+            +("　"+links if links else "")+'</div></div></div>')
+
+
+def preparation_html(result):
+    """Read-only copy for the downloadable offline handbook."""
+    from . import preparation
+    prep=preparation.build(result)
+    rows=[]
+    for stage in preparation.STAGES:
+        tasks=[t for t in prep["tasks"] if t["stage"]==stage]
+        if tasks:
+            rows.append('<div class="journal"><h3 class="journal-prep-heading">'+escape(stage)+'</h3></div>')
+            rows.extend(preparation_task_html(t) for t in tasks)
+    blockers=''.join('<div class="journal-note">'+escape(b)+'</div>' for b in prep["blockers"])
+    return preparation_header_html(prep)+'<div class="journal">'+blockers+'</div>'+''.join(rows)
+
+
 def guide_html(result):
     v=overview(result); rows=[]
     for i,issue in enumerate(v["issues"],1): rows.append((f"{i:02d}","待确认",issue,""))

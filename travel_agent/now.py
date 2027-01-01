@@ -218,12 +218,13 @@ def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos:
     cover=None
     parts=[journal.cover_html(result,featured=feature(cover),embedded=embedded(cover))]
     day_links="".join(f'<a href="#travel-day-{int(day.get("day") or i+1)}">第 {int(day.get("day") or i+1)} 天</a>' for i,day in enumerate(v["days"]))
-    parts.append('<nav class="mag-nav">'+day_links+'<a href="#stays">住宿</a><a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
+    parts.append('<nav class="mag-nav">'+day_links+'<a href="#preparation">行前准备</a><a href="#stays">住宿</a><a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
     for i,d in enumerate(v["days"]):
         photo=photos.get(i)
         images={j:embedded(p) for (n,j),p in place_photos.items() if n==i} if place_photos is not None else None
         parts.append(journal.chapter_html(d,featured=feature(photo),embedded=embedded(photo),place_images=images,published=strict))
-    parts.extend(('<section id="stays">'+journal.lodging_html(result)+'</section>',
+    parts.extend(('<section id="preparation">'+journal.preparation_html(result)+'</section>',
+                  '<section id="stays">'+journal.lodging_html(result)+'</section>',
                   '<section id="expenses">'+journal.expense_html(result)+'</section>',
                   '<section id="guide">'+journal.guide_html(result)+'</section>'))
     title=v["city"]+" · 私人旅行杂志"
