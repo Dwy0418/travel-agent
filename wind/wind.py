@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -119,7 +119,7 @@ def present(r, reference=None):
             display=journal.price(row)
             label=('待核实' if journal.price_pending(row) else '预算上限' if '预算上限' in display else '估算' if '估算' in display else '免费' if display=='免费' else '¥0' if amount==0 else '来源价格')
             x['source_price']={'amount':amount,'pending':journal.price_pending(row),'label':label,'display':display}
-            x['route']=take(row.get('route') or {},'from mode minutes distance_m driving_distance_m provider summary depart_at cross_city_access from_previous_night self_drive')
+            x['route']=take(row.get('route') or {},'from mode minutes distance_m driving_distance_m driving_minutes drive_rest_buffer_minutes scenic_shuttle estimated provider summary depart_at cross_city_access from_previous_night self_drive')
             x['journal_photo']=str(row.get('journal_photo') or '')
             x['photo_checked']=bool(row.get('photo_checked'))
             if journal.image_url(x['journal_photo']):x['photo_key']=hashlib.sha256(x['journal_photo'].encode('utf8')).hexdigest()[:32]
@@ -133,6 +133,7 @@ def present(r, reference=None):
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),source_ref=reference,
                 route_title=journal.route_title(r),edition_id=journal.edition_id(r),date_label=journal.reference_date_label(r),
+                comparison=comparison.profile(r),
                 formal_budget={'total':overview['total'],'cap':overview['cap'],'pending':overview['pending'],'missing_stays':overview['missing_stays'],'caption':journal.budget_caption(overview)} if r.get('release_checked') else None,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
                 preparation=preparation.build(r),
@@ -308,7 +309,7 @@ def handle(op,p):
             if isinstance(job.error,journal.ReleaseError):return {'error':str(job.error)}
             if isinstance(job.error,agent.AgentError):return {'error':'这次没能规划成功：'+zh_labels.friendly_error(job.error)}
             return {'error':'未能生成完整行程。请检查地图和模型服务，或修改旅行条件再试。'}
-        return {'plans':plans}
+        return {'plans':plans,'comparison_context':comparison.cohort([p['comparison'] for p in plans])}
     raise ValueError
 
 def stop_orphaned_jobs():

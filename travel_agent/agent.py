@@ -1943,6 +1943,9 @@ class TravelAgent:
             cur["route_minutes"] = minutes
             cur["route"] = {"from": prev["name"], "mode": mode, "minutes": minutes,
                             "distance_m": route.get("distance_m"), "provider": route.get("map_provider")}
+            if mode=="driving":
+                cur["route"].update(driving_minutes=drive_min,drive_rest_buffer_minutes=rest_buffer)
+            if route.get("estimated") is True:cur["route"]["estimated"]=True
             if travel_constraints.get("local_self_drive") and mode=="driving":cur["route"]["self_drive"]=True
             if route.get("scenic_shuttle"):
                 cur["route"].update(scenic_shuttle=True,driving_distance_m=route.get("driving_distance_m"),source_url=route.get("source_url"))

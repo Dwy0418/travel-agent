@@ -9468,6 +9468,7 @@ def _go_home() -> None:
     st.session_state.pop("_undo", None)
     st.session_state.pop("result",None)
     st.session_state.pop("_plan_choices", None)
+    st.session_state.pop("_comparison_archive",None)
     st.session_state.pop("_pdf_cache", None)
     st.session_state.pop("_outline_diff_note", None)
     st.session_state.pop("_agent_job",None)
@@ -9488,6 +9489,8 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         st.session_state["_form_hint"] = accessibility_evidence.blocker(payload)
         return False
     if not payload.get("edit_day"):
+        st.session_state.pop("_comparison_archive",None)
+        st.session_state.pop("compare_base",None);st.session_state.pop("compare_other",None)
         st.session_state["_last_payload"] = dict(payload)
         st.session_state.pop("_undo", None)
     st.session_state.pop("_outline_diff_note", None)
@@ -11018,53 +11021,90 @@ def render_digest_block(result: dict[str, Any]) -> None:
 
 
 def _pick_plan_choice(index: int) -> None:
-    """选中一套并行方案：落到结果页，其余方案丢弃（仍留在历史里）。"""
-    choices = list(st.session_state.get("_plan_choices") or [])
-    if not (0 <= index < len(choices)):
-        return
-    chosen = choices[index]
-    st.session_state.pop("_plan_choices", None)
-    _reset_trip_controls()
-    st.session_state["result"] = chosen
-    st.session_state["_variant_note"] = (chosen.get("variant") or {}).get("label") or ""
+    """Choose an immutable comparison edition, keeping the rest for review."""
+    from travel_agent import execution
+    s=st.session_state;choices=list(s.get("_plan_choices") or [])
+    if not 0<=index<len(choices):return
+    originals=deepcopy(choices)
+    for candidate in originals:candidate.setdefault("_local_id",uuid.uuid4().hex)
+    chosen=deepcopy(originals[index]);ident=chosen["_local_id"]
+    # A user may have modified a previously selected copy. Never overwrite that
+    # archive just because they return to the original comparison edition.
+    for old in (store.get_trip(ident),store.history_get(ident)):
+        if old and execution.fingerprint(store.restore_result(old))!=execution.fingerprint(chosen):
+            chosen["_local_id"]=uuid.uuid4().hex;originals[index]["_local_id"]=chosen["_local_id"];break
+    s["_comparison_archive"]=originals;s.pop("_plan_choices",None)
+    _reset_trip_controls();s["result"]=chosen
+    s["_variant_note"]=(chosen.get("variant") or {}).get("label") or journal.edition_id(chosen)
+
+
+def _comparison_delta(a,b):
+    from travel_agent import comparison
+    values=[]
+    if a['per_person'] is not None and b['per_person'] is not None:values.append(f"人均费用 {b['per_person']-a['per_person']:+,.2f} 元")
+    if a['drive_km'] is not None and b['drive_km'] is not None:values.append(f"已记录驾车里程 {b['drive_km']-a['drive_km']:+,.1f} 公里")
+    if a['drive_minutes'] is not None and b['drive_minutes'] is not None:
+        diff=b['drive_minutes']-a['drive_minutes'];values.append(f"已记录驾驶时间 {'+' if diff>=0 else '−'}{comparison.duration_text(abs(diff))}")
+    elif a['mixed_segments'] or b['mixed_segments']:values.append("景区混合接驳未拆驾驶分钟，驾驶时间不能完整对比")
+    if a['hotel_switches'] is not None and b['hotel_switches'] is not None:values.append(f"换酒店 {b['hotel_switches']-a['hotel_switches']:+d} 次")
+    return ' · '.join(values) or '来源数据不足，不作数值比较。'
 
 
 def _render_plan_choices(choices: list[dict[str, Any]]) -> None:
-    """多方案对比页：先看差异再决定，不默认替用户选一套。"""
-    st.subheader(f"这次并行了 {len(choices)} 套方案")
-    st.caption(
-        "硬条件（城市、天数、人数、预算）完全一致，只有取舍不同。"
-        "每套都各自查了地点与路线，所以模型调用是单套的 "
-        f"{len(choices)} 倍；挑一套继续，其余不会占用你的存档。"
-    )
-    cols = st.columns(len(choices))
-    for index, (col, item) in enumerate(zip(cols, choices)):
-        days = (item.get("itinerary") or {}).get("days") or []
-        constraint = item.get("constraints") or {}
-        spots = [str(entry.get("name") or "") for day in days for entry in (day.get("items") or [])
-                 if str(entry.get("type") or "") == "attraction"]
-        total = float((item.get("budget") or {}).get("total") or 0)
-        label = (item.get("variant") or {}).get("label") or f"方案 {index + 1}"
-        with col, st.container(border=True):
-            st.markdown(f"#### {label}")
-            st.caption(f"{constraint.get('city', '')} · {len(days)} 天 · "
-                       f"{constraint.get('people', '')} 人 · 景点 {len(spots)} 个")
-            st.metric("明细合计", f"¥{total:,.0f}")
-            if (item.get("budget") or {}).get("over"):
-                st.caption("⚠️ 已超出你给的总预算")
-            for day in days[:3]:
-                names = [str(entry.get("name") or "") for entry in (day.get("items") or [])
-                         if str(entry.get("type") or "") in ("attraction", "food")][:3]
-                st.caption(f"第{day.get('day')}天 · " + " / ".join(n for n in names if n))
-            if st.button("用这套", key=f"pick_variant_{index}", type="primary", width="stretch"):
-                _pick_plan_choice(index)
-                st.rerun()
-    st.caption("差异主要在取舍：想看更多细节可以选一套进结果页，再点「返回首页」换另一套重来。")
-    back = st.columns([1, 1, 2])[0]
-    if back.button("都不用，回首页", key="variant_cancel", width="stretch"):
-        st.session_state.pop("_plan_choices", None)
-        studio.go("home")
-        st.rerun()
+    """Compare actual source-derived tradeoffs, not model labels."""
+    from travel_agent import comparison
+    profiles=[comparison.profile(item) for item in choices];cohort=comparison.cohort(profiles)
+    st.subheader("选一条更适合自己的路线")
+    if cohort['comparable']:
+        st.caption("同行人数、日期、预算、交通、住宿及已记录硬条件一致；所有候选均通过正式校验。" + ("各路线必去地点不同，请按实际目的地取舍。" if cohort['route_goals_differ'] else "必去地点条件一致。"))
+    else:
+        st.warning("方案不是完全同条件的正式比较："+("、".join(cohort['differences']) or "有未通过正式校验的方案")+"。不可仅凭单项金额判优。")
+    if len(profiles)>1:
+        a,b=st.columns(2)
+        fmt=lambda i:f"方案 {i+1} · {profiles[i]['title']}"
+        ia=a.selectbox("对比基准",range(len(profiles)),format_func=fmt,key="compare_base")
+        ib=b.selectbox("与哪套比较",range(len(profiles)),index=min(1,len(profiles)-1),format_func=fmt,key="compare_other")
+        if ia==ib:st.caption("请选择两套不同路线。")
+        else:st.info(f"方案 {ib+1} 相对方案 {ia+1}："+_comparison_delta(profiles[ia],profiles[ib]))
+    st.caption("里程与时长为已有地图段的参考数值，不是实际行驶里程，不包含未记录接驳；安全停车、景区区间车与飞机不计为驾驶。休息为计划休息／简餐时段。")
+    for begin in range(0,len(profiles),2):
+        cols=st.columns(min(2,len(profiles)-begin))
+        for col,i in zip(cols,range(begin,min(begin+2,len(profiles)))):
+            p=profiles[i];item=choices[i]
+            with col,st.container(border=True):
+                st.caption(f"PLAN {i+1:02d} · {p['edition']} · {p['status']}")
+                st.markdown(f"#### {p['title']}")
+                if p['label']:st.caption(p['label'])
+                st.caption(f"{p['base'].get('origin') or '出发地未列明'} → {p['base'].get('city') or '目的地未列明'} · {p['days']} 天 · {p['people'] or '人数未列明'} 人 · {p['reference_date']} {p['base'].get('start_date') or '未设'}")
+                if p['total'] is not None:
+                    st.metric("人均参考费用",f"¥{p['per_person']:,.2f}" if p['per_person'] is not None else '缺人数依据')
+                    st.caption(f"全团 ¥{p['total']:,.2f} / "+(f"上限 ¥{p['cap']:,.2f}" if p['cap'] else "没有预算上限")+" · 不是已付款订单")
+                else:st.warning('未通过正式费用/路线验收，不作为可执行方案。')
+                if p['drive_km'] is not None:st.write(f"已记录驾车 **{p['drive_km']:,.1f} 公里** · {p['source_segments']} 段地图接驳记录")
+                elif p['known_drive_km'] is not None:st.write(f"已知驾车里程至少 {p['known_drive_km']:,.1f} 公里，另有未拆分段")
+                elif p['connection_minutes'] is not None:st.write('已记录接驳排程 '+comparison.duration_text(p['connection_minutes'])+'（不限驾驶）')
+                if p['drive_minutes'] is not None:st.write(f"驾驶参考 {comparison.duration_text(p['drive_minutes'])} · 最长第 {p['max_drive_day']} 天 {comparison.duration_text(p['max_drive_minutes'])}")
+                elif p['mixed_segments']:st.caption(f"已知驾驶 {comparison.duration_text(p['known_drive_minutes'])}；{p['mixed_segments']} 段混合接驳未拆驾驶时间，最长驾驶日不判定")
+                if p['hotel_switches'] is not None:st.write(f"{p['nights']} 晚 · 换酒店 {p['hotel_switches']} 次 · 最长连住 {p['longest_stay']} 晚")
+                else:st.caption('酒店夜数或身份未完整，不猜测换店次数。')
+                st.write('计划休息／简餐 '+comparison.duration_text(p['rest_minutes']))
+                if p['max_activity_minutes'] is not None:st.caption(f"最大首末活动跨度：第 {p['max_activity_day']} 天 {comparison.duration_text(p['max_activity_minutes'])}")
+                if p['goals']:
+                    st.write(f"指定去处 {sum(g['matched'] for g in p['goals'])}/{len(p['goals'])} 达成 · "+'、'.join(g['name']+('（未满足）' if not g['matched'] else '') for g in p['goals']))
+                elif p['unparsed_goals']:st.caption('指定去处未结构化，无法可靠比较。')
+                else:st.caption(f"{p['visit_count']} 处游览 · 无指定必去清单")
+                with st.expander("查看全部日期与住宿"):
+                    for d in p['daily']:
+                        st.write(f"第 {d['day']} 天 · {d['title']}")
+                        if d['stops']:st.caption('、'.join(d['stops']))
+                        if d['hotel']:st.caption('住宿 · '+d['hotel'])
+                        st.caption('计划休息／简餐 '+comparison.duration_text(d['rest_minutes']))
+                        if d['drive_minutes'] is not None:st.caption('驾驶参考 '+comparison.duration_text(d['drive_minutes']))
+                        elif d['drive_partial']:st.caption('混合接驳未拆分驾驶时长')
+                if st.button("打开正式手册" if p['formal'] else '查看草稿',key=f"pick_variant_{i}",type="primary",width="stretch"):
+                    _pick_plan_choice(i);st.rerun()
+    if st.button("都不用，回首页",key="variant_cancel",width="stretch"):
+        st.session_state.pop("_plan_choices",None);st.session_state.pop("_comparison_archive",None);st.session_state.pop("result",None);studio.go("home");st.rerun()
 
 
 def render_preparation(result: dict[str, Any]) -> None:
@@ -11139,9 +11179,12 @@ def show_result(result: dict[str, Any]) -> None:
     render_dashboard(result, itinerary, days)
     # ci-export-call 导出与分享中心（第 6 部分）：分享链接 + 日历(.ics) + 每日路线图
     _remember_trip(result)
+    if st.session_state.get("_comparison_archive"):
+        if st.button("返回原方案对比（不重新生成）",key="return_comparison"):
+            st.session_state["_plan_choices"]=deepcopy(st.session_state["_comparison_archive"]);st.rerun()
     variant_note = st.session_state.pop("_variant_note", "")
     if variant_note:
-        st.caption(f"这套来自并行方案「{variant_note}」；另外几套仍在「我的行程 · 最近生成」里。")
+        st.caption(f"这套来自正式对比「{variant_note}」；原方案保留在本次会话，可直接返回比较，不必重新生成。")
     if result.get("example"):
         st.caption("离线示例 · 时间和费用仅供体验，未查询地图、天气和票务。")
     if result.get("draft"):

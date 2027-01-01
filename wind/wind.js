@@ -181,7 +181,7 @@ function example(k,style,use){
  return {city:c.name,start,days,people:use?form.people:2,budget:use?form.budget:null,origin:use?form.origin:'',label:['经典稳妥','深度小众','省时省力'][style],demo:true,source:'城市样册',tips:[c.tip],issues:[],abroad:k!==0};
 }
 function examples(k,multi,use=false){
- compareDiff=false;
+ compareDiff=false;comparisonContext=null;
  choices=(multi?[0,1,2]:[0]).map(i=>example(k,i,use));if(multi)compare();else enter(choices[0],!use&&k>0?1:0);
 }
 function price(x){
@@ -214,8 +214,34 @@ function budgetSummary(p,t=total(p)){
  const amount=t.all.length===t.unknown?'暂无可计入金额':(partial?'已计入部分 ':'')+money(t.sum);
  return {partial,description,amount};
 }
-let compareDiff=false;
+let compareDiff=false,comparisonContext=null;
+function profileDuration(n){return n==null?'缺少独立时长':(Math.floor(n/60)?Math.floor(n/60)+'小时':'')+(n%60||!Math.floor(n/60)?n%60+'分':'')}
+function compareMoney(n){return '¥'+Number(n).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function comparisonDelta(a,b){
+ const parts=[];
+ if(a.per_person!=null&&b.per_person!=null){const x=Math.round((b.per_person-a.per_person)*100)/100;parts.push('人均费用 '+(x>=0?'+':'−')+compareMoney(Math.abs(x)))}
+ if(a.drive_km!=null&&b.drive_km!=null){const x=Math.round((b.drive_km-a.drive_km)*10)/10;parts.push('已记录驾车里程 '+(x>=0?'+':'')+x.toFixed(1)+' 公里')}
+ if(a.drive_minutes!=null&&b.drive_minutes!=null){const x=b.drive_minutes-a.drive_minutes;parts.push('已记录驾驶时间 '+(x>=0?'+':'−')+profileDuration(Math.abs(x)))}else if(a.mixed_segments||b.mixed_segments)parts.push('景区混合接驳未拆驾驶时长，不完整比较驾驶时间');
+ if(a.hotel_switches!=null&&b.hotel_switches!=null){const x=b.hotel_switches-a.hotel_switches;parts.push('换酒店 '+(x>=0?'+':'')+x+' 次')}
+ return parts.join(' · ')||'来源数据不足，不作数值比较。';
+}
+function formalComparison(){
+ const ps=choices.map(p=>p.comparison),context=comparisonContext||{comparable:false,differences:['比较条件来源未保留'],route_goals_differ:true};
+ const common=name=>ps.every(p=>p.daily.some(d=>d.stops.includes(name)));
+ const metric=(label,value,detail='')=>'<div class="compare-metric"><small>'+safe(label)+'</small><strong>'+safe(value)+'</strong>'+(detail?'<small>'+safe(detail)+'</small>':'')+'</div>';
+ const card=(p,i)=>`<article class="option formal-option"><div class="kicker">PLAN ${pad(i+1)} / ${safe(p.edition)}</div><h2>${safe(p.title)}</h2><span>${safe(p.status)} · ${safe(p.days)} 天 · ${safe(p.people==null?'人数未列明':p.people+' 人')} · ${safe(p.reference_date)} ${safe(p.base.start_date||'')}</span>
+ <div class="compare-price"><small>人均参考费用</small><strong>${p.per_person==null?'缺人数依据':compareMoney(p.per_person)}</strong><small>${p.total==null?'未过正式费用验收':'全团 '+compareMoney(p.total)+(p.cap?' / 上限 '+compareMoney(p.cap):' / 没有预算上限')}</small></div>
+ <div class="compare-metrics">${metric('已记录驾车里程',p.drive_km==null?(p.known_drive_km==null?'未记录':p.known_drive_km+'+ 公里'):p.drive_km.toFixed(1)+' 公里',p.source_segments+' 段地图接驳记录')}${metric('已记录驾驶时长',p.drive_minutes==null?(p.mixed_segments?'已知 '+profileDuration(p.known_drive_minutes)+'+':'未记录'):profileDuration(p.drive_minutes),p.max_drive_day?'最长 D'+pad(p.max_drive_day)+' · '+profileDuration(p.max_drive_minutes):p.mixed_segments?p.mixed_segments+' 段景区接驳未拆分钟':'')}${metric('住宿节奏',p.hotel_switches==null?'酒店身份不完整':p.hotel_switches+' 次换店',p.longest_stay==null?'':p.nights+' 晚 · 最长连住 '+p.longest_stay+' 晚')}${metric('休息／简餐安排',profileDuration(p.rest_minutes),p.max_activity_minutes==null?'':'最大活动跨度 D'+pad(p.max_activity_day)+' · '+profileDuration(p.max_activity_minutes))}</div>
+ <div class="compare-goals"><small>${p.goals.length?'指定去处 '+p.goals.filter(g=>g.matched).length+'/'+p.goals.length+' 达成':p.unparsed_goals?'未结构化指定去处':'无指定必去名单'}</small><p>${safe(p.goals.map(g=>g.name+(g.matched?'':'（未满足）')).join(' · ')||p.visit_count+' 处游览')}</p></div>
+ <details><summary>${compareDiff?'查看各日不同地点':'查看全部 '+p.days+' 天路线'}</summary>${p.daily.map(d=>'<div class="routepoint"><span class="red">DAY '+pad(d.day)+'</span><br>'+safe((compareDiff?d.stops.filter(n=>!common(n)):d.stops).join(' · ')||d.title)+(d.hotel?'<small>住宿 · '+safe(d.hotel)+'</small>':'')+'<small>计划休息／简餐 '+safe(profileDuration(d.rest_minutes))+'</small>'+(d.drive_minutes!=null?'<small>驾驶参考 '+safe(profileDuration(d.drive_minutes))+'</small>':d.drive_partial?'<small>景区接驳未拆驾驶时间</small>':'')+'</div>').join('')}</details>
+ ${b('pick:'+i,'打开正式手册 '+icon('arrow'),'cta')}</article>`;
+ const pair=(id,index)=>'<label>方案<select id="'+id+'">'+ps.map((p,i)=>'<option value="'+i+'" '+(i===index?'selected':'')+'>方案 '+(i+1)+' · '+safe(p.title)+'</option>').join('')+'</select></label>';
+ const commonBase=ps[0].base;const note=context.comparable?`${commonBase.origin} → ${commonBase.city} · ${ps[0].days} 天 · ${ps[0].people} 人 · ${commonBase.budget?'上限 '+compareMoney(commonBase.budget):'没有预算上限'}${commonBase.local_self_drive?' · 当地自驾':''}；共同条件一致，均通过正式校验。`+(context.route_goals_differ?'各路线指定去处不同，请按你想去的地方取舍。':'指定去处条件一致。'):'并非同条件比较 · '+(context.differences||[]).join('、')+'。不可仅凭金额判优。';
+ view('compare','<div class="screen">'+nav('')+'<section class="wrap"><div class="kicker">ROUTE SELECTION / 正式路线对比</div><h1>选一条更适合自己的路线</h1><p class="compare-context">'+safe(note)+'</p><div class="compare-pair">'+pair('pairBase',0)+pair('pairOther',Math.min(1,ps.length-1))+'<div id="pairDifference" aria-live="polite"></div></div><div class="compareinfo between"><p class="small">已记录地图段参考，非实际行驶里程。驾驶时间不含安全停车、区间车或飞机；未记录接驳不猜测。方案可随时打开，不重跑。</p>'+b('diff',compareDiff?'显示完整路线':'只看不同地点','chip '+(compareDiff?'on':''))+'</div><div class="compare formal-compare">'+ps.map(card).join('')+'</div></section></div>');
+ const a=$('#pairBase'),b2=$('#pairOther'),out=$('#pairDifference');function update(){const i=Number(a.value),j=Number(b2.value);out.textContent=i===j?'选择两套不同路线。':'方案 '+(j+1)+' 相对方案 '+(i+1)+'：'+comparisonDelta(ps[i],ps[j])}a.onchange=update;b2.onchange=update;update();
+}
 function compare(){
+ if(choices.length>1&&choices.every(p=>p.comparison?.formal)){formalComparison();return}
  const descriptions={'经典稳妥':'优先保留招牌景点','深度小众':'换个角度逛本地街区','省时省力':'减少赶路，留点空闲'};
  const p0=choices[0],groups=choices.map(p=>new Set(p.days.flatMap(d=>d.items.map(x=>x.name))));
  const common=name=>groups.every(group=>group.has(name));
@@ -667,7 +693,7 @@ async function generate(){
   job=response.job;
   while(id===turn){
    const r=await api('poll',{job,background:document.hidden});if(id!==turn)return;
-   if(r.plans){if(document.hidden)document.title="行程已排好 · 随风";compareDiff=false;choices=r.plans;pdfJob=job;job='';paused=null;write('paused',null);if(choices.length>1)compare();else{enter(choices[0]);if(form.multi)say('这次只有一套完整行程。')}return}
+   if(r.plans){if(document.hidden)document.title="行程已排好 · 随风";compareDiff=false;comparisonContext=r.comparison_context||null;choices=r.plans;pdfJob=job;job='';paused=null;write('paused',null);if(choices.length>1)compare();else{enter(choices[0]);if(form.multi)say('这次只有一套完整行程。')}return}
    $('#progress').textContent=r.progress+(r.outline?.length?'　·　已找到 '+r.outline.join('、'):'')+(form.multi?'　·　已处理 '+r.count+' / 3 套':'');
    await new Promise(resolve=>setTimeout(resolve,1400))
   }
