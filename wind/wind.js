@@ -1,5 +1,7 @@
 'use strict';
-const $=q=>document.querySelector(q),root=$('#app'),sheet=$('#sheet'),live=location.protocol==='http:'&&location.host==='127.0.0.1:8516';
+const $=q=>document.querySelector(q),root=$('#app'),sheet=$('#sheet');
+const localCandidate=location.protocol==='http:'&&location.hostname==='127.0.0.1'&&/^\d+$/.test(location.port);
+let live=false,runtimeIssue='';
 const safe=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const paths={
  back:'M20 12H4m7-7-7 7 7 7',next:'M4 12h16m-7-7 7 7-7 7',arrow:'M5 19 19 5M6 5h13v13',down:'m5 9 7 7 7-7',
@@ -41,7 +43,7 @@ const habitKeys=['companion','pace','budget_style','hotel_style','food_style','t
 const oldPrefs=read('prefs',{}),prefs=Object.fromEntries(habitKeys.filter(k=>Object.hasOwn(oldPrefs,k)).map(k=>[k,oldPrefs[k]])),saved=read('saved',[]),copy=v=>JSON.parse(JSON.stringify(v));
 if(Object.keys(oldPrefs).some(k=>!habitKeys.includes(k)))write('prefs',prefs);
 let paused=read('paused',null);
-let form={idea:'',city:live?'':'珠海',origin:'',local_only:false,start_date:tomorrow(),days:2,people:2,rooms:1,rooms_custom:false,budget:3000,budget_custom:false,per_person_target:null,max_walk_km:0,min_rest_minutes:0,max_daily_hours:0,strict_accessibility:false,transport_mode:'auto',multi:false,...prefs,...(paused?.form||{})};
+let form={idea:'',city:localCandidate?'':'珠海',origin:'',local_only:false,start_date:tomorrow(),days:2,people:2,rooms:1,rooms_custom:false,budget:3000,budget_custom:false,per_person_target:null,max_walk_km:0,min_rest_minutes:0,max_daily_hours:0,strict_accessibility:false,transport_mode:'auto',multi:false,...prefs,...(paused?.form||{})};
 function budgetReference(style,people,days){return Math.max(200,(preferenceRates[style]||preferenceRates['均衡性价比']||750)*Math.max(1,Number(people)||1)*Math.max(1,Number(days)||1))}
 function applyRoomDefault(){if(!form.rooms_custom)form.rooms=Math.max(1,Math.ceil(form.people/2))}
 function applyBudgetDefault(){if(!form.budget_custom)form.budget=budgetReference(form.budget_style,form.people,form.days)}
@@ -50,7 +52,6 @@ applyRoomDefault();applyBudgetDefault();
 let page='home',cover=0,active=0,day=0,plan=null,choices=[],past=null,delay=30,query='',filter='全部',limit=12,job='',pdfJob='',variant=0,client='',turn=0,loading=false,prevIdea=form.idea;
 if(paused?.status==='进行中'){
  paused.status='已暂停';write('paused',paused);
- if(live&&paused.client)api('cancel',{client:paused.client}).catch(()=>{});
 }
 const cityIndex=n=>cities.findIndex(c=>c.name===String(n).replace(/市$/,'')),idx=()=>cityIndex(plan.city),D=()=>plan.days[day],items=()=>D().items,selected=()=>items()[active];
 function view(name,html){sheet.close();page=name;root.innerHTML=html;window.scrollTo(0,0)}
@@ -63,7 +64,7 @@ function home(){
  view('home',`<div class="home screen">${nav('home')}<section class="hero"><div class="compose"><div class="kicker inline">${icon('compass',28)} &nbsp; TRAVEL JOURNAL &nbsp; / &nbsp; 随风手册</div><h1>想去哪里，<br>透透气？<i></i></h1>
  <div class="idea"><textarea rows="1" maxlength="500" aria-label="旅行想法" id="idea" placeholder="比如，两个人去珠海玩两天，想看海，别太赶。">${safe(form.idea)}</textarea>${ib('voice','mic','语音输入')}</div>
  <div class="conditions" id="conditions">${conditions()}</div><div class="actions">${b('confirm',(live?'帮我安排':'预览行程')+icon('arrow',24),'cta')}${b('prefs',icon('sliders')+'旅行偏好','inline linkbtn')}</div>
- <div class="samples">${live?'先确认安排，再生成行程':'样册体验 · 不查询实时价格'}${b('compareSample','试试三套方案')}${plan?b('trip','继续上次行程'):''}</div></div>
+ <div class="samples">${live?'先确认安排，再生成行程':runtimeIssue?safe(runtimeIssue):'样册体验 · 不查询实时价格'}${b('compareSample','试试三套方案')}${plan?b('trip','继续上次行程'):''}</div></div>
  <section class="shelf" aria-label="精选旅行手册"><div class="stack">${stack()}</div><div class="row turn">${ib('prev','back','上一本')}<span id="count">${pageNames()}</span>${ib('next','next','下一本')}</div></section></section></div>`);
  const input=$('#idea');input.oninput=()=>{if(form.idea!==input.value)form.fromRoute=false;form.idea=input.value;input.style.height='auto';input.style.height=Math.min(160,input.scrollHeight+1)+'px'};input.oninput();if(!input.value)input.style.height='';
  input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();document.querySelector('[data-a=confirm]').click()}};
@@ -815,9 +816,15 @@ window.addEventListener('pagehide',()=>{
  paused.status='已暂停';write('paused',paused);
  if(live&&client)navigator.sendBeacon('/api/cancel',new Blob([JSON.stringify({client})],{type:'application/json'}));
 });
-home();
-
-
-
-
-
+async function bootRuntime(){
+ if(localCandidate){
+  root.innerHTML='<div class="wrap"><p role="status">正在核对本机服务与当前手册版本…</p></div>';
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),2500);
+  try{const response=await fetch('/api/health',{cache:'no-store',signal:controller.signal});const state=await response.json();const build=document.querySelector('meta[name="suifeng-build"]')?.content;live=!!(response.ok&&state.product==='suifeng-local-runtime-v1'&&build&&state.source_sha256===build);if(!live)runtimeIssue='本机服务与界面版本不匹配，暂仅样册；请从启动器打开当前版本。';}
+  catch{runtimeIssue='未连接可验证的本机服务，暂仅样册；请从启动器打开当前版本。';}
+  finally{clearTimeout(timeout)}
+  if(!live&&!paused?.form?.city&&!form.city)form.city='珠海';
+ }
+ home();
+}
+bootRuntime();

@@ -1,5 +1,10 @@
 @echo off
 setlocal
 if not defined TRAVEL_AGENT_ROOT for %%I in ("%~dp0..") do set "TRAVEL_AGENT_ROOT=%%~fI"
-"%TRAVEL_AGENT_ROOT%\.venv\Scripts\python.exe" -B "%~dp0wind.py" --open
-if errorlevel 1 pause
+if not exist "%TRAVEL_AGENT_ROOT%\launch_local.cmd" (
+  echo Cannot find the local travel-agent source launcher. Check TRAVEL_AGENT_ROOT.
+  pause
+  exit /b 1
+)
+call "%TRAVEL_AGENT_ROOT%\launch_local.cmd" --wind %*
+exit /b %errorlevel%

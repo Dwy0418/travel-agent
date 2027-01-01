@@ -1,5 +1,5 @@
 """Local web companion to travel-agent; serves only the bundled page and API."""
-import os, sys, json, secrets, threading, time, base64, webbrowser, hashlib
+import os, sys, json, secrets, threading, time, base64, webbrowser, hashlib, argparse, socket
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
 from datetime import date
@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -68,7 +68,8 @@ def build():
     content=content.replace('/*STYLES*/',(HERE/'wind.css').read_text('utf-8-sig')+'\n'+ '\n'.join(assets))
     data=json.dumps(catalog(),ensure_ascii=False).replace('<',r'\u003c')
     content=content.replace('/*SCRIPT*/','const routes='+data+';\nconst preferenceRates='+json.dumps(profile.SUGGESTED_PER_PERSON_DAY,ensure_ascii=False)+';\n'+(HERE/'wind.js').read_text('utf-8-sig')+'\n'+(HERE/'wind-prep.js').read_text('utf-8-sig'))
-    SITE.write_text(content,'utf-8')
+    content=local_runtime.stamp_bundle(content,ROOT,HERE)
+    tmp=SITE.with_suffix('.html.building');tmp.write_text(content,encoding='utf-8');os.replace(tmp,SITE)
     print('Built',SITE, len(catalog()), 'routes,', len(PHOTOS),'local photos')
 
 def take(d,keys):
@@ -360,6 +361,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(content)
     def do_GET(self):
         if self.headers.get('Host')!=host:return self.send_error(404)
+        if self.path=='/api/health':
+            runtime=getattr(self.server,'runtime_manifest',None)
+            if not runtime:return self.send_error(503,'Runtime identity unavailable')
+            return self.send_data(json.dumps(runtime).encode('utf8'),'application/json')
         if self.path.startswith('/cover/'):
             p=PHOTOS.get(self.path[7:])
             if not p or not p.is_file(): return self.send_error(404)
@@ -375,7 +380,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith('/api/pdf'):
             return self.send_pdf()
         if self.path!='/':return self.send_error(404)
-        self.send_data(SITE.read_bytes(),'text/html')
+        # Production server freezes the verified bundle at startup, so disk
+        # rebuilds cannot pair a newer page with stale loaded Python modules.
+        page=getattr(self.server,'site_snapshot',None)
+        self.send_data(page if page is not None else SITE.read_bytes(),'text/html')
 
     def send_photo(self):
         qs=parse_qs(urlparse(self.path).query)
@@ -465,25 +473,62 @@ class Handler(BaseHTTPRequestHandler):
             data=json.dumps({'error':'暂时无法读取规划结果，请重试。'}).encode()
         self.send_data(data,'application/json')
 
-if __name__=='__main__':
-    if '--build' in sys.argv:
-        build()
-    else:
-        host='127.0.0.1:8516'
-        try:
-            server=ThreadingHTTPServer(('127.0.0.1',8516),Handler)
-        except OSError as exc:
-            if '--open' not in sys.argv or exc.errno not in (98,10048):raise
-            from urllib.request import urlopen
-            with urlopen('http://'+host+'/',timeout=3) as current:
-                if current.read(256) != SITE.read_bytes()[:256]:raise
-            webbrowser.open('http://'+host+'/')
-            sys.exit(0)
-        print('http://'+host+'/', flush=True)
-        threading.Thread(target=stop_orphaned_jobs,daemon=True).start()
-        if '--open' in sys.argv:webbrowser.open('http://'+host+'/')
-        server.serve_forever()
+class LoopbackServer(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR can otherwise accept another live listener's port.
+    allow_reuse_address=not hasattr(socket,'SO_EXCLUSIVEADDRUSE')
+    def server_bind(self):
+        if hasattr(socket,'SO_EXCLUSIVEADDRUSE'):
+            self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        super().server_bind()
 
 
+def create_server(port=8516,*,snapshot=None,identity=None):
+    """Only loopback; tests may request an ephemeral independent port."""
+    global host
+    data=SITE.read_bytes() if snapshot is None else snapshot
+    expected=local_runtime.manifest(ROOT,HERE,data) if identity is None else identity
+    server=LoopbackServer(('127.0.0.1',port),Handler)
+    host='127.0.0.1:'+str(server.server_address[1]);server.site_snapshot=data;server.runtime_manifest=expected
+    return server
 
 
+def cli(argv=None):
+    global host
+    parser=argparse.ArgumentParser(description='随风本机伴旅（仅127.0.0.1）')
+    parser.add_argument('--build',action='store_true');parser.add_argument('--open',action='store_true');parser.add_argument('--check',action='store_true');parser.add_argument('--port',type=int,default=8516)
+    args=parser.parse_args(argv)
+    if args.build:
+        try:build();return 0
+        except (local_runtime.RuntimeMismatch,OSError,StopIteration) as exc:print('界面构建失败，未覆盖原文件：'+str(exc),file=sys.stderr);return 2
+    if not 1<=args.port<=65535:
+        print('端口必须为1至65535。',file=sys.stderr);return 2
+    host='127.0.0.1:'+str(args.port)
+    try:
+        snapshot=SITE.read_bytes();identity=local_runtime.manifest(ROOT,HERE,snapshot)
+    except (OSError,local_runtime.RuntimeMismatch) as exc:
+        print(str(exc),file=sys.stderr,flush=True);return 2
+    def existing():
+        verdict=local_runtime.compare_service(host,identity)
+        if verdict=='exact':
+            print('本机同版本伴旅已在运行；源码、Python、界面与依赖版本一致。',flush=True)
+            if args.open and not args.check:webbrowser.open('http://'+host+'/')
+            return 0 if args.open or args.check else 2
+        print('当前端口被'+('旧版随风服务' if verdict=='stale' else '未能确认身份的本机服务')+'占用。没有打开不匹配页面、没有终止进程；关闭你自己的旧启动窗口，或明确选择其他空闲端口再启动。',file=sys.stderr,flush=True)
+        return 2
+    if args.check:
+        if not local_runtime.port_available(args.port):return existing()
+        print('正式源码、界面与依赖版本一致；本机端口可用。未启动服务或打开浏览器。',flush=True);return 0
+    if not local_runtime.port_available(args.port):return existing()
+    try:server=create_server(args.port,snapshot=snapshot,identity=identity)
+    except OSError:
+        return existing()
+    print('http://'+host+'/',flush=True)
+    threading.Thread(target=stop_orphaned_jobs,daemon=True).start()
+    if args.open:webbrowser.open('http://'+host+'/')
+    try:server.serve_forever()
+    except KeyboardInterrupt:pass
+    finally:server.server_close()
+    return 0
+
+
+if __name__=='__main__':raise SystemExit(cli())
