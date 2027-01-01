@@ -9485,6 +9485,103 @@ def _snapshot_form() -> None:
         st.session_state["_pending_constraints"] = seed
 
 
+def _local_plan_cookie_name() -> str:
+    """Only the official loopback-bound planner may store a resume capability."""
+    try:
+        if str(st.get_option("server.address") or "") not in ("127.0.0.1","localhost","::1"):
+            return ""
+        host=str(st.context.headers.get("Host") or "")
+        match=re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d{1,5}))?",host)
+        return "suifeng_job_"+(match[1] or str(st.get_option("server.port"))) if match else ""
+    except Exception:return ""
+
+
+def _local_plan_cookie():
+    name=_local_plan_cookie_name()
+    try:return str(st.context.cookies.get(name) or "") if name else ""
+    except Exception:return ""
+
+
+def _plan_owner():
+    import secrets
+    return st.session_state.setdefault("_local_plan_owner",secrets.token_urlsafe(18))
+
+
+def _ensure_local_plan_cookie(job):
+    name=_local_plan_cookie_name();token=st.session_state.get("_local_plan_token")
+    if name and token and st.session_state.get("_agent_job") is job:
+        try:
+            if st.context.cookies.get(name)!=token:
+                _cookie_js(token,3600,name)
+        except Exception:pass
+
+
+def _forget_local_plan_marker(*,clear_cookie=False):
+    st.session_state.pop("_local_plan_token",None)
+    st.session_state.pop("_local_plan_recovered",None)
+    if _local_plan_cookie_name():
+        try:del st.query_params["sf_job"]
+        except KeyError:pass
+        if clear_cookie:_cookie_js("",0,_local_plan_cookie_name())
+
+
+def _local_plan_touch(job,*,scope="app"):
+    token=st.session_state.get("_local_plan_token")
+    if not token:return True
+    from travel_agent import plan_sessions
+    if plan_sessions.registry.touch(token,_plan_owner(),job):return True
+    state=plan_sessions.registry.peek(token)
+    st.session_state.pop("_agent_job",None)
+    _forget_local_plan_marker()
+    if state in ("expired","missing"):
+        _snapshot_form()
+        st.session_state["_form_hint"]="原任务已超过恢复窗口或服务已重启；条件保留时可明确重新确认。"
+    else:st.session_state["_form_hint"]="原任务已在其他页面接回或停止；此页不会重复启动或取消它。"
+    if scope=="app":st.rerun()
+    else:st.rerun(scope=scope)
+    return False
+
+
+def _release_local_plan(job,*,cancel=False):
+    token=st.session_state.get("_local_plan_token")
+    if not token:
+        if cancel:job.cancelled.set()
+        return True
+    from travel_agent import plan_sessions
+    ok=(plan_sessions.registry.cancel(token,_plan_owner(),job) if cancel else
+        plan_sessions.registry.claim(token,_plan_owner(),job))
+    _forget_local_plan_marker(clear_cookie=ok)
+    return ok
+
+
+def _restore_local_plan():
+    """Reconnect a cookie-bound local task, not a URL bearer or a new model call."""
+    if not _local_plan_cookie_name() or st.session_state.get("_agent_job") is not None:return
+    from travel_agent import plan_sessions
+    token=_local_plan_cookie()
+    marker=st.query_params.get("sf_job")=="1"
+    state=plan_sessions.registry.peek(token)
+    if not marker:
+        if state in ("running","complete"):
+            st.info("同一浏览器有一份尚未接回的规划；开启新任务不会覆盖它。")
+            if st.button("接回原规划",key="local_plan_reattach"):
+                st.query_params["sf_job"]="1";st.rerun()
+        return
+    found=plan_sessions.registry.resume(token,_plan_owner())
+    if found.get("job") is not None:
+        st.session_state["_agent_job"]=found["job"]
+        st.session_state["_local_plan_token"]=token
+        st.session_state["_local_plan_recovered"]=True
+        st.session_state["_last_payload"]=found["payload"]
+        return
+    if found.get("payload"):
+        st.session_state["_last_payload"]=found["payload"];_snapshot_form()
+        st.session_state["_form_hint"]="原任务已停止，旅行条件已保留；重新规划需再次确认。"
+    else:
+        st.session_state["_form_hint"]="原任务已不在本机服务中（可能已重启或超过保留期）。请重新确认旅行条件，不会自动开始新规划。"
+    _forget_local_plan_marker(clear_cookie=True);st.rerun()
+
+
 def _go_home() -> None:
     """离开结果页，草稿与最近行程在当前会话内保留。"""
     studio.go("home")
@@ -9495,7 +9592,8 @@ def _go_home() -> None:
     st.session_state.pop("_variant_report",None)
     st.session_state.pop("_pdf_cache", None)
     st.session_state.pop("_outline_diff_note", None)
-    st.session_state.pop("_agent_job",None)
+    job=st.session_state.pop("_agent_job",None)
+    if job is not None:_release_local_plan(job,cancel=True)
     st.rerun()
 
 
@@ -9520,7 +9618,17 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         st.session_state.pop("_undo", None)
     st.session_state.pop("_outline_diff_note", None)
     variants = max(2,min(4,int(st.session_state.get("f_variant_count") or 3))) if (st.session_state.get("f_multi") and not payload.get("edit_day")) else 1
+    cookie_name=_local_plan_cookie_name() if not payload.get("edit_day") else ""
+    if cookie_name:
+        from travel_agent import plan_sessions
+        if plan_sessions.registry.peek(_local_plan_cookie()) in ("running","complete"):
+            st.session_state["_form_hint"]="同一浏览器已有规划在运行或等待领取结果；先接回或取消旧任务，再开始新计划。"
+            return False
     job = _PlanJob(request, payload, variants=variants)
+    if cookie_name:
+        token=plan_sessions.registry.register(job,payload,_plan_owner())
+        st.session_state["_local_plan_token"]=token
+        st.query_params["sf_job"]="1"
     job.start()
     st.session_state["_agent_job"] = job
     return True
@@ -9557,7 +9665,11 @@ def _finish_plan_job(job: _PlanJob) -> None:
     """
     if st.session_state.get("_agent_job") is not job:
         return
+    ok=_release_local_plan(job)
     st.session_state.pop("_agent_job", None)
+    if not ok:
+        st.session_state["_form_hint"]="此任务已停止或由另一页面接回；不重复领取或覆盖结果。"
+        return
     if job.error is not None:
         _snapshot_form()
         # 版本错位兜底：app.py 先上线、agent.py 还没跟上时，agent 模块里
@@ -9616,12 +9728,17 @@ def _render_plan_job(job: _PlanJob) -> None:
         _render_plan_job_legacy(job)
         return
 
+    if not _local_plan_touch(job):return
     inject_css()
+    _ensure_local_plan_cookie(job)
+    if st.session_state.get("_local_plan_recovered"):
+        st.caption("已接回原规划任务 · 未启动新规划")
     _embed_plan_ticker(job.run_id)
     cancel_key = f"ci_plan_cancel_{job.run_id}"
 
     @st.fragment(run_every=0.6)
     def _tick() -> None:
+        if not _local_plan_touch(job,scope="app"):return
         # 容器 key 固定为 ci_plan_wrap：卡片样式和 ticker 里「点 HTML 胶囊 ->
         # 点隐藏真按钮」的选择器都按这个 key 找落点，换路径不能换 key
         with st.container(key="ci_plan_wrap"):
@@ -9632,7 +9749,7 @@ def _render_plan_job(job: _PlanJob) -> None:
                 box.markdown(_plan_progress_html(job.done,job.live,job.elapsed(),job.poi_total,job.poi_done),
                              unsafe_allow_html=True)
             if st.button("取消规划", key=cancel_key):
-                job.cancelled.set()
+                _release_local_plan(job,cancel=True)
                 _snapshot_form()
                 for key in ("_open_detail", "_plan_error", "_pdf_cache", "_outline_diff_note"):
                     st.session_state.pop(key, None)
@@ -9714,7 +9831,7 @@ def _outline_banner_html(job: "_PlanJob") -> str:
 
 def _abort_outline_job(job: "_PlanJob") -> None:
     """大纲态返回/取消：先停线程，再清状态回首页，避免后台跑完又写回。"""
-    job.cancelled.set()
+    _release_local_plan(job,cancel=True)
     st.session_state.pop("_agent_job", None)
     _snapshot_form()
     _go_home()
@@ -9722,7 +9839,11 @@ def _abort_outline_job(job: "_PlanJob") -> None:
 
 def _render_outline_job(job: "_PlanJob") -> None:
     """大纲页：先让用户看到每天去哪，细节在后台补，完成后自动换成终稿。"""
+    if not _local_plan_touch(job):return
     inject_css()
+    _ensure_local_plan_cookie(job)
+    if st.session_state.get("_local_plan_recovered"):
+        st.caption("已接回原规划任务 · 未启动新规划")
     st.markdown(_OUTLINE_CSS, unsafe_allow_html=True)
 
     outline = job.outline or {}
@@ -9742,12 +9863,14 @@ def _render_outline_job(job: "_PlanJob") -> None:
 
     @st.fragment(run_every=0.8)
     def _status() -> None:
+        if not _local_plan_touch(job,scope="app"):return
         st.markdown(_outline_banner_html(job), unsafe_allow_html=True)
         if job.finished.is_set() and job.error is None:
             _finish_plan_job(job)
             st.rerun(scope="app")
         if job.finished.is_set() and job.error is not None:
             if st.button("重新规划", key="outline_retry"):
+                _release_local_plan(job,cancel=True)
                 st.session_state.pop("_agent_job", None)
                 _snapshot_form()
                 st.session_state["_run_now"] = True
@@ -9779,14 +9902,16 @@ def _supports_fragment() -> bool:
 
 def _render_plan_job_legacy(job: _PlanJob) -> None:
     """降级路径：与改动前一致的整页轮询。"""
+    if not _local_plan_touch(job):return
     inject_css()
+    _ensure_local_plan_cookie(job)
     with st.container(key="ci_plan_wrap"):
         st.markdown(
             _plan_progress_html(job.done, job.live, job.elapsed(), job.poi_total, job.poi_done),
             unsafe_allow_html=True,
         )
         if st.button("取消规划", key="ci_plan_cancel"):
-            job.cancelled.set()
+            _release_local_plan(job,cancel=True)
             _snapshot_form()
             for key in ("_open_detail", "_plan_error", "_pdf_cache", "_outline_diff_note"):
                 st.session_state.pop(key, None)
@@ -11550,6 +11675,7 @@ def main() -> None:
     apply_home_anchor()
     apply_pending_constraints()
     apply_pending_preset()
+    _restore_local_plan()
 
     # 后台规划任务进行中：进度卡独占一屏。主线程不被 run() 占住，
     # 「取消规划」点一下就是一次正常 rerun，用户不用等后台请求跑完。

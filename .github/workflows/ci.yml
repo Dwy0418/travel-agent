@@ -52,3 +52,5 @@ jobs:
         run: python -m playwright install --with-deps chromium --only-shell
       - name: 正式伴旅离线浏览器回归
         run: python tools/smoke_wind_browser.py
+      - name: 主规划器本机任务恢复浏览器回归
+        run: python tools/smoke_streamlit_reconnect.py
