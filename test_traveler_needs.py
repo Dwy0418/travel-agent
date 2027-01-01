@@ -106,7 +106,7 @@ class NeedsInterface(unittest.TestCase):
         self.assertEqual(a.session_state["f_min_rest_minutes"],60)
         a.number_input(key="f_max_walk_km").set_value(2.5).run()
         a.number_input(key="f_max_daily_hours").set_value(6.0).run()
-        with patch.object(config,"require_keys",return_value=[]),patch.object(agent.TravelAgent,"run_two_stage",return_value={}) as run:
+        with patch.object(config,"require_keys",return_value=[]),patch.object(agent.TravelAgent,"run_two_stage",side_effect=agent.AgentError("离线界面测试不调用正式修复")) as run:
             self.click("trip_go")
             self.assertTrue(run.called)
             payload=run.call_args.args[1]

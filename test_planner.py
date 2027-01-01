@@ -223,7 +223,7 @@ class Interface(TestCase):
         a.number_input(key="f_budget").set_value(4600).run()
         self.assertFalse(a.exception)
         with patch.object(config, "require_keys", return_value=[]), patch.object(
-            agent.TravelAgent, "run_two_stage", return_value={}
+            agent.TravelAgent, "run_two_stage", side_effect=agent.AgentError("离线界面测试不调用正式修复")
         ) as run:
             self.click("trip_go")
             self.assertTrue(run.called)
@@ -250,7 +250,7 @@ class Interface(TestCase):
         a.number_input(key="f_rooms").set_value(3).run()
         a.text_input(key="f_hotel_requirements").set_value("电梯、禁烟、两张床").run()
         with patch.object(config, "require_keys", return_value=[]), patch.object(
-            agent.TravelAgent, "run_two_stage", return_value={}
+            agent.TravelAgent, "run_two_stage", side_effect=agent.AgentError("离线界面测试不调用正式修复")
         ) as run:
             self.click("trip_go")
             self.assertTrue(run.called)
