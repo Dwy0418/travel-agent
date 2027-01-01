@@ -1861,7 +1861,8 @@ class TravelAgent:
             fast_days={pairs[idx][0] for idx in cross_day}
             for idx,(pair,result) in enumerate(zip(pairs,routes)):
                 alt_mode=publication_routes.option_mode(pair,result,prefer_fast=pair[0] in fast_days)
-                if alt_mode:options.append((idx,alt_mode,pair))
+                if alt_mode and not (alt_mode=="walking" and travel_constraints.get("max_walk_km")):
+                    options.append((idx,alt_mode,pair))
             def compare_actual(option):
                 idx,alt_mode,pair=option;_,_,_,_,origin,dest=pair
                 alt=self._cached_route(alt_mode,origin,dest)
@@ -1873,14 +1874,28 @@ class TravelAgent:
                     for idx,alt_mode,alt in pool.map(compare_actual,options):
                         if publication_routes.choose_option(pairs[idx],routes[idx],alt,alt_mode,max(1,int(travel_constraints.get("people") or 1)),prefer_fast=pairs[idx][0] in fast_days):
                             routes[idx]=dict(alt,mode=alt_mode)
-        self.state["route_issues"] = []
+        walk_switches=set()
+        if travel_constraints.get("max_walk_km"):
+            from . import publication_routes
+            def actual_driving(pair):
+                _,_,_,_,origin,dest=pair
+                cached=self._cached_route("driving",origin,dest)
+                if not cached or not cached.get("success"):
+                    cached=self._validate_router("plan_route",{"origin_lng":origin[0],"origin_lat":origin[1],"dest_lng":dest[0],"dest_lat":dest[1],"mode":"driving"})
+                return cached
+            walk_switches=publication_routes.repair_walking_budget(pairs,routes,itinerary,travel_constraints,actual_driving,skip=scenic_indices)
+            if walk_switches:
+                self._trace(f"步行硬上限：已核对并改用 {len(walk_switches)} 段实测驾车接驳，地图参考车费计入预算，不改写园内步行距离","validation")
+        self.state["route_issues"] = []
         daily_route_minutes = {}
         daily_drive_minutes = {}
         for route_index, ((day_index, prev, cur, mode, _origin, _dest), route) in enumerate(zip(pairs, routes)):
             if not route or not route.get("success"):
                 self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」路线未核实")
                 continue
-            if self.publication and route.get("mode") in ("transit","driving","walking"): mode=route["mode"];cur["transport"]=mode
+            if (self.publication or route_index in walk_switches) and route.get("mode") in ("transit","driving","walking"): mode=route["mode"];cur["transport"]=mode
+            if route_index in walk_switches:
+                cur["note"]=" · ".join(dict.fromkeys(filter(None,(cur.get("note"),"为满足步行上限，使用已测驾车接驳；参考车费计入预算"))))
             minutes = max(1, round(float(route.get("duration_sec") or 0) / 60))
             drive_min=round(float(route.get("driving_duration_sec",route.get("duration_sec",0)) or 0)/60) if mode=="driving" else 0
             rest_buffer=(drive_min//120)*15 if travel_constraints.get("local_self_drive") else 0

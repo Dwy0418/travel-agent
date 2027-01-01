@@ -184,6 +184,38 @@ class ActiveSchedule(unittest.TestCase):
         with self.assertRaises(revisions.Conflict):
             revisions.delay(r,1,0,15)
 
+    def test_only_real_quoted_vehicle_route_replaces_excess_walking(self):
+        from travel_agent import publication_routes
+        d=day(1,False);plan={"days":[d]}
+        a,b,_,z,meal=d["items"]
+        pairs=[(0,a,b,"walking",(116.11,24.31),(116.12,24.32)),
+               (0,b,z,"walking",(116.12,24.32),(116.13,24.33))]
+        routes=[dict(success=True,mode="walking",distance_m=1600,duration_sec=1200,cost_yuan=0,map_provider="amap"),
+                dict(success=True,mode="walking",distance_m=900,duration_sec=600,cost_yuan=0,map_provider="amap")]
+        car=dict(success=True,mode="driving",distance_m=2000,duration_sec=480,cost_yuan=12,map_provider="amap")
+        before=deepcopy(d)
+        changed=publication_routes.repair_walking_budget(pairs,routes,plan,c(1),lambda pair:car)
+        self.assertEqual(changed,{0})
+        self.assertEqual(routes[0],car);self.assertEqual(routes[1]["distance_m"],900)
+        self.assertEqual(d,before)
+
+    def test_walking_budget_repair_refuses_unverified_or_forbidden_vehicle(self):
+        from travel_agent import publication_routes
+        d=day(1,False);plan={"days":[d]}
+        a,b,*_=d["items"]
+        pair=(0,a,b,"walking",(116.11,24.31),(116.12,24.32))
+        walk=dict(success=True,mode="walking",distance_m=3500,duration_sec=2400,cost_yuan=0,map_provider="amap")
+        for cons,quote,skip in [
+            (c(1,request="全程步行，不打车"),dict(success=True,duration_sec=480,distance_m=4000,cost_yuan=15,map_provider="amap"),()),
+            (c(1),dict(success=True,duration_sec=480,distance_m=4000,cost_yuan=0,map_provider="amap"),()),
+            (c(1),dict(success=True,duration_sec=480,distance_m=4000,cost_yuan=15),()),
+            (c(1),dict(success=True,duration_sec=480,distance_m=4000,cost_yuan=15,map_provider="amap",estimated=True),()),
+            (c(1),dict(success=True,duration_sec=480,distance_m=4000,cost_yuan=15,map_provider="amap"),(0,)),
+        ]:
+            routes=[deepcopy(walk)]
+            changed=publication_routes.repair_walking_budget([pair],routes,plan,cons,lambda _pair:quote,skip=skip)
+            self.assertFalse(changed);self.assertEqual(routes,[walk])
+
     def test_final_release_gate_detects_stale_status(self):
         r=dict(status="ok",constraints=c(1),itinerary=dict(days=[day(1,False)]))
         faults=journal.release_problems(r)

@@ -33,14 +33,15 @@ def condition(case):
                         must_do=must,food_style="本地特色",hotel_style=style,hotel_requirements=hotel)
 
 
-def main(case):
+def main(case,tag=""):
     request,payload=condition(case)
+    stem=case+("-"+tag if tag else "")
     job=app._PlanJob(request,payload)
     original_trace=job.on_trace
     def trace(entry):
         original_trace(entry)
         line=str(entry.get("line") or "")
-        if "活动上限" in line or "活动时长未能修复" in line:
+        if "活动上限" in line or "活动时长未能修复" in line or "步行硬上限" in line:
             print(line,flush=True)
     job.on_trace=trace
     job.start()
@@ -51,7 +52,7 @@ def main(case):
     if job.error:
         if job.result:
             # Explicitly diagnostic, never treat a refused draft as a publishable trip.
-            (out/f"strict-active-{case}-refused.json").write_text(json.dumps(job.result,ensure_ascii=False,default=str),encoding="utf-8")
+            (out/f"strict-active-{stem}-refused.json").write_text(json.dumps(job.result,ensure_ascii=False,default=str),encoding="utf-8")
         raise job.error
     r=job.result
     assert r["status"]=="ok" and r.get("release_checked") and not journal.release_problems(r)
@@ -69,7 +70,7 @@ def main(case):
         assert rest>=45
         details.append(dict(day=d["date"],span_minutes=span,independent_rest_minutes=rest,
                             rows=[(x.get("name"),x.get("start"),x.get("end"),x.get("route_minutes"),x.get("cost")) for x in d["items"]]))
-    (out/f"strict-active-{case}-accepted.json").write_text(json.dumps(r,ensure_ascii=False,default=str),encoding="utf-8")
+    (out/f"strict-active-{stem}-accepted.json").write_text(json.dumps(r,ensure_ascii=False,default=str),encoding="utf-8")
     print(json.dumps(dict(status=r["status"],map_only_plan=r.get("map_only_plan"),release_checked=r["release_checked"],
                           budget=r["budget"]["total"],cap=r["constraints"]["budget"],map_sources=r.get("map_sources"),
                           issues=r["issues"],details=details,
@@ -78,4 +79,8 @@ def main(case):
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("case",choices=["meizhou","urumqi","urumqi-focused"])
-    main(parser.parse_args().case)
+    parser.add_argument("--tag",default="",help="Optional safe run label to distinguish repeated actual tests")
+    args=parser.parse_args()
+    if args.tag and (not args.tag.isascii() or not args.tag.replace("-","").isalnum()):
+        parser.error("tag must be ASCII letters, numbers or hyphens")
+    main(args.case,args.tag)
