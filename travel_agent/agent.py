@@ -2497,7 +2497,9 @@ class TravelAgent:
                             if poi.get("hotel_quality_note"):
                                 hint+=" | "+poi["hotel_quality_note"]
                         if keyword == "美食" and (poi.get("menu") or poi.get("website")):
-                            hint = "有官网"
+                            hint = "有官网"
+                        if keyword.split("·")[-1]=="美食" and poi.get("nearby_anchor"):
+                            hint+=" | 距"+str(poi["nearby_anchor"])+"直线约"+str(poi.get("nearby_distance_m"))+"米（实际接驳另测）"
                         lines.append(f"  · {poi.get('name')} | {poi.get('address') or ''} | {hint} | {photo_hint}")
                         continue
                     lines.append(
@@ -2896,6 +2898,19 @@ class TravelAgent:
             leg_cost, leg_notes = self._leg_transport(parsed)
             if active_schedule.limit_minutes(c):
                 repaired=active_schedule.repair(parsed,c)
+                if repaired["issues"]:
+                    prior_routes={k:self.state.get(k) for k in ("route_issues","leg_by_day")}
+                    def measured_trial(trial):
+                        measured_cost,measured_notes=self._leg_transport(trial)
+                        return measured_cost,measured_notes,list(self.state.get("route_issues") or [])
+                    fallback=recovery.trim_optional_local_day(parsed,c,measured_trial)
+                    if fallback:
+                        accepted,leg_cost,leg_notes,remaining,removed,repaired=fallback
+                        parsed.clear();parsed.update(accepted)
+                        self.state["route_issues"]=remaining
+                        self._trace(f"严格活动上限：实测重排后保留必去、午休及正餐，本版不安排非指定可选景点「{removed}」","validation")
+                    else:
+                        self.state.update(prior_routes)
                 self.state["route_issues"]=active_schedule.remove_resolved_route_issues(
                     self.state.get("route_issues") or [],repaired["solved"])
                 self.state["route_issues"].extend(repaired["issues"])

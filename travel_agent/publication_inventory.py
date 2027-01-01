@@ -170,9 +170,9 @@ def recover_meal_inventory(engine,c,hotel_rates,photos,food_rates):
     import json
     before=qualified_meal_count(photos,food_rates)
     need=min(4,max(1,int(c.get("days") or 1)*(2 if c.get("complete_meals") else 1)))
-    if before>=need or c.get("local_self_drive") or c.get("edit_day") or engine.state.get("meal_recovery_attempted"):
+    short_spatial=bool((c.get("max_daily_hours") or c.get("max_walk_km")) and int(c.get("days") or 1)<=2)
+    if (before>=need and not short_spatial) or c.get("local_self_drive") or c.get("edit_day") or engine.state.get("meal_recovery_attempted"):
         return photos,food_rates
-    engine.state["meal_recovery_attempted"]=True
     targets=c.get("visit_targets") or []
     def priority(p):
         return not bool(p.get("requested") or any(destinations.matches(t,p) for t in targets))
@@ -186,10 +186,17 @@ def recover_meal_inventory(engine,c,hotel_rates,photos,food_rates):
         if len(anchors)>=3:break
     if not anchors and c.get("lng") is not None and c.get("lat") is not None:
         anchors=[(c["city"],(c["lng"],c["lat"]),c["city"])]
+    if before>=need:
+        # A city-wide stock of priced restaurants does not help a short day if
+        # all of them require a long detour away from the actual visits.
+        complete=[k for k in food_rates if photos.get(k) and food_rates[k]>0]
+        anchors=[a for a in anchors if sum(tools.haversine_m(*a[1],k[1],k[2])<=1800 for k in complete if k[1] is not None and k[2] is not None)<2]
+        if not anchors:return photos,food_rates
+    engine.state["meal_recovery_attempted"]=True
     report={"anchors":len(anchors),"mapped":0,"retained":0,"before":before,"after":before}
     engine.state["meal_recovery_report"]=report
     if not anchors:return photos,food_rates
-    engine._trace("餐厅价证或实景图不足，正在实际景点周边补查餐厅（最多三处、约1.8公里）","prepare")
+    engine._trace("餐厅价证、实景图或近距离覆盖不足，正在实际景点周边补查餐厅（最多三处、约1.8公里）","prepare")
     def lookup(anchor):
         city,point,label=anchor
         try:
@@ -214,7 +221,7 @@ def recover_meal_inventory(engine,c,hotel_rates,photos,food_rates):
                     # Same exact POI may now have a usable map price/photo.
                     if key(p) in food_rates and key(p) in photos:continue
                     if not (p.get("price_source")=="高德地点搜索" and p.get("cost") and p.get("photos")):continue
-                fresh.append(dict(p,query_city=city))
+                fresh.append(dict(p,query_city=city,nearby_anchor=label,nearby_distance_m=round(tools.haversine_m(*point,p["lng"],p["lat"]))))
             fresh.sort(key=lambda p:(not bool(p.get("price_source")=="高德地点搜索" and p.get("cost")),not bool(p.get("photos")),tools.haversine_m(*point,p["lng"],p["lat"])))
             fresh=list({key(p):p for p in fresh}.values())[:5]
             if not fresh:continue

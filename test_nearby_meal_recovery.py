@@ -41,6 +41,9 @@ class NearbyMealRecovery(TestCase):
             self.assertEqual({x[-1] for x in calls},{1800})
             self.assertEqual(a.state["meal_recovery_report"]["before"],0)
             self.assertEqual(a.state["meal_recovery_report"]["after"],1)
+            saved=a.state["prefetch"]["pois"]["美食"][0]
+            self.assertEqual(saved["nearby_anchor"],"博物馆")
+            self.assertLess(saved["nearby_distance_m"],1800)
             inv.recover_meal_inventory(a,c,{},photos,rates)
             self.assertEqual(len(calls),2)
         a.state["publication_photos"]=photos; a.state["publication_food_rates"]=rates
@@ -65,3 +68,15 @@ class NearbyMealRecovery(TestCase):
             self.assertEqual(inv.recover_meal_inventory(a,{"days":8,"local_self_drive":True},{},{},{}),({},{}) )
             query.assert_not_called()
         self.assertEqual(inv.meal_evidence_blocker(a,{"local_self_drive":True}),"")
+
+    def test_short_geographic_coverage_recovers_even_with_citywide_stock(self):
+        a=self.setup_agent()
+        c={"city":"乌鲁木齐市","days":1,"complete_meals":True,"max_daily_hours":7,"visit_targets":[]}
+        near=place("附近正餐",87.601,kind="餐饮服务",cost=50,photos=["photo"],price_source="高德地点搜索")
+        first=("远区一",87.65,43.8);second=("远区二",87.651,43.8)
+        photos={first:"x",second:"y"};rates={first:50,second:50}
+        with patch.object(a,"_attraction_pool",return_value=[place("必游馆")]),patch.object(tools,"search_poi",return_value={"success":True,"pois":[near]}) as query,patch.object(inv,"venue_inventory",return_value=({**photos,inv.key(near):"image"},{**rates,inv.key(near):100})):
+            p,r=inv.recover_meal_inventory(a,c,{},photos,rates)
+        query.assert_called_once()
+        self.assertEqual(inv.qualified_meal_count(p,r),3)
+        self.assertEqual(a.state["meal_recovery_report"]["before"],2)

@@ -480,3 +480,77 @@ def fit_cross_city_capacity(plan,c):
             it["end"]=validator.fmt_hm(b-trim);it["dwell_fixed"]=True
             excess-=trim;changed+=1
     return changed
+
+
+def trim_optional_local_day(plan,c,measure):
+    """Planning-only fallback: at most one optional local sight, with fresh routes.
+
+    A measured trial must satisfy the unchanged active/walking/rest/meal/opening
+    constraints and budget. A rejected trial never mutates the original.
+    measure(trial) returns actual route cost, notes and route issues.
+    """
+    from copy import deepcopy
+    from . import active_schedule, destinations, dining, tools
+    if (not c.get("_publication") or not active_schedule.limit_minutes(c) or c.get("edit_day")
+            or c.get("local_self_drive") or len(plan.get("days") or [])!=1):
+        return None
+    city=str(c.get("city") or "").removesuffix("市")
+    origin=str(c.get("origin") or city).removesuffix("市")
+    if not city or origin!=city:return None
+    day=plan["days"][0]
+    if not active_schedule.audit_day(day,c,0,1):return None
+    items=day.get("items") or []
+    attractions=[it for it in items if it.get("type")=="attraction"]
+    if len(attractions)<2 or any(it.get("long_haul") or it.get("roadtrip_anchor") for it in items):
+        return None
+    requested=destinations.affirmative_text(str(c.get("request") or ""))
+    minimum=max(1,int(active_schedule.number(c.get("min_attractions"),1)))
+    explicit=re.search(r"(?:至少|最少|必须(?:要)?|不少于|一定要)\s*(?:游览|参观|去|打卡|安排|逛)?\s*([一二两三四五六七八九十]|\d{1,2})\s*(?:个|处|站)?(?:景点|地方|景区)",requested)
+    if explicit:
+        digits={"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9,"十":10}
+        minimum=max(minimum,digits.get(explicit[1],int(explicit[1]) if explicit[1].isdigit() else 1))
+    if len(attractions)-1<minimum:return None
+    optional=[(i,it) for i,it in enumerate(items) if it.get("type")=="attraction" and it.get("name")
+              and not validator.required_place(it,c) and it["name"] not in requested
+              and not any(it.get(k) for k in ("locked","reserved","needs_booking","_required_city_representative"))
+              and not (it.get("route") or {}).get("cross_city_access")
+              and str(it.get("query_city") or city).removesuffix("市")==city]
+    if any((it.get("route") or {}).get("cross_city_access") for it in items):
+        return None
+    optional.sort(key=lambda row: -(active_schedule.number(row[1].get("route_minutes"))+
+                                  active_schedule.number((items[row[0]+1] if row[0]+1<len(items) else {}).get("route_minutes"))))
+    for index,removed in optional[:2]:
+        trial=deepcopy(plan)
+        trial_day=trial["days"][0]
+        trial_day["items"].pop(index)
+        # Remove only untimed accounting, never fixed transport or reservations.
+        trial_day["items"]=[it for it in trial_day["items"] if not active_schedule._accounting(it)]
+        for it in trial_day["items"]:
+            if active_schedule._venue(it):
+                it.pop("route",None);it.pop("route_minutes",None)
+        try:
+            cost,notes,route_issues=measure(trial)
+        except Exception:
+            continue
+        cost=active_schedule.number(cost,-1)
+        if cost<0:continue
+        physical=[it for it in trial_day["items"] if active_schedule._venue(it)]
+        if any(not (it.get("route") or {}).get("provider") or any(w in str((it.get("route") or {}).get("provider")).lower() for w in ("estimated","fallback","straight_line")) for it in physical[1:]):continue
+        fitted=active_schedule.repair(trial,c)
+        remaining=active_schedule.remove_resolved_route_issues(route_issues,fitted["solved"])
+        if fitted["issues"] or remaining or active_schedule.audit_day(trial_day,c,0,1):continue
+        meal_stops=[it for it in trial_day["items"] if it.get("type") in ("food","meal","restaurant") and dining.main_meal_venue(it)]
+        if not meal_stops:continue
+        if c.get("complete_meals") and not (any(660<=(validator.parse_hm(it.get("start")) or 0)<=870 for it in meal_stops) and any((validator.parse_hm(it.get("start")) or 0)>=960 for it in meal_stops)):continue
+        budget=tools.summarize_cost(trial)
+        if float(c.get("budget") or 0)>0 and budget["total"]+cost>float(c["budget"]):continue
+        kept=[it["name"] for it in trial_day["items"] if it.get("type")=="attraction"]
+        trial["summary"]="、".join(kept)+" · 留足午间休息、正餐和实测接驳时间"
+        if removed["name"] in str(trial_day.get("weather_note") or ""):trial_day["weather_note"]=""
+        for item in trial_day["items"]:
+            note=str(item.get("note") or "")
+            if removed["name"] in note:item["note"]=" · ".join(part for part in note.split(" · ") if removed["name"] not in part)
+        trial["tips"]=[tip for tip in trial.get("tips") or [] if removed["name"] not in str(tip)]
+        trial["tips"].append(f"为了遵守你设定的单日活动时长，本版未安排可选的「{removed['name']}」；保留指定地点、实际休息与正餐。")
+        return trial,cost,notes,remaining,removed["name"],fitted
+    return None
