@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety, self_meals
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety, self_meals, safety_card
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -307,6 +307,9 @@ def handle(op,p):
     if op=='weather_refresh':
         try:return weather_refresh.refresh(wind_execution.source(p.get('reference')),p.get('day'))
         except (weather_refresh.WeatherIssue,revisions.Conflict) as exc:return {'error':str(exc)}
+    if op=='safety_card':
+        try:return safety_card.build(wind_execution.source(p.get('reference')),p.get('day'))
+        except (ValueError,revisions.Conflict) as exc:return {'error':str(exc)}
     if op in ('ledger_read','ledger_add','ledger_delete','ledger_split'):
         try:
             result=wind_execution.source(p.get('reference'))

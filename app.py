@@ -7357,6 +7357,20 @@ def render_today(result):
         execution_ui.render(result, day_no, picked, _commit_revision, _undo_one)
         from travel_agent import weather_refresh_ui
         weather_refresh_ui.render(result,day_no)
+        if result.get("release_checked"):
+            from travel_agent import safety_card
+            with st.expander("随身应急索引 · 今日计划地址",expanded=False):
+                try:card=safety_card.build(result,day_no)
+                except ValueError as ex:st.caption(str(ex))
+                else:
+                    if card['numbers']:st.markdown(" · ".join(f"**{x['number']}** {x['label']}" for x in card['numbers']))
+                    st.caption(card['scope_note']);st.caption(card['location_note'])
+                    for x in card['anchors']:
+                        st.text(f"{x['kind']} · {x['name']}");st.text(x['address']);st.caption(x['coordinates'])
+                    if not card['anchors']:st.caption("当日未保留可用的正式地址坐标，不猜报位置。")
+                    if card['sources']:
+                        st.caption("来源核对："+card['source_checked'])
+                        for source in card['sources']:st.link_button(source['label'],source['url'])
         snapshot = _export_snapshot(result)
         st.download_button("下载离线随身手册（.html）", data=lambda: nowmod.carry_on_html(snapshot, strict=not (snapshot.get("example") or snapshot.get("draft")),today=stamp.date()).encode("utf-8"),
                                file_name=f"{c.get('city') or '行程'}-随身版.html", mime="text/html",

@@ -248,9 +248,10 @@ def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos:
     parts=[journal.cover_html(result,editorial=(cover[0],cover[2]) if cover else None,embedded=embedded(cover))]
     has_stay=v["count"]>1 or any(True for _ in journal.stays(v["days"]))
     day_links="".join(f'<a href="#travel-day-{int(day.get("day") or i+1)}">第 {int(day.get("day") or i+1)} 天</a>' for i,day in enumerate(v["days"]))
-    from . import road_atlas
+    from . import road_atlas,safety_card
+    safety=safety_card.offline_index(result) if strict and result.get("release_checked") else ""
     atlas=road_atlas.html(result) if strict else ''
-    parts.append('<nav class="mag-nav">'+day_links+('<a href="#route-atlas">沿途一览</a>' if atlas else '')+'<a href="#preparation">行前准备</a>'+('<a href="#stays">住宿</a>' if has_stay else '')+'<a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
+    parts.append('<nav class="mag-nav">'+day_links+('<a href="#route-atlas">沿途一览</a>' if atlas else '')+'<a href="#preparation">行前准备</a>'+('<a href="#stays">住宿</a>' if has_stay else '')+'<a href="#expenses">费用</a><a href="#guide">攻略</a>'+('<a href="#safety-index">应急索引</a>' if safety else '')+'</nav>')
     if atlas:parts.append(atlas)
     for i,d in enumerate(v["days"]):
         photo=photos.get(i)
@@ -277,9 +278,11 @@ def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos:
     if has_stay:parts.append('<section id="stays">'+journal.lodging_html(result)+'</section>')
     parts.extend(('<section id="expenses">'+journal.expense_html(result)+'</section>',
                   '<section id="guide">'+journal.guide_html(result)+'</section>'))
+    if safety:parts.append(safety)
     title=v["city"]+" · 私人旅行杂志"
     css=(Path(__file__).parent/"assets"/"journal.css").read_text(encoding="utf-8")
     css+="""body{margin:0;background:#f2eee5;color:#232b26;font-family:system-ui,"Microsoft YaHei",sans-serif}main{max-width:1050px;margin:auto;padding:22px 16px}.mag-nav{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0 25px}.offline-credit{display:block;font-size:12px;color:#64675f;margin:5px 0}.offline-credit a{color:#a24431}.offline-map{margin-top:8px;border-left:2px solid #a24431;padding-left:8px}.offline-map small{display:block;font-size:12px;color:#64675f;line-height:1.5}.offline-map a{display:inline-block;margin:5px 12px 4px 0;color:#a24431;font-size:13px}.mag-nav a{color:#a24431;text-decoration:none;border-bottom:1px solid #a2443160;padding:4px 0;font-size:13px}.journal-chapter{scroll-margin-top:15px}.mag-foot{font-size:12px;color:#68695f;line-height:1.7;margin:15px 0 35px}@media print{body{background:white}main{max-width:none;padding:0}.mag-nav{display:none}.journal-chapter,.journal-panel{break-inside:auto}.journal-stop{break-inside:avoid}.journal-cover{break-after:auto}.journal-hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}}"""
+    css+=".safety-card{padding:14px 16px;border:1px solid #ded8cc;margin:15px 0;background:#fff}.safety-card details{margin:5px 0}.safety-card small,.safety-anchor small{color:#64675f}.safety-sources{font-size:12px}.safety-anchor{padding:8px 0;border-bottom:1px solid #ded8cc}.safety-anchor span,.safety-anchor b,.safety-anchor small{display:block;overflow-wrap:anywhere}.safety-card a{color:#a24431}"
     return ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{escape(title)}</title><style>{css}</style></head><body><main>"

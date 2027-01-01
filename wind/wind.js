@@ -404,12 +404,19 @@ function trip(){
  <section class="agenda"><div class="bar between">${b(choices.length>1?'compare':'mine',icon('back')+(choices.length>1?'方案对比':'我的行程'),'inline')}<div class="row">${ib('save','save','存到我的行程')}${ib('export','print','导出与分享')}</div></div>
  <div class="days">${plan.days.map((z,i)=>b('day:'+i,safe(short(z.date)),day===i?'on':'')).join('')}</div>
  <div class="summary">${plan.route_title?'<p class="route-edition">'+safe(plan.route_title)+'</p>':''}<span class="reading-day">DAY ${pad(day+1)} / 第 ${day+1} 天</span><h1>${safe(d.title||plan.city)}</h1>
- <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${scheduled.length} 项安排 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${plan.edition_id?'<small class="edition-chip">'+safe(plan.edition_id)+'</small>':''} ${b('prep','查看行前总览 →','red')}${plan.route_atlas&&!plan.localEdited?b('atlas','自驾总览 ↗','red'):''} ${!sample&&plan.release_checked?b('weather','刷新当天预报','red'):''} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
+ <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${scheduled.length} 项安排 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${plan.edition_id?'<small class="edition-chip">'+safe(plan.edition_id)+'</small>':''} ${b('prep','查看行前总览 →','red')}${plan.route_atlas&&!plan.localEdited?b('atlas','自驾总览 ↗','red'):''} ${!sample&&plan.release_checked?b('weather','刷新当天预报','red')+b('safety','应急索引','red'):''} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
  ${plan.variant_report?.accepted===1?variantNotice(plan.variant_report):''}${!plan.demo&&plan.release_checked?'<div class="visit-status">'+(plan.visit_progress?'本机自行完成 '+plan.visit_progress.completed+' / '+plan.visit_progress.total+' 项':plan.visit_warning?safe(plan.visit_warning):'自行完成进度 · 待本机同步')+(plan.legacy_visits?.length?'<small>旧浏览器完成标记未自动写入；请逐站重新确认。</small>':'')+'</div>':''}${plan.demo?journalPhoto(d):''}<div class="stops">${items().map((it,i)=>accountingOnly(it)?'':b('stop:'+i,`<time>${safe(it.start||'—')}</time><span class="dot"><i>${it.done?icon('check',14):''}</i></span>${imageOf(it)}<span class="legend"><b>${safe(it.name)} ${isFixed(it)?icon('lock',14):''}</b><small>${it.done?'已完成':i===active?'查看详情 ↗':safe(kindLabel(it))}</small></span>`,'stop '+(i===active?'active ':'')+(it.done?'done ':'')+(!it.journal_photo&&(it.photo_checked||!(it.photos||[]).length)&&(!sample||it.art==null)?'no-place-photo':''))).join('')}</div>
  <div class="bottom">${doneAll?'':b('adjust',icon('clock')+'调整时间','inline')}${x&&!isFixed(x)&&!x.self_arranged_meal?b('swap',icon('swap')+'换一站','inline'):''}${past?ib('undo','undo','撤销上次修改'):''}</div></section>
  <aside class="next">${navbox}<div class="tools">${b('trip',icon('clock',27)+'行程','mobile')}${[['hotel','hotel','住宿'],['food','food','餐食'],['cost','cost','费用'],['prep','book','准备']].filter(([a])=>a!=='hotel'||plan.days.length>1).map(([a,ic,label])=>b(a,icon(ic,27)+label)).join('')}</div></aside></section>`);
  const tabs=$('.days');if(tabs.querySelector('.on'))tabs.scrollLeft=Math.max(0,tabs.querySelector('.on').offsetLeft-tabs.offsetLeft-tabs.clientWidth/2+38)
  fillPhotos()
+}
+async function safetyCard(){
+ const p=plan,d=day;if(!live||!p.source_ref||p.localEdited||!p.release_checked){modal('随身应急索引','<p>仅本机正式原件提供保存的计划地址，不猜报位置。</p>');return}
+ modal('第 '+(d+1)+' 天 · 随身应急索引','<div id="safetyCard" aria-live="polite"><p>正在读取正式原件地点…</p></div>');const target=$('#safetyCard');
+ try{const q=await api('safety_card',{reference:p.source_ref,day:d+1});if(!target.isConnected||plan!==p||day!==d)return;
+ target.innerHTML='<div class="kicker">TRAVEL SAFETY / '+safe(q.date)+' · '+safe(q.edition)+'</div>'+(q.numbers.length?'<div class="safety-numbers">'+q.numbers.map(x=>'<div><b>'+safe(x.number)+'</b><small>'+safe(x.label)+'</small></div>').join('')+'</div>':'')+'<p class="small">'+safe(q.scope_note)+'</p><p class="hint">'+safe(q.location_note)+'</p>'+(q.anchors.length?q.anchors.map(x=>'<div class="safety-anchor"><small>'+safe(x.kind)+' · '+safe(x.time)+'</small><b>'+safe(x.name)+'</b><span>'+safe(x.address)+'</span><small>'+safe(x.coordinates)+'</small></div>').join(''):'<p>当日未保留可用的正式地址坐标；不要猜报位置。</p>')+(q.sources.length?'<p class="small">来源核对 '+safe(q.source_checked)+'</p><p>'+q.sources.map(x=>external(x.url,safe(x.label))).join(' · ')+'</p>':'');}
+ catch(err){if(target.isConnected)target.innerHTML='<p class="hint">'+safe(err.message)+'</p>'}
 }
 async function refreshWeather(){
  const p=plan,d=day,ref=p.source_ref;
@@ -945,6 +952,7 @@ async function act(token){
  case 'hotel':hotel();break;
  case 'food':food();break;
  case 'weather':await refreshWeather();break;
+ case 'safety':await safetyCard();break;
  case 'prep':await prep();break;
  case 'jump':{const [di,ni]=val.split(',').map(Number);prepJump(di,ni);break}
  case 'copyPrep':await copyPrep();break;
