@@ -92,6 +92,8 @@ def _price(items):
         reference_source &= bool(item.get("price_source") or item.get("price_url"))
     if total == 0:
         return "已有免费依据（不代表无需预约）"
+    if any(item.get("reference_budget_cap") for item in items):
+        return f"全组参考 ¥{total:,.2f}".rstrip("0").rstrip(".")+" · 含订房预算上限，非房价或库存"
     return f"全组参考 ¥{total:,.2f}".rstrip("0").rstrip(".") + (" · 含估算，非订单" if estimated else " · 来源金额，非订单" if reference_source else " · 计划金额，非订单")
 
 

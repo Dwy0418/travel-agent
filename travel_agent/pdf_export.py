@@ -648,6 +648,8 @@ def _lodging(pdf,v,seen_links=None):
         if q:detail+=" · "+q
         total=sum(journal.number(it.get("cost")) or 0 for _,it in stays)
         price=journal.money(total)
+        if any(it.get("reference_budget_cap") for _,it in stays):
+            detail+=" · 含远期订房预算上限，非实时房价或房态"
         _record(pdf,f"{len(stays)} 晚\n{dates}",journal.text(first.get("name"),"住宿待定"),detail,price,links=_item_links(first,seen_links))
     for day in missing:_record(pdf,journal.text(day.get("date")),"住宿待确认","该晚没有住宿条目。","房费待核实")
     if not groups and len(v["days"])<=1:_text(pdf,"当日往返，无住宿安排。",11,MUTED)

@@ -33,6 +33,8 @@ def price(item):
     pending = bool(item.get("price_pending") or item.get("draft_price") or basis in ("unknown","未核实","待核实"))
     if pending or n is None:
         return (money(n) + " · 待核实") if n is not None and n > 0 else "待核实"
+    if n > 0 and item.get("reference_budget_cap"):
+        return money(n)+" · 预算上限"
     if n > 0:
         return money(n) + (" · 估算" if basis in ("estimated","估价","估算") else "")
     if basis in ("free","免费") or "免费" in text(item.get("note")):

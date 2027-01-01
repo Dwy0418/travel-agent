@@ -81,6 +81,11 @@ class NorthwestSourcesTest(unittest.TestCase):
         a._poi_candidates=lambda:[("景点",attr),("美食",meal),("酒店",far),("酒店",near)]
         p=plan();a._select_venues(p,c)
         self.assertEqual(p["days"][0]["items"][-1]["name"],near["name"])
+    def test_reference_cap_visible_to_traveler(self):
+        from travel_agent import journal,preparation
+        item=dict(cost=650,cost_basis="estimated",reference_budget_cap=True)
+        self.assertEqual(journal.price(item),"¥650 · 预算上限")
+        self.assertIn("非房价或库存",preparation._price([item]))
     def test_different_hotel_region_or_facility_rejected(self):
         h=evidence.HOTELS[0]
         for p in [dict(name=h["name"],address=h["address"],query_city="奎屯市"),
