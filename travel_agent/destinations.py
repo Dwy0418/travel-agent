@@ -19,8 +19,8 @@ SIGHT_CITY_HINTS = {
 }
 _CITY_NAMES = {name.removesuffix("市"): name for cities in regions.PROVINCE_CITIES.values()
                for name in cities if name.endswith("市")}
-_GO = r"(?:一定要去|必须要去|必须去|想要去|我想去|想去|必去|计划去|希望去|还要去|还想去|参观|游览|打卡|去)"
-_STOP = re.compile(r"[，,。；;！!？?\n]|但是|不过|而是")
+_GO = r"(?:必须景点[：:]?|必去景点[：:]?|必须地点[：:]?|必去地点[：:]?|一定要去|必须要去|必须去|想要去|我想去|想去|必去|计划去|希望去|还要去|还想去|参观|游览|打卡|去)"
+_STOP = re.compile(r"([，,。；;！!？?\n]|但是|不过|而是)")
 _NEGATIVE = re.compile(r"^(?:我们|我|也|还|请|另外|同时|并且|务必|尽量|绝对|但|再|就|千万)*(?:不想去|不要|禁止|不去|不需要|无需|不用|不必|没必要|不考虑|不安排|不参观|别|避开|避免|排除|取消|拒绝|不能)\s*")
 _NEGATIVE_ACTION = re.compile(r"^(?:硬塞|加入|安排|前往|参观|游览|打卡|去|进入)+")
 
@@ -53,6 +53,10 @@ def extract(request: str, must_do: str, base: str, *, explicit_only=False) -> li
         continuing = False
         negative = False
         for clause in _STOP.split(text):
+            if clause in ("。","；",";","！","!","？","?","\n","但是","不过","而是"):
+                continuing=negative=False
+                continue
+            if clause in ("，",","):continue
             clause = clause.strip()
             if not clause:
                 continue
@@ -86,7 +90,7 @@ def extract(request: str, must_do: str, base: str, *, explicit_only=False) -> li
                         excluded.add(target["name"])
                     # Negative context must never become an implicit affirmative list.
                     continue
-                if target and (match or explicit or target["kind"] == "city" or _SIGHT_SUFFIX.search(target["name"])):
+                if target and (match or explicit or target["kind"] == "city" or target["name"] in SIGHT_CITY_HINTS or _SIGHT_SUFFIX.search(target["name"])):
                     continuing = True
                     if (explicit or not explicit_only) and not any(t["name"] == target["name"] for t in targets):
                         targets.append(target)

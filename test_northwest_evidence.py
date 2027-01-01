@@ -58,6 +58,12 @@ class NorthwestSourcesTest(unittest.TestCase):
         self.assertEqual([x["name"] for x in destinations.extract("禁止去红山公园","天山天池、红山公园","乌鲁木齐市",explicit_only=True)],["天山天池"])
         from travel_agent import validator
         self.assertFalse(validator.required_place({"name":"红山公园","type":"attraction"},{"must_do":"天山天池、不要去红山公园"}))
+    def test_new_affirmative_heading_ends_negative_context(self):
+        must="可可托海景区、可可托海国家矿山公园、五彩滩、乌伦古湖黄金海岸景区"
+        req="酒店干净，避免重复景点、同一照片、无可靠来源或价格的地点。必须景点："+must+"。出发当天只取车休息。"
+        actual=destinations.extract(req,must,"乌鲁木齐市",explicit_only=True)
+        self.assertEqual([x["name"] for x in actual],must.split("、"))
+        self.assertEqual([x["name"] for x in destinations.extract("想去天池，禁止去红山公园；必须景点：五彩滩、喀纳斯","","乌鲁木齐市")],["天池","五彩滩","喀纳斯"])
     def test_roadtrip_hotel_must_not_use_distant_other_region(self):
         from travel_agent.agent import TravelAgent
         a=TravelAgent(publication=True)

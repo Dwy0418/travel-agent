@@ -920,7 +920,7 @@ def validate(
     for target in constraints.get("visit_targets") or []:
         if not any(destinations.matches(target, item) for item in all_attrs):
             issues.append(f"未安排用户指定的必去地点「{target['name']}」，请检索真实点位并核实交通，无法安排时明确说明")
-    for required in re.split(r"[、，,；;\n]+", str(constraints.get("must_do") or "")):
+    for required in re.split(r"[、，,；;\n]+", destinations.affirmative_text(constraints.get("must_do") or "")):
         required = re.sub(r"^(?:一定要去|必须去|必去|想去|去|参观|游览)", "", required.strip())
         if any(required == t["name"] for t in constraints.get("visit_targets") or []):
             continue
