@@ -2519,7 +2519,8 @@ class TravelAgent:
         if c.get("strict_accessibility"):
             # Current map/price providers have no complete verified accessible route and venue inventory.
             # Stop early rather than let the model assert unsupported accessibility or spend retry tokens.
-            raise AgentError(profile.accessibility_blocker())
+            from . import accessibility_evidence
+            raise AgentError(accessibility_evidence.blocker(c))
         c["_publication"]=self.publication
         self.state = {
             "user_constraints": c,

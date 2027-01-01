@@ -9434,7 +9434,8 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         st.session_state["_form_hint"] = "请选择目的地和出发地，已在当地可选「仅规划市内」。"
         return False
     if payload.get("strict_accessibility") or "无障碍" in (payload.get("hard") or []):
-        st.session_state["_form_hint"] = profile.accessibility_blocker()
+        from travel_agent import accessibility_evidence
+        st.session_state["_form_hint"] = accessibility_evidence.blocker(payload)
         return False
     if not payload.get("edit_day"):
         st.session_state["_last_payload"] = dict(payload)

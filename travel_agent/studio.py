@@ -477,7 +477,11 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                         "交通方式", [long_haul.MODE_LABELS[x] for x in modes], key="f_transport_mode"
                     )
         voice_panel()
-        with st.expander("按我的习惯安排 · 可选", expanded=False):
+        access_context={"city":s.get("f_city"),"origin":s.get("f_origin"),"local_only":local,
+                        "days":int(length),"start_date":d.isoformat(),"transport_mode":s.get("f_transport_mode"),
+                        "request":s.get("f_idea",""),"must_do":s.get("f_must_do",""),
+                        "hotel_requirements":s.get("f_hotel_requirements","")}
+        with st.expander("按我的习惯安排 · 可选", expanded=bool(s.get("f_strict_accessibility") or "无障碍" in (from_text.get("hard") or []))):
             st.caption("先准备旅行需求，不必透露年龄、职业、收入或病史。场景只是建议，可组合、可跳过。")
             saved_needs=store.prefs()
             if saved_needs.get("needs_enabled"):
@@ -536,10 +540,12 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                         on_change=mark_preference_touched,args=("f_strict_accessibility",))
             st.button("保存以上限制为我的常用值",key="save_common_needs",on_click=save_common_needs,width="stretch",
                       help="只在明确点击后保存四项操作性限制到本机；不保存个人身份或病史，不变更原消费偏好。")
-            if s.get("f_strict_accessibility"):
-                st.warning(profile.accessibility_blocker())
             st.text_input("忌口或饮食要求", key="f_dietary", placeholder="例如：素食、不吃辣、花生过敏", max_chars=80)
             st.text_input("一定要安排", key="f_must_do", placeholder="例如：看日落、吃客家菜、住在老城区", max_chars=120)
+            access_context["must_do"]=s.get("f_must_do","")
+            if s.get("f_strict_accessibility") or "无障碍" in (from_text.get("hard") or []):
+                from . import accessibility_ui
+                accessibility_ui.render(access_context)
             s.setdefault("f_multi", False)
             st.checkbox(
                 "并行生成 3 套方案对比", key="f_multi",
@@ -595,7 +601,8 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 s.pop("_adjusted_input", None)
                 s["_form_hint"] = "部分输入超出允许范围，请确认自动调整后的值，再点击开始规划。"
             elif s.get("f_strict_accessibility") or "无障碍" in (from_text.get("hard") or []):
-                s["_form_hint"] = profile.accessibility_blocker()
+                from . import accessibility_evidence
+                s["_form_hint"] = accessibility_evidence.blocker(access_context)
             elif not missing:
                 s["_run_now"] = True
                 st.rerun()
