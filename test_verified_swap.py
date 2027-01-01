@@ -6,7 +6,10 @@ from test_execution import released
 
 
 def base():
-    r=released();r["constraints"].update(people=2,rooms=1);return r
+    r=released();r["constraints"].update(people=2,rooms=1)
+    for i,it in enumerate(x for d in r["itinerary"]["days"] for x in d["items"] if x["type"] in ("attraction","food","hotel")):
+        it.update(photo_checked=True,journal_photo=f"https://example.test/previous-{i}.jpg",photos=[f"https://example.test/previous-{i}.jpg"])
+    return r
 POI=dict(name="替代馆",lng=116.11,lat=24.31,address="真实门牌1号",type="博物馆",open_time="09:00-21:00",query_city="梅州市",photos=["https://example.test/valid.jpg"])
 
 
@@ -20,7 +23,13 @@ def call(r,poi=None,*,estimated=False,missing_price=False,missing_photo=False):
     p=poi or POI
     def search(city,keyword,n,**kw):return {"success":True,"map_provider":"amap","pois":[p]}
     def route(a,b,c,d,mode):return {"success":True,"map_provider":"amap","mode":"driving","duration_sec":600,"distance_m":900,"cost_yuan":10,"estimated":estimated}
-    with patch("travel_agent.pricing.apply",side_effect=(lambda *args,**kw:None) if missing_price else quote), patch("travel_agent.pdf_export.fetch_place_photos",return_value=({},["替代馆"] if missing_photo else [])):
+    def checked_test_photos(days,*args,**kwargs):
+        if not missing_photo:
+            for day in days:
+                for row in day["items"]:
+                    if row["name"]==p["name"]:row.update(journal_photo=p["photos"][0],photo_checked=True)
+        return {},["替代馆"] if missing_photo else []
+    with patch("travel_agent.pricing.apply",side_effect=(lambda *args,**kw:None) if missing_price else quote), patch("travel_agent.pdf_export.fetch_place_photos",side_effect=checked_test_photos):
         return reroute.candidates(r,2,3,text="换成替代馆",search=search,route=route,fetch_weather=lambda *args:{"success":False})
 
 
@@ -37,6 +46,10 @@ class VerifiedSwap(TestCase):
         old=r["itinerary"]["days"][1]["items"];items=new["itinerary"]["days"][1]["items"]
         self.assertEqual(items[:3],old[:3])
         self.assertEqual(items[3]["name"],"替代馆")
+        self.assertEqual(items[3]["journal_photo"],POI["photos"][0])
+        self.assertTrue(items[3]["photo_checked"])
+        legacy=deepcopy(p);legacy["candidates"][0]["replacement"].pop("journal_photo")
+        with self.assertRaisesRegex(revisions.Conflict,"重新预览"):reroute.apply(r,legacy,0,confirm_progress=True)
         self.assertEqual(items[4]["route"]["from"],"替代馆")
         self.assertEqual(items[4]["start"],old[4]["start"])
         self.assertEqual(items[-1]["cost"],20)

@@ -151,3 +151,64 @@ def photo(reference,day_no,index):
             memo=(now+120,pointers);_photo_indexes[ref]=memo
         url=memo[1].get((int(day_no),int(index)))
     return pdf_export._fetch_photo(url) if url else None
+
+_swap_pending={}
+
+
+def swap_preview(reference,request):
+    """Verified same-city option only; client cannot supply candidates, prices or routes."""
+    from . import verified_swap
+    if request.get('confirm_progress') is not True:
+        raise revisions.Conflict('请先确认所选景点尚未游览，且可以从原上一站按计划出发。')
+    original,day_no,index=_prepared(reference,request)
+    desired=str(request.get('desired') or '').strip()
+    if len(desired)>18:raise revisions.Conflict('请输入简短、具体的同城景点名称，或留空查找附近替代项。')
+    options=verified_swap.candidates(original,day_no,index,text=("希望室内景点" if request.get("indoor") is True else ""),desired_name=desired)
+    locked=request.get('budget_locked') is True
+    if locked:
+        options['candidates']=[c for c in options['candidates'] if float(c.get('cost_delta') or 0)<=1e-6]
+        options['budget_locked']=True
+        if not options['candidates']:options['notes'].append('没有同时满足不增加全程参考预算的替代点。')
+    response={k:deepcopy(options.get(k)) for k in ('target','number','start','end','notes','rejected','indoor_wanted','weather')}
+    if not options.get('candidates'):
+        response['candidates']=[];return response
+    token=secrets.token_urlsafe(24);response['token']=token
+    response['candidates']=[]
+    for i,c in enumerate(options['candidates']):
+        row=c['replacement']
+        summary={k:deepcopy(c.get(k)) for k in ('name','slot','legs','why','ticket_delta','transport_reserve','cost_delta','result_total','cost','indoor')}
+        summary.update(address=row.get('address'),open_time=row.get('open_time'),photo_credit=row.get('photo_credit'),photo_source=row.get('photo_source'),photo=f'/api/swap-photo?token={token}&candidate={i}')
+        response['candidates'].append(summary)
+    now=time.monotonic()
+    with _guard:
+        for key,(deadline,*_) in list(_swap_pending.items()):
+            if deadline<now:_swap_pending.pop(key,None)
+        while len(_swap_pending)>=16:_swap_pending.pop(next(iter(_swap_pending)))
+        _swap_pending[token]=(now+600,deepcopy(reference),deepcopy(request),options)
+    return response
+
+
+def swap_photo(token,index):
+    from . import pdf_export
+    with _guard:
+        record=_swap_pending.get(str(token))
+        if not record or record[0]<time.monotonic():return None
+        candidates=record[3]['candidates']
+        if not 0<=index<len(candidates):return None
+        item=candidates[index]['replacement']
+        url=journal.image_url(item.get('journal_photo')) if item.get('photo_checked') is True else ''
+    return pdf_export._fetch_photo(url) if url else None
+
+
+def swap_apply(reference,token,index,*,confirm_progress=False):
+    from . import verified_swap
+    if confirm_progress is not True:raise revisions.Conflict('请确认所选景点尚未游览，且能从原上一站依计划出发。')
+    with _guard:record=_swap_pending.pop(str(token),None)
+    if not record or record[0]<time.monotonic() or record[1]!=reference:
+        raise revisions.Conflict('换站预览已失效或原件版本已经变化，请重新预览。未修改原计划。')
+    _,_,request,preview=record
+    original,_,_=_prepared(reference,request)
+    result=verified_swap.apply(original,preview,int(index),confirm_progress=True)
+    if journal.release_problems(result):raise revisions.Conflict('换站未通过正式校验，保留原计划。')
+    new_reference=archive(result,parent=reference);result['_local_id']=new_reference['id']
+    return result,new_reference

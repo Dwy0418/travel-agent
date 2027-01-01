@@ -17,6 +17,8 @@ def _reject(msg):
 def _context(result,day_no,index):
     if not result.get("release_checked") or journal.release_problems(result):
         _reject("原行程未通过正式校验")
+    if any(it.get("photo_checked") is not True or not journal.image_url(it.get("journal_photo")) for _,_,it in pdf_export.photo_locations(result["itinerary"]["days"])):
+        _reject("原手册缺少可保留的已验实景图，请重新生成正式原件")
     c=result["constraints"];day=rev.day_of(result["itinerary"],day_no);items=day["items"]
     if not 0<=index<len(items):_reject("找不到所选景点")
     old=items[index]
@@ -72,7 +74,10 @@ def _eligible(item,c,indoor,indoor_requested):
 def _apply_verified(result,day_no,index,cand,*,budget_locked=False,preflight=False):
     c,day,items,old,prev,nxt,ni,city,before,after,between=_context(result,day_no,index)
     new=deepcopy(result);changed=rev.day_of(new["itinerary"],day_no);rows=changed["items"]
-    replacement=deepcopy(cand["replacement"]);incoming=deepcopy(cand["incoming"]);outgoing=deepcopy(cand["outgoing"])
+    replacement=deepcopy(cand["replacement"])
+    if not preflight and (replacement.get("photo_checked") is not True or not journal.image_url(replacement.get("journal_photo"))):
+        _reject("候选没有可复用的正式已验图片，请重新预览")
+    incoming=deepcopy(cand["incoming"]);outgoing=deepcopy(cand["outgoing"])
     if incoming["from"]!=prev["name"] or outgoing["from"]!=replacement["name"] or replacement["query_city"]!=city:
         _reject("新接驳身份与所选站不匹配")
     for leg in (incoming,outgoing):
@@ -124,7 +129,7 @@ def _apply_verified(result,day_no,index,cand,*,budget_locked=False,preflight=Fal
     return new
 
 
-def candidates(result,day_no,index,*,text="",search=None,route=None,fetch_weather=None,limit=3):
+def candidates(result,day_no,index,*,text="",search=None,route=None,fetch_weather=None,limit=3,desired_name=None):
     from . import reroute
     c,day,items,old,prev,nxt,ni,city,before,after,between=_context(result,day_no,index)
     search=search or tools.search_poi;route=route or (lambda a,b,x,y,mode:tools.plan_route(a,b,x,y,mode=mode))
@@ -133,6 +138,7 @@ def candidates(result,day_no,index,*,text="",search=None,route=None,fetch_weathe
     names={str(it.get("name") or "") for d in result["itinerary"]["days"] for it in d["items"]}
     named=re.search(r"(?:换成|改去|改成去|换去)\s*([\u4e00-\u9fff]{2,18})",text)
     desired=named.group(1).removesuffix("吧").removesuffix("就好") if named and not any(x in named.group(1) for x in ("室内","景点","一个","其他","更合适")) else None
+    if desired_name is not None:desired=str(desired_name).strip() or None
     # Exact requested venue first. Otherwise source-backed names in this region
     # and neighborhood map candidates, never the original trip's city center.
     date=day.get("date") or c.get("start_date")
@@ -189,12 +195,17 @@ def candidates(result,day_no,index,*,text="",search=None,route=None,fetch_weathe
             try:trial=_apply_verified(result,day_no,index,cand,preflight=True)
             except rev.Conflict as exc:reject(name,exc);continue
             # Exact fresh physical photo must survive the *whole* guide's unique-photo gate.
-            photos,missing=pdf_export.fetch_place_photos(trial["itinerary"]["days"],c["city"],annotate=True)
+            photos,missing=pdf_export.fetch_place_photos(trial["itinerary"]["days"],c["city"],annotate=True,record_selected=True)
             if missing:reject(name,"真实照片缺失或重复，不能更新正式手册");continue
             selected=rev.day_of(trial["itinerary"],day_no)["items"][index]
+            url=journal.image_url(selected.get("journal_photo"))
+            if not selected.get("photo_checked") or not url:
+                reject(name,"没有可保存的唯一已验地点照片");continue
             for key in ("photo_credit","photo_source"):
                 if selected.get(key):cand["replacement"][key]=selected[key]
             cand["replacement"]["photo_checked"]=True
+            cand["replacement"]["journal_photo"]=url
+            cand["replacement"]["photos"]=[url]
             cand["cost_delta"]=round(trial["budget"]["total"]-journal.overview(result)["total"],2)
             cand["result_total"]=trial["budget"]["total"]
             found.append(cand)

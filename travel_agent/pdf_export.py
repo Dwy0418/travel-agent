@@ -987,10 +987,14 @@ def _find_photo_candidates(item, city):
         pass
     return list(dict.fromkeys(urls))
 
-def fetch_place_photos(days, city="", *, enrich=False, annotate=False):
-    """One full-frame source photo per unique venue; reject duplicate pixels/near duplicates."""
+def fetch_place_photos(days, city="", *, enrich=False, annotate=False, record_selected=False):
+    """One full-frame source photo per unique venue; reject duplicate pixels/near duplicates.
+
+    A targeted verified revision may record its new selected source pointer without
+    changing the previously checked photos of any unaffected venue.
+    """
     previous={}
-    if enrich or annotate:
+    if enrich or annotate or record_selected:
         for day in days:
             for it in day.get("items") or []:
                 previous[id(it)]=it.get("journal_photo")
@@ -998,8 +1002,9 @@ def fetch_place_photos(days, city="", *, enrich=False, annotate=False):
                     it["journal_photo"]=""
                     it["photo_checked"]=True
     def selected(it,url,meta):
-        if enrich or annotate:
+        if enrich or annotate or record_selected:
             if enrich:it["photos"]=[url];it["journal_photo"]=url
+            if record_selected:it["journal_photo"]=url;it["photo_checked"]=True
             if meta:
                 it["photo_credit"]=meta["credit"];it["photo_source"]=meta["photo_url"]
             elif url!=previous.get(id(it)):
@@ -1013,6 +1018,11 @@ def fetch_place_photos(days, city="", *, enrich=False, annotate=False):
                 data=_fetch_photo(url)
                 if data: return [(url,data,None)]
             return []
+        if record_selected and it.get("photo_checked") and journal.image_url(previous.get(id(it))):
+            # Unaffected places keep their exact originally approved picture. A
+            # missing original or duplicate must fail the candidate, not silently
+            # replace another stop's photograph to make the new point pass.
+            return first([previous[id(it)]])
         verified=place_sources.image(it,city)
         # Use the source-cited local photo if available; no unnecessary map image download.
         if verified:
@@ -1039,7 +1049,7 @@ def fetch_place_photos(days, city="", *, enrich=False, annotate=False):
         else:
             # Try remaining same-venue URLs if the preferred image duplicated another site.
             found=False
-            if options:
+            if options and not (record_selected and it.get("photo_checked") and journal.image_url(previous.get(id(it)))):
                 alt=[journal.image_url(u) for u in it.get("photos") or []]
                 for url in alt:
                     if not url or url==options[0][0]: continue

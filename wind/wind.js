@@ -468,15 +468,46 @@ function verifiedAdjust(){
     const accept=$('#adoptVerified');accept.disabled=true;
     try{
      const response=await api('execution_apply',{reference:ref,token});if(!f.isConnected||plan.id!==oldId)return;
-     const prior=copy(plan),revised=response.plan;revised.id=crypto.randomUUID?.()||String(Date.now());revised.label=(prior.label||'我的路线')+' · 行中修订';
-     revised.days.forEach((d,di)=>d.items.forEach(it=>{const old=prior.days[di]?.items.find(v=>v.source_index===it.source_index&&v.name===it.name);if(old){if(old.done)it.done=true;if(old.locked)it.locked=true;if(old.reserved)it.reserved=true}}));
-     if(!saved.some(p=>p.id===prior.id))save(false);past=prior;plan=revised;day=oldDay;active=oldActive;const savedOK=save(false);trip();say(savedOK?'已采用新时间，原手册仍在旅行书架，可撤销。':'新版本已通过并保存至本机历史，但浏览器空间不足，未保存浏览器副本。');
+     adoptFormal(response.plan,'行中修订',oldDay,oldActive);
     }catch(err){out.innerHTML='<p class="hint scope-hint">'+safe(err.message)+'</p>';token=null}
     finally{accept.disabled=false}
    };
    out.scrollIntoView({block:'nearest',behavior:'smooth'});
   }catch(err){if(f.isConnected){out.innerHTML='<p class="hint scope-hint">'+safe(err.message)+'</p><p class="small">原计划未改动，可改可开始时间或明确允许缩短非必去停留再试。</p>';out.scrollIntoView({block:'nearest',behavior:'smooth'})}}
   finally{btn.disabled=false}
+ };
+}
+
+function adoptFormal(revised,kind,oldDay,oldActive){
+ const prior=copy(plan);revised.id=crypto.randomUUID?.()||String(Date.now());revised.label=(prior.label||'我的路线')+' · '+kind;
+ revised.days.forEach((d,di)=>d.items.forEach(it=>{const old=prior.days[di]?.items.find(v=>v.source_index===it.source_index&&v.name===it.name);if(old){if(old.done)it.done=true;if(old.locked)it.locked=true;if(old.reserved)it.reserved=true}}));
+ const valid=new Set((revised.preparation?.tasks||[]).map(t=>t.id));
+ revised.prepChecked=Object.fromEntries(Object.entries(prior.prepChecked||{}).filter(([id,v])=>v===true&&valid.has(id)));
+ if(revised.preparation){revised.preparation.tasks.forEach(t=>{if(revised.prepChecked[t.id])t.done=true});revised.preparation.done=revised.preparation.tasks.filter(t=>t.done).length}
+ if(!saved.some(p=>p.id===prior.id))save(false);past=prior;plan=revised;day=oldDay;active=oldActive;const savedOK=save(false);trip();say(savedOK?'已采用修订，原手册仍在旅行书架，可撤销。':'新版本已通过并保存至本机历史，但浏览器空间不足，未保存浏览器副本。');
+}
+function verifiedSwap(){
+ const x=selected(),ref=plan.source_ref,oldId=plan.id,oldDay=day,oldActive=active;
+ if(!live||!ref||plan.localEdited||!plan.release_checked||x.type!=='attraction'){
+  modal('需要可复用的正式景点','<p>仅支持正式原件中的同城未完成、可选景点。不会手动猜测位置、价格或接驳。固定预约、交通、住宿及缺少正式来源的副本，请保留原计划或重新规划。</p>'+b('close','保留原计划','cta wide'));return;
+ }
+ modal('替换「'+x.name+'」',`<p>核实新景点、真实前后接驳、营业、票价及照片。保持游览时长、其他安排和原预算上限；无法满足就保留原计划。</p>
+ <form id="verifiedSwap" class="execution-form"><label class="field">想去的同城景点（可留空）<input name="desired" maxlength="18" placeholder="例如：红山公园"></label>
+ <label class="check"><input type="checkbox" name="indoor">只考虑已确认的室内景点</label>
+ <label class="check"><input type="checkbox" name="budget_locked">不增加全程参考预算</label>
+ <label class="check"><input type="checkbox" name="progress" required>确认这站尚未游览，前面的安排已完成或保持固定，并可按计划从原上一站出发</label>
+ <p class="small">查找使用地图及公开来源，不保证现场天气、实时路况或余票。不代订。</p><button class="cta wide" type="submit">查找符合条件的替代景点</button></form><div id="swapOptions" aria-live="polite" role="status"></div>`);
+ const f=$('#verifiedSwap'),out=$('#swapOptions');let generation=0;
+ f.oninput=()=>{generation++;out.innerHTML=''};
+ f.onsubmit=async e=>{
+  e.preventDefault();const version=++generation,btn=f.querySelector('button');btn.disabled=true;out.textContent='正在核实实际路线、票价、时段和照片…';
+  const marks=items().map(it=>({index:it.source_index,done:it.done===true,locked:it.locked===true,reserved:it.reserved===true})).filter(it=>it.done||it.locked||it.reserved);
+  try{const res=await api('swap_preview',{reference:ref,request:{day:oldDay+1,index:x.source_index,desired:f.elements.desired.value,indoor:f.elements.indoor.checked,budget_locked:f.elements.budget_locked.checked,confirm_progress:f.elements.progress.checked,prefix_confirmed:true,marks}});
+   if(!f.isConnected||plan.id!==oldId||generation!==version)return;
+   const notes=(res.notes||[]).map(n=>'<p class="small">'+safe(n)+'</p>').join('');
+   out.innerHTML=(res.candidates.length?'<h3>已通过条件校验 · '+res.candidates.length+' 个替代项</h3>':'<div class="hint">没有满足全部要求的替代点。原计划未改变。</div>')+notes+res.candidates.map((c,i)=>`<article class="swap-candidate"><img src="${safe(c.photo)}" alt="${safe(c.name)}实景照片"><small>${safe(c.photo_credit||'地点实景')}</small><h3>${safe(c.name)}</h3><p>${safe(c.address||'')} · ${safe(c.open_time||'')}</p><p><strong>${safe(c.slot.join(' – '))}</strong> · 前 / 后接驳 ${safe(c.legs.prev)} / ${safe(c.legs.next)} 分钟</p><p>景点参考费用 ${money(c.cost.total)} · 新接驳预留 ${money(c.transport_reserve)}</p><p>全程参考费用 ${money(c.result_total)}（变化 ${c.cost_delta>0?'+':''}${money(c.cost_delta)}）</p><button type="button" class="cta wide" data-swap-adopt="${i}">采用并保留原件</button></article>`).join('')+(res.rejected?.length?'<details><summary>其他候选未通过的原因</summary>'+res.rejected.map(r=>'<p class="small">'+safe(typeof r==='string'?r:Object.values(r).join(' · '))+'</p>').join('')+'</details>':'');
+   out.querySelectorAll('[data-swap-adopt]').forEach(bt=>{bt.onclick=async()=>{if(plan.id!==oldId||day!==oldDay||active!==oldActive||generation!==version||!f.elements.progress.checked)return;out.querySelectorAll('button').forEach(b=>b.disabled=true);try{const response=await api('swap_apply',{reference:ref,token:res.token,candidate:Number(bt.dataset.swapAdopt),confirm_progress:true});if(!f.isConnected||plan.id!==oldId)return;sheet.close();adoptFormal(response.plan,'换站修订',oldDay,oldActive)}catch(err){out.innerHTML='<p class="hint">'+safe(err.message)+'</p>'}}});
+  }catch(err){if(f.isConnected&&generation===version)out.innerHTML='<p class="hint">'+safe(err.message)+'</p><p class="small">原计划未修改。</p>'}finally{btn.disabled=false}
  };
 }
 
@@ -510,6 +541,7 @@ function skipConfirmed(){
 }
 function swap(){
  const x=selected();if(!x||isFixed(x)||x.done){modal('这站已固定','<p>请先从时间轴选择未完成、未锁定的站点。车次和预约不能直接替换。</p>'+b('trip','返回行程','cta wide'));return}
+ if(!plan.demo){verifiedSwap();return}
  const variants=plan.days.flatMap(d=>d.items.map(a=>a.name)),picks=[...new Set(plan.demo&&x.type==='attraction'?cities[idx()].alt:choices.filter(p=>p.id!==plan.id&&p.city===plan.city).flatMap(p=>p.days[day]?.items.filter(y=>y.type===x.type).map(y=>y.name)||[]))].filter(n=>!variants.includes(n)).slice(0,5);
  modal('换掉「'+x.name+'」',`<p>保留 ${safe(x.start)} – ${safe(x.end)} 的时间。换站后需要重新确认票价、营业时间和前后路程。</p>
  <form id="replace">${field('place','替换地点','','text','maxlength="80" required placeholder="输入同城的具体地点"')}${picks.map((n,i)=>b('alt:'+i,safe(n),'chip')).join(' ')}
@@ -552,8 +584,8 @@ function exportView(){
  get('copy').onclick=async()=>{try{await navigator.clipboard.writeText(text);sheet.close();say('行程已复制')}catch{get('copy').textContent='请选中下方文字复制'}};
  get('print').onclick=printJournal;
  get('download').onclick=async()=>{
-  if(live&&plan.source_ref&&!plan.localEdited&&!Object.keys(plan.prepChecked||{}).length){
-   try{const ref=plan.source_ref,url='/api/pdf?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint);const res=await fetch(url);if(!res.ok)throw Error('本机原件无法导出，请重新打开正式行程。');const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}catch(err){say(err.message)}return
+  if(live&&plan.source_ref&&!plan.localEdited){
+   try{const ref=plan.source_ref,url='/api/pdf?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint)+(plan.prepChecked?'&prep=1':'')+Object.entries(plan.prepChecked||{}).filter(([id,v])=>v===true&&id.length===24).slice(0,64).map(([id])=>'&checked='+encodeURIComponent(id)).join('');const res=await fetch(url);if(!res.ok)throw Error('本机原件无法导出，请重新打开正式行程。');const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}catch(err){say(err.message)}return
   }
   if(typeof pdfJob==='undefined'||!pdfJob||variant<0||choices[variant]?.id!==plan.id||plan.localEdited||Object.keys(plan.prepChecked||{}).length){printJournal();return}
   const a=document.createElement('a');a.href='/api/pdf?job='+encodeURIComponent(pdfJob)+'&variant='+variant;

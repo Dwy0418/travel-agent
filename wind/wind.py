@@ -205,6 +205,12 @@ def handle(op,p):
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
         context['request']=str(p.get('idea') or '')[:500]
         return {'report':accessibility_evidence.checklist(context)}
+    if op in ('swap_preview','swap_apply'):
+        try:
+            if op=='swap_preview':return wind_execution.swap_preview(p.get('reference'),p.get('request') or {})
+            result,ref=wind_execution.swap_apply(p.get('reference'),p.get('token'),p.get('candidate'),confirm_progress=p.get('confirm_progress') is True)
+            return {'plan':present(result,ref)}
+        except revisions.Conflict as exc:return {'error':str(exc)}
     if op in ('execution_preview','execution_apply','execution_save'):
         try:
             if op=='execution_preview':return wind_execution.preview(p.get('reference'),p.get('request') or {})
@@ -327,6 +333,8 @@ class Handler(BaseHTTPRequestHandler):
             p=PHOTOS.get(self.path[7:])
             if not p or not p.is_file(): return self.send_error(404)
             return self.send_data(p.read_bytes(),'image/webp')
+        if self.path.startswith('/api/swap-photo?'):
+            return self.send_swap_photo()
         if self.path.startswith('/api/photo?'):
             return self.send_photo()
         if self.path.startswith('/api/pdf'):
@@ -342,6 +350,13 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,revisions.Conflict,TypeError,KeyError):data=None
         if not data:return self.send_error(404,'Verified place photograph unavailable')
         self.send_response(200);self.send_header('Content-Type','image/jpeg');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','private, max-age=300');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data)
+
+    def send_swap_photo(self):
+        qs=parse_qs(urlparse(self.path).query)
+        try:data=wind_execution.swap_photo((qs.get('token') or [''])[0],int((qs.get('candidate') or ['-1'])[0]))
+        except (ValueError,TypeError,KeyError):data=None
+        if not data:return self.send_error(404,'Verified replacement photograph unavailable')
+        self.send_response(200);self.send_header('Content-Type','image/jpeg');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','private, max-age=120');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data)
 
     def send_pdf(self):
         qs=parse_qs(urlparse(self.path).query)
@@ -360,6 +375,9 @@ class Handler(BaseHTTPRequestHandler):
             res=(jr.results[vi] if jr.results and 0<=vi<len(jr.results) else jr.result)
         if not res or not res.get('release_checked'): return self.send_error(409, '暂无通过验收的行程。')
         try:
+            if reference and qs.get('prep')==['1']:
+                allowed={t['id'] for t in preparation.build(res)['tasks']}
+                res['itinerary'][preparation.CHECKED_KEY]={k:True for k in qs.get('checked',[])[:64] if k in allowed}
             data=pdf_export.build_itinerary_pdf(res,strict=True)
         except journal.ReleaseError:
             return self.send_error(409, '行程未通过成稿校验，请重新规划。')

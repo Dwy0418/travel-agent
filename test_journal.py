@@ -97,6 +97,22 @@ class PublicationTest(unittest.TestCase):
         self.assertNotIn("photo_credit",second)
         self.assertEqual(second["journal_photo"],"https://example.test/b")
 
+    def test_revision_records_new_photo_without_replacing_prior_approved_image(self):
+        r=self.result();a,b=self.img(),self.img(True)
+        first,second=r['itinerary']['days'][0]['items']
+        first.update(photo_checked=True,journal_photo='https://example.test/approved',photo_credit='Original author',photo_source='https://example.test/credit',photos=['https://example.test/alternate'])
+        second.update(photos=['https://example.test/replacement'])
+        def fetch(url):return b if url.endswith('replacement') else a
+        with patch('travel_agent.place_sources.image',return_value=None),patch('travel_agent.pdf_export._fetch_photo',side_effect=fetch) as fetcher:
+            photos,missing=pdf_export.fetch_place_photos(r['itinerary']['days'],annotate=True,record_selected=True)
+        self.assertFalse(missing);self.assertEqual(len(photos),2)
+        self.assertEqual(first['journal_photo'],'https://example.test/approved');self.assertEqual(first['photo_credit'],'Original author')
+        self.assertEqual(second['journal_photo'],'https://example.test/replacement');self.assertTrue(second['photo_checked'])
+        self.assertNotIn('https://example.test/alternate',[call.args[0] for call in fetcher.call_args_list])
+        with patch('travel_agent.place_sources.image',return_value=None),patch('travel_agent.pdf_export._fetch_photo',side_effect=lambda url:None if url.endswith('approved') else b):
+            _,missing=pdf_export.fetch_place_photos(r['itinerary']['days'],annotate=True,record_selected=True)
+        self.assertIn('地点甲',missing)
+
     def test_roadtrip_atlas_requires_real_coordinates(self):
         r=self.result()
         r["constraints"]["local_self_drive"]=True
