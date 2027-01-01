@@ -28,6 +28,33 @@ class ActualExpenses(TestCase):
         with self.assertRaises(expenses.ExpenseError):expenses.delete(self.r,self.id)
         self.assertEqual(expenses.delete(self.r,self.id,confirm=True)['recorded_total'],0)
 
+    def test_group_allocation_is_explicit_exact_cent_and_private(self):
+        from test_verified_swap import base
+        self.ref=wind_execution.archive(base());self.r=wind_execution.source(self.ref)
+        m=companion();q=expenses.add(self.r,**{**self.input,'amount':'100.01'});group=q['group'];self.assertEqual(group['unallocated_cents'],10001);self.assertEqual(group['allocated_count'],0)
+        q=m.handle('ledger_split',{'reference':self.ref,'record_id':self.id,'payer':2,'participants':[2,1]});g=q['group'];self.assertEqual(g['allocated_cents'],10001);self.assertEqual(g['unallocated_cents'],0)
+        self.assertEqual(q['entries'][0]['split']['shares'],[{'member':1,'cents':5001},{'member':2,'cents':5000}]);self.assertEqual([t['net_cents'] for t in g['members']],[-5001,5001]);self.assertEqual(sum(t['net_cents'] for t in g['members']),0)
+        second=uuid.uuid4().hex;expenses.add(self.r,**{**self.input,'record_id':second,'amount':'20.03'});q=expenses.split(self.r,second,payer=1,participants=[2]);self.assertEqual([t['net_cents'] for t in q['group']['members']],[-2998,2998]);self.assertEqual(q['group']['allocated_cents'],12004)
+        self.assertEqual(q['recorded_total'],120.04);self.assertNotIn('net_cents',json.dumps(m.present(self.r,self.ref),ensure_ascii=False));self.assertEqual(execution.fingerprint(wind_execution.source(self.ref)),self.ref['fingerprint'])
+        for payer,members in [(True,[1]),(3,[1]),(1,[]),(1,[1,1]),(1,[False]),(1,[3]),(0,[1]),(1,'1')]:
+            self.assertIn('error',m.handle('ledger_split',{'reference':self.ref,'record_id':self.id,'payer':payer,'participants':members}))
+        self.assertIn('error',m.handle('ledger_split',{'reference':self.ref,'record_id':uuid.uuid4().hex,'payer':1,'participants':[2]}))
+        other=wind_execution.archive(self.r);self.assertIn('error',m.handle('ledger_split',{'reference':other,'record_id':self.id,'payer':1,'participants':[2]}))
+        q=expenses.split(self.r,self.id,payer=0,participants=[]);self.assertEqual(q['group']['unallocated_cents'],10001);self.assertEqual(q['recorded_total'],120.04)
+        q=expenses.delete(self.r,second,confirm=True);self.assertEqual(q['group']['allocated_count'],0);self.assertEqual(q['recorded_total'],100.01)
+        q=expenses.add(self.r,**{**self.input,'record_id':second,'amount':'20.03'});self.assertIsNone(next(r for r in q['entries'] if r['id']==second)['split']);self.assertEqual(q['group']['unallocated_cents'],12004)
+
+    def test_group_streamlit_matches_companion_and_explicit_clear(self):
+        from test_verified_swap import base
+        self.ref=wind_execution.archive(base());self.r=wind_execution.source(self.ref)
+        from streamlit.testing.v1 import AppTest
+        m=companion();expenses.add(self.r,**self.input);m.handle('ledger_split',{'reference':self.ref,'record_id':self.id,'payer':2,'participants':[1,2]})
+        app=AppTest.from_string("from travel_agent import expenses_ui,wind_execution\nimport streamlit as st\nexpenses_ui.render(wind_execution.source(st.session_state['ref']))",default_timeout=20);app.session_state['ref']=self.ref;app.run();self.assertFalse(app.exception)
+        payer=next(x for x in app.selectbox if x.label=='实际垫付人');self.assertEqual(payer.value,2);payer.set_value(1)
+        next(x for x in app.multiselect if x.label=='这笔消费由哪些同行者均分').set_value([2]);next(x for x in app.button if x.label=='保存本笔分摊').click().run();self.assertFalse(app.exception)
+        q=m.handle('ledger_read',{'reference':self.ref});self.assertEqual(q['entries'][0]['split']['payer'],1);self.assertEqual(q['entries'][0]['split']['participants'],[2]);self.assertEqual([v['net_cents'] for v in q['group']['members']],[1995,-1995])
+        next(x for x in app.button if x.label=='清除分摊（保留消费）').click().run();self.assertFalse(app.exception);q=expenses.read(self.r);self.assertIsNone(q['entries'][0]['split']);self.assertEqual(q['group']['unallocated_cents'],1995)
+
     def test_exact_edition_and_progress_marked(self):
         expenses.add(self.r,**self.input)
         marked=deepcopy(self.r);marked['itinerary'][preparation.CHECKED_KEY]={'anything':True};marked['itinerary']['days'][0]['items'][0]['locked']=True

@@ -175,3 +175,5 @@
 .prep-assignment{display:flex;align-items:center;gap:10px;font-size:13px;color:#4d6653;margin:8px 0;flex-wrap:wrap}.prep-assignment select{max-width:100%;min-height:34px;padding:5px 9px;border:1px solid var(--line);background:var(--paper);color:var(--ink);border-radius:4px;font:inherit}
 
 .prep-assignment-overview{border-top:1px solid var(--line);padding:9px 0;margin:5px 0}.prep-assignment-overview small{color:var(--muted);font-size:12px}.prep-assignment-overview p{margin:5px 0 0;font-weight:600;color:#4d6653}
+
+.ledger-split-summary{margin:12px 0;padding:12px 0;border-block:1px solid var(--line)}.ledger-group-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 5px;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.ledger-entry:has([data-expense-split]){grid-template-columns:minmax(0,1fr) auto auto auto}.ledger-entry:has([data-expense-split]) button{padding:4px;font-size:12px}.ledger-entry:has([data-expense-split]) small{display:block}#expenseSplitForm fieldset{border:1px solid var(--line);padding:8px;margin:8px 0}#expenseSplitForm .check{min-height:32px}

@@ -307,11 +307,12 @@ def handle(op,p):
     if op=='weather_refresh':
         try:return weather_refresh.refresh(wind_execution.source(p.get('reference')),p.get('day'))
         except (weather_refresh.WeatherIssue,revisions.Conflict) as exc:return {'error':str(exc)}
-    if op in ('ledger_read','ledger_add','ledger_delete'):
+    if op in ('ledger_read','ledger_add','ledger_delete','ledger_split'):
         try:
             result=wind_execution.source(p.get('reference'))
             if op=='ledger_read':return expenses.read(result)
             if op=='ledger_add':return expenses.add(result,record_id=p.get('record_id'),label=p.get('label'),amount=p.get('amount'),day=p.get('date'),category=p.get('category'))
+            if op=='ledger_split':return expenses.split(result,p.get('record_id'),payer=p.get('payer'),participants=p.get('participants'))
             return expenses.delete(result,p.get('record_id'),confirm=p.get('confirm') is True)
         except (expenses.ExpenseError,revisions.Conflict) as exc:return {'error':str(exc)}
     if op in ('skip_preview','skip_apply'):

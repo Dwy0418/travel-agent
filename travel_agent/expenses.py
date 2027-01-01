@@ -45,6 +45,7 @@ def _connect():
     db=sqlite3.connect(path,timeout=5)
     db.row_factory=sqlite3.Row
     db.execute('CREATE TABLE IF NOT EXISTS entries (ledger TEXT NOT NULL, id TEXT NOT NULL, day TEXT NOT NULL, category TEXT NOT NULL, label TEXT NOT NULL, cents INTEGER NOT NULL, created TEXT NOT NULL, PRIMARY KEY(ledger,id))')
+    db.execute('CREATE TABLE IF NOT EXISTS splits (ledger TEXT NOT NULL, id TEXT NOT NULL, payer INTEGER NOT NULL, participants TEXT NOT NULL, PRIMARY KEY(ledger,id))')
     return db
 
 
@@ -70,10 +71,48 @@ def _clean(label,amount,day,category):
     return label,int(cents),parsed.isoformat(),category
 
 
-def _summary(result,rows):
+def group_size(result):
+    n=(result.get('constraints') or {}).get('people',1)
+    return n if type(n) is int and 2<=n<=50 else 0
+
+
+def _split_values(n,payer,participants):
+    if not n or type(payer) is not int or not isinstance(participants,list):
+        raise ExpenseError('请在正式多人行程中明确选择垫付人与参与分摊的同行者。')
+    if payer==0 and not participants:return 0,[]
+    if not 1<=payer<=n or not participants or len(participants)>n or any(type(v) is not int or not 1<=v<=n for v in participants) or len(set(participants))!=len(participants):
+        raise ExpenseError('请明确选择一个实际垫付者和至少一个有效且不重复的分摊同行者。')
+    return payer,sorted(participants)
+
+
+def _group(result,rows,splits):
+    n=group_size(result)
+    if not n:return None,{}
+    paid=[0]*(n+1);share=[0]*(n+1);allocated=0;details={}
+    for r in rows:
+        data=splits.get(r['id'])
+        if data is None:continue
+        try:payer,people=_split_values(n,data[0],json.loads(data[1]))
+        except (ExpenseError,ValueError,TypeError):continue
+        if not payer:continue
+        cents=r['cents'];allocated+=cents;paid[payer]+=cents;base,extra=divmod(cents,len(people))
+        each=[{'member':v,'cents':base+(i<extra)} for i,v in enumerate(people)]
+        for x in each:share[x['member']]+=x['cents']
+        details[r['id']]={'payer':payer,'participants':people,'shares':each}
+    total=sum(r['cents'] for r in rows)
+    return {'member_count':n,'allocated_cents':allocated,'unallocated_cents':total-allocated,
+            'allocated_count':len(details),'unallocated_count':len(rows)-len(details),
+            'members':[{'member':v,'paid_cents':paid[v],'share_cents':share[v],'net_cents':paid[v]-share[v]} for v in range(1,n+1)]},details
+
+
+def _summary(result,rows,splits=None):
     total=sum(r['cents'] for r in rows)/100
     cap=float((result.get('constraints') or {}).get('budget') or 0)
-    return {'edition':journal.edition_id(result),'entries':[{'id':r['id'],'date':r['day'],'category':r['category'],'label':r['label'],'amount':r['cents']/100} for r in rows],
+    group,details=_group(result,rows,splits or {})
+    entries=[{'id':r['id'],'date':r['day'],'category':r['category'],'label':r['label'],'amount':r['cents']/100} for r in rows]
+    if group:
+        for row in entries:row['split']=details.get(row['id'])
+    return {'edition':journal.edition_id(result),'entries':entries,'group':group,
             'recorded_total':total,'reference_total':journal.overview(result)['total'],'budget_cap':cap,'unrecorded_cap':round(cap-total,2) if cap else None}
 
 
@@ -83,7 +122,8 @@ def read(result):
         if not _db_path().exists():return _summary(result,[])
         with closing(_connect()) as db:
             rows=db.execute('SELECT * FROM entries WHERE ledger=? ORDER BY day DESC,created DESC,id DESC',(key,)).fetchall()
-        return _summary(result,rows)
+            splits={r['id']:(r['payer'],r['participants']) for r in db.execute('SELECT id,payer,participants FROM splits WHERE ledger=?',(key,))}
+        return _summary(result,rows,splits)
     except (sqlite3.Error,OSError) as e:raise ExpenseError('本机消费账本暂时不可读，未改变行程。') from e
 
 
@@ -102,11 +142,26 @@ def add(result,*,record_id,label,amount,day,category):
     return read(result)
 
 
+def split(result,record_id,*,payer,participants):
+    """Explicit per-entry equal allocation, integer cents; never initiates payment."""
+    key=_key(result);record_id=_record_id(record_id);payer,participants=_split_values(group_size(result),payer,participants)
+    try:
+        if not _db_path().exists():raise ExpenseError('这笔消费不属于当前版本，未保存分摊。')
+        with closing(_connect()) as db,db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM entries WHERE ledger=? AND id=?',(key,record_id)).fetchone():raise ExpenseError('这笔消费不属于当前版本，未保存分摊。')
+            if not payer:db.execute('DELETE FROM splits WHERE ledger=? AND id=?',(key,record_id))
+            else:db.execute('INSERT INTO splits VALUES(?,?,?,?) ON CONFLICT(ledger,id) DO UPDATE SET payer=excluded.payer,participants=excluded.participants',(key,record_id,payer,json.dumps(participants)))
+    except (sqlite3.Error,OSError) as e:raise ExpenseError('本机分摊未能保存；消费记录及原行程不受影响。') from e
+    return read(result)
+
+
 def delete(result,record_id,*,confirm=False):
     key=_key(result);record_id=_record_id(record_id)
     if confirm is not True:raise ExpenseError('请确认删除该笔自行录入的消费。')
     try:
         if _db_path().exists():
-            with closing(_connect()) as db,db:db.execute('DELETE FROM entries WHERE ledger=? AND id=?',(key,record_id))
+            with closing(_connect()) as db,db:
+                db.execute('DELETE FROM splits WHERE ledger=? AND id=?',(key,record_id));db.execute('DELETE FROM entries WHERE ledger=? AND id=?',(key,record_id))
     except (sqlite3.Error,OSError) as e:raise ExpenseError('无法删除该笔本机记录，未改变行程。') from e
     return read(result)
