@@ -188,6 +188,7 @@ class Preparation(unittest.TestCase):
         written=[str(call.args[1]) for call in emit.call_args_list]
         self.assertTrue(any("已自行确认 1 / 13" in s for s in written),written)
         self.assertTrue(any("山居酒店（2027-09-05 入住" in s for s in written))
+        self.assertEqual(sum("向所选酒店逐一确认住宿条件：禁烟、干净" in s for s in written),1)
         self.assertTrue(bytes(pdf.output()).startswith(b"%PDF"))
 
     def test_live_companion_rebuild_from_current_plan(self):

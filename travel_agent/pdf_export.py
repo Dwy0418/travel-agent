@@ -725,6 +725,9 @@ def _guide(pdf,result,v,cover=None):
     if prep["tasks"]:
         _kicker(pdf,"PREPARATION / ACTION LIST")
         _text(pdf, f"已自行确认 {prep['done']} / {prep['total']} 项 · 日期是建议办理日，不是官方截止日；未代订。",9,MUTED,4.5)
+        stay_requirement=journal.text((result.get("constraints") or {}).get("hotel_requirements"))
+        if stay_requirement and any(t["category"]=="hotel" for t in prep["tasks"]):
+            _text(pdf,"向所选酒店逐一确认住宿条件："+stay_requirement,9,INK,4.7)
         x=pdf.l_margin;right=x+29;width=pdf.epw-29
         for stage in preparation.STAGES:
             stage_tasks=[t for t in prep["tasks"] if t["stage"]==stage]
