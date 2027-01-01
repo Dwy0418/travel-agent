@@ -157,7 +157,7 @@ def _quote(item, poi, city, kind, check_in, people, rooms):
                 extra={"price_url":fact["price_url"]}
                 if fact.get("hours"): extra["open_time"]=fact["hours"]
                 if fact.get("booking"): extra["needs_booking"]=True
-                return (fact["price"],fact["source"]+" · 成人参考价"),extra
+                return (fact["price"]+(fact.get("vehicle_fee",0)/max(1,people) if item.get("local_self_drive") else 0),fact["source"]+" · 上季公开参考价"),extra
             price = _official(item, city, poi, kind)
             if not price:
                 page = official.price_page(poi, city)
@@ -226,6 +226,7 @@ def apply(itinerary, constraints, candidates, cache=None):
         quote_city = poi.get("query_city") or item.get("query_city") or city
         key = (quote_city, kind, name, item.get("lng"), item.get("lat"), poi.get("hotel_key"), check_in, people, rooms)
         clean = {k: item.get(k) for k in ("name", "lng", "lat")}
+        clean["local_self_drive"]=bool(constraints.get("local_self_drive"))
         if key not in cache:
             jobs[key] = (clean, poi, quote_city, kind, check_in, people, rooms)
         pending.append((item, key, rooms if kind == "hotel" else people))
@@ -237,6 +238,16 @@ def apply(itinerary, constraints, candidates, cache=None):
 
     for item, key, qty in pending:
         (value, label), links = cache[key]
+        poi=next((p for _,p in candidates if p.get("name")==item.get("name") and p.get("lng")==item.get("lng") and p.get("lat")==item.get("lat")), {})
+        if key[1]=="hotel" and poi.get("hotel_quality_note"):
+            item["hotel_quality_note"]=poi["hotel_quality_note"]
+            item["hotel_quality_url"]=poi.get("hotel_quality_url")
+            when=key[-3]
+            if value is None and constraints.get("local_self_drive") and when and (when-date.today()).days>120 and poi.get("reference_hotel_cap"):
+                value=float(poi["reference_hotel_cap"])
+                label="该远期日期采用每间房预订预算上限，非实际房价或库存，超上限改同品质备选"
+                links=dict(links,price_url=poi["hotel_quality_url"])
+                item["reference_budget_cap"]=True
         previous = str(item.get("price_note") or "")
         note = str(item.get("note") or "")
         if previous:

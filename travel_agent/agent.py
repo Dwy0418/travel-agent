@@ -402,6 +402,29 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     if raw.get("local_only") or origin in ("仅规划市内", "市内", "本地") or config.is_overseas(city):
         origin = city
 
+    local_self_drive = bool(raw.get("local_self_drive") or (not config.is_overseas(city) and (any(w in request for w in ("当地租车","租车自驾","自驾环线","自驾游")) or ("自驾" in request and "环线" in request))))
+    roadtrip_days=raw.get("roadtrip_days") or []
+    route_regions=list(dict.fromkeys(str(x).strip() for x in (raw.get("route_regions") or []) if str(x).strip()))
+    hotel_requirements=str(raw.get("hotel_requirements") or "").strip()[:100]
+    if not hotel_requirements and ("酒店" in request or "住宿" in request) and any(x in request for x in ("干净","卫生","新一点","新开业","新装修")):
+        hotel_requirements="优先近期新开业或翻新、公开卫生口碑好、环境舒适；自驾优先停车方便"
+    target_budget=float(raw.get("budget_target") or budget)
+    rental_cap=tools._to_float(raw.get("rental_daily_cap")) or 0
+    flight_cap=tools._to_float(raw.get("flight_budget_cap")) or 0
+    extra_cap=tools._to_float(raw.get("roadtrip_extra_cap")) or 0
+    # A scoped, season-aware default roadbook for the user's northern Xinjiang loop.
+    # The compiler still resolves actual map venues, prices, photos and routes.
+    if local_self_drive and "北疆" in request and "环线" in request and "乌鲁木齐" in city and days==8 and 5<=start.month<=9 and not roadtrip_days and not selected["must_do"]:
+        from . import roadtrip_sources
+        roadtrip_days=roadtrip_sources.north_loop_spine()
+        route_regions=["布尔津县","克拉玛依市","博乐市","奎屯市"]
+        selected["must_do"]="喀纳斯湖边观景台、禾木风景区、五彩滩、世界魔鬼城、赛里木湖"
+        hotel_requirements=hotel_requirements or "优先干净、环境舒适、停车方便的酒店"
+        rental_cap=rental_cap or round(min(350,max(200,budget*.1375/days)))
+        extra_cap=extra_cap or 200
+        if mode=="flight" and "深圳" in origin:flight_cap=flight_cap or round(budget*.325/100)*100
+        if ("左右" in request or "上下" in request) and not raw.get("budget_target"):
+            budget=round(budget*1.05)
     return {
         "origin": origin,
         "city": city,
@@ -409,13 +432,20 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         "people": people,
         "transport_mode": mode,
         "transport_label": long_haul.mode_label(mode),
+        "local_self_drive": local_self_drive,
+        "roadtrip_days": roadtrip_days,
+        "route_regions": route_regions,
+        "rental_daily_cap": rental_cap,
+        "flight_budget_cap": flight_cap,
+        "budget_target": target_budget,
+        "roadtrip_extra_cap": extra_cap,
         "rooms": max(1, int(raw.get("rooms") or (people + 1) // 2)),
-        "hotel_requirements": str(raw.get("hotel_requirements") or "").strip()[:100],
+        "hotel_requirements": hotel_requirements,
         "budget": budget,
         "companions": companions,
         "preferences": preferences,
         "start_date": start.isoformat(),
-        "daily_hours": config.DAILY_HOURS,
+        "daily_hours": 10 if local_self_drive else config.DAILY_HOURS,
         "food_per_person_per_day": tools._to_float(raw.get("food_per_person_per_day")),
         "hotel_per_night": tools._to_float(raw.get("hotel_per_night")),
         **selected,
@@ -427,7 +457,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         ),
         "complete_meals": bool(raw.get("confirmed") or raw.get("complete_meals")),
         "request": request,
-        "visit_targets": destinations.extract(request, selected["must_do"], city),
+        "visit_targets": destinations.extract("" if local_self_drive and selected["must_do"] else request, selected["must_do"], city),
         # 约束提取的落地口径：validator 与提示词共用，避免各说各话。
         "elder": elder,
         "child": child,
@@ -528,7 +558,7 @@ def constraint_lines(c: dict[str, Any]) -> str:
         f"- 消费档次：{c.get('budget_style', '均衡性价比')}；住宿：{c.get('hotel_style', '交通方便')}；"
         f"餐饮：{c.get('food_style', '本地特色')}；市内交通：{c.get('transport_priority', '少折腾')}；"
         f"节奏：{c.get('pace', '适中')}",
-        f"- 每日可用时长：{c['daily_hours']:.0f} 小时（09:00-18:00）",
+        f"- 每日可用时长：{c['daily_hours']:.0f} 小时"+("（含自驾、观光、吃饭及途中休息；驾驶不超过8小时，每2小时安全休息）" if c.get("local_self_drive") else "（09:00-18:00）"),
         f"- 大交通：{long_haul.mode_label(c.get('transport_mode'))}。首日扣除大交通后只排半天"
         "（最多 2 个景点、游览不超过 3 小时），末日返程前只排半天（最多 2 个景点）；"
         "去程/回程条目由代码统一生成，你不要自行添加跨城大交通，也不要写机票/高铁票价",
@@ -560,6 +590,10 @@ def constraint_lines(c: dict[str, Any]) -> str:
         )
     if c.get("hotel_requirements"):
         lines.append(f"- 住宿硬要求：{c['hotel_requirements']}；地图无法验证设施时标注待向酒店确认，不得声称已核实")
+    if c.get("local_self_drive"):
+        lines.append("- 当地采用租车自驾，远程大交通仍然按已选飞机。连续路线按前晚住宿至下一站真实驾车接驳，普通公路不安排公交/出租车；喀纳斯、禾木夏季通常禁止社会车辆入核心区，私家车分别停贾登峪/禾木游客服务中心停车场，购买门票及区间车，往返接驳安排至少90分钟和候车缓冲，住景区内要换乘运送行李，不写自驾开入村庄。不要来回折返、不要强塞景点；先保证住宿和驾驶安全。")
+        if c.get("rental_daily_cap"):
+            lines.append(f"- 租车及基础保险按全程每天 {c['rental_daily_cap']:g} 元预算预留，代码单独计入；不要重复写车租金或把出租车费用当作自驾花费。")
     if c.get("visit_targets"):
         lines.append("- 用户点名的去处（不得无声省略）：" + "、".join(t["name"] for t in c["visit_targets"]) + "；跨城单独安排并核实交通。")
         lines.append("- 按地理片区聚合路线：同一片区连排，不在不同方向反复折返；到达日与返程日只安排交通节点附近短活动，跨城日减少站数并留足实际接驳。")
@@ -1082,6 +1116,7 @@ class TravelAgent:
                                      ("hotel", "19:30", "20:00")):
                 if kind == "hotel" and index == len(days) - 1:
                     continue
+                if kind == "food" and itinerary.get("_roadtrip_compiled"):continue
                 if kind == "food" and not c.get("complete_meals") and start == "18:00":
                     continue
                 if kind == "food" and index == len(days) - 1 and c.get("return_time"):
@@ -1110,7 +1145,7 @@ class TravelAgent:
                     continue
                 name = str(item.get("name") or "").strip()
                 pool = pools[kind]
-                if kind in ("food","hotel") and self.publication and day.get("_publication_region"):
+                if kind in ("food","hotel") and self.publication and day.get("_publication_region") and not itinerary.get("_roadtrip_compiled"):
                     region=day.get("_publication_stay_region") if kind=="hotel" else day.get("_publication_region")
                     same=[p for p in pool if str(p.get("query_city") or c["city"]).removesuffix("市")==region]
                     if same:pool=same
@@ -1553,6 +1588,7 @@ class TravelAgent:
             c = self.state.get("user_constraints") or {}
             target_cities = {t["city"] for t in c.get("visit_targets") or []
                              if not _same_city_name(t["city"], c.get("city", ""))}
+            target_cities.update(c.get("route_regions") or [])
             if target_cities and not valid["overseas"]:
                 points = [(valid.get("origin_lng"), valid.get("origin_lat")),
                           (valid.get("dest_lng"), valid.get("dest_lat"))]
@@ -1561,6 +1597,7 @@ class TravelAgent:
                     tools.haversine_m(*pt, p["lng"], p["lat"]) < 250 for pt in points)
                        for _, p in self._poi_candidates()):
                     valid["allow_intercity"] = True
+                    if c.get("local_self_drive") and valid.get("mode")=="driving": valid["allow_roadtrip"]=True
         cache: dict[str, Any] = self.state.setdefault("tool_results_cache", {})
         cache_key = f"{name}:{json.dumps(valid, sort_keys=True, ensure_ascii=False)}"
         failures = self.state.setdefault("route_failures", {})
@@ -1691,7 +1728,7 @@ class TravelAgent:
             stops = [
                 item
                 for item in (day.get("items") or [])
-                if item.get("type") in ("attraction", "food", "hotel")
+                if (item.get("type") in ("attraction", "food", "hotel") or item.get("roadtrip_anchor"))
                 and self._num(item.get("lng")) is not None
                 and self._num(item.get("lat")) is not None
             ]
@@ -1705,25 +1742,38 @@ class TravelAgent:
                 first = stops[0]
                 if anchor and tools.haversine_m(anchor["lng"], anchor["lat"], first["lng"], first["lat"]) > 25000:
                     cross_day.add(len(pairs))
-                    intercity_mode="transit" if self.publication else "driving"
+                    intercity_mode="driving" if travel_constraints.get("local_self_drive") else "transit" if self.publication else "driving"
                     pairs.append((day_index, dict(anchor, end="07:00"), first, intercity_mode,
                                   (anchor["lng"], anchor["lat"]), (first["lng"], first["lat"])))
                 previous_hotel = next((it for it in reversed(stops) if it.get("type") == "hotel"), None)
             for prev, cur in zip(stops, stops[1:]):
                 mode = cur.get("transport")
                 mode = mode if mode in ("driving", "walking", "transit", "bicycle") else "driving"
+                if travel_constraints.get("local_self_drive") and mode!="walking":
+                    mode="driving"
                 origin = (self._num(prev.get("lng")), self._num(prev.get("lat")))
                 dest = (self._num(cur.get("lng")), self._num(cur.get("lat")))
                 pairs.append((day_index, prev, cur, mode, origin, dest))
 
+        from . import roadtrip_sources
+        scenic_indices={i for i,(_,prev,cur,mode,origin,dest) in enumerate(pairs)
+                        if travel_constraints.get("local_self_drive") and (roadtrip_sources.scenic_zone(prev) or roadtrip_sources.scenic_zone(cur))}
+        route_cache=self.state.setdefault("scenic_roadtrip_routes",{})
         routes: list[dict[str, Any] | None] = [
-            self._cached_route(mode, origin, dest)
-            for _, _, _, mode, origin, dest in pairs
+            route_cache.get((prev.get("name"),cur.get("name"),origin,dest)) if i in scenic_indices else self._cached_route(mode, origin, dest)
+            for i,(_, prev,cur,mode, origin, dest) in enumerate(pairs)
         ]
         missing = [(idx, pair) for idx, pair in enumerate(pairs) if not (routes[idx] or {}).get("success")]
         if missing:
             def fetch(item: tuple[int, tuple[Any, ...]]) -> tuple[int, dict[str, Any]]:
-                idx, (_, _, _, mode, origin, dest) = item
+                idx, (_, prev, cur, mode, origin, dest) = item
+                if idx in scenic_indices:
+                    def route_part(a,b,m):
+                        return tools.plan_route(a["lng"],a["lat"],b["lng"],b["lat"],mode=m,allow_intercity=True,allow_roadtrip=True)
+                    r=roadtrip_sources.scenic_route(prev,cur,tools.search_poi,route_part)
+                    if r and r.get("success"):
+                        route_cache[(prev.get("name"),cur.get("name"),origin,dest)]=r
+                    return idx,r or {"success":False,"error":"景区接驳失败"}
                 result = self._validate_router(
                     "plan_route",
                     {
@@ -1742,7 +1792,7 @@ class TravelAgent:
                 for idx, route in pool.map(fetch, missing):
                     routes[idx] = route
 
-        if self.publication:
+        if self.publication and not travel_constraints.get("local_self_drive"):
             from . import publication_routes
             options=[]
             fast_days={pairs[idx][0] for idx in cross_day}
@@ -1762,16 +1812,24 @@ class TravelAgent:
                             routes[idx]=dict(alt,mode=alt_mode)
         self.state["route_issues"] = []
         daily_route_minutes = {}
+        daily_drive_minutes = {}
         for route_index, ((day_index, prev, cur, mode, _origin, _dest), route) in enumerate(zip(pairs, routes)):
             if not route or not route.get("success"):
                 self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」路线未核实")
                 continue
             if self.publication and route.get("mode") in ("transit","driving","walking"): mode=route["mode"];cur["transport"]=mode
             minutes = max(1, round(float(route.get("duration_sec") or 0) / 60))
+            drive_min=round(float(route.get("driving_duration_sec",route.get("duration_sec",0)) or 0)/60) if mode=="driving" else 0
+            rest_buffer=(drive_min//120)*15 if travel_constraints.get("local_self_drive") else 0
+            minutes+=rest_buffer
             daily_route_minutes[day_index] = daily_route_minutes.get(day_index, 0) + minutes
+            if mode=="driving": daily_drive_minutes[day_index]=daily_drive_minutes.get(day_index,0)+round(float(route.get("driving_duration_sec",route.get("duration_sec",0)) or 0)/60)
             cur["route_minutes"] = minutes
             cur["route"] = {"from": prev["name"], "mode": mode, "minutes": minutes,
                             "distance_m": route.get("distance_m"), "provider": route.get("map_provider")}
+            if travel_constraints.get("local_self_drive") and mode=="driving":cur["route"]["self_drive"]=True
+            if route.get("scenic_shuttle"):
+                cur["route"].update(scenic_shuttle=True,driving_distance_m=route.get("driving_distance_m"),source_url=route.get("source_url"))
             if route_index in cross_day:
                 cur["route"]["from_previous_night"] = day_index > 0
                 cur["route"]["cross_city_access"] = True
@@ -1781,6 +1839,7 @@ class TravelAgent:
             if route.get("summary"):
                 # 海外公交的真实换乘链（如「步行 3 分 → 地铁 E 2 分」），结果页直接展示
                 cur["route"]["summary"] = str(route["summary"])
+            if rest_buffer:cur["route"]["summary"]="；".join(filter(None,[cur["route"].get("summary"),f"含途中安全停车休息预留{rest_buffer}分钟"]))
             if route.get("transfers") is not None:
                 cur["route"]["transfers"] = int(route["transfers"])
             end, start = validator.parse_hm(prev.get("end")), validator.parse_hm(cur.get("start"))
@@ -1789,6 +1848,9 @@ class TravelAgent:
             if mode == "walking" or (day_index in paid_days and not any(pairs[idx][0] == day_index for idx in cross_day)):
                 continue
             cost = self._num(route.get("cost_yuan")) or 0.0
+            if travel_constraints.get("local_self_drive") and mode=="driving":
+                # Fuel and road-charge budget, not a taxi meter: documented planning rate.
+                cost=round((self._num(route.get("driving_distance_m",route.get("distance_m"))) or 0)/1000*1.0,1)
             if self.publication and mode=="transit": cost*=max(1,int(travel_constraints.get("people") or 1))
             if cost <= 0:
                 continue
@@ -1808,7 +1870,9 @@ class TravelAgent:
                 dwell = sum(max(0, (validator.parse_hm(it.get("end")) or 0) - (validator.parse_hm(it.get("start")) or 0))
                             for it in day["items"] if it.get("type") == "attraction")
                 total_min = dwell + daily_route_minutes.get(day_index, 0) + config.LUNCH_MINUTES
-                if total_min > config.DAILY_HOURS * 60:
+                if travel_constraints.get("local_self_drive") and daily_drive_minutes.get(day_index,0)>480:
+                    self.state["route_issues"].append(f"第{day_index+1}天驾车预计超过8小时，请拆分行程、不要夜间赶路")
+                if total_min > float(travel_constraints.get("daily_hours") or config.DAILY_HOURS) * 60:
                     self.state["route_issues"].append(f"第{day_index+1}天计入跨城接驳后总耗时约{total_min/60:.1f}小时，超过每日可用时间；请减少可选景点或改为合理过夜安排")
         self.state["leg_by_day"] = by_day if total > 0 else {}
         return round(total, 1), notes
@@ -2066,7 +2130,7 @@ class TravelAgent:
                 requested.append({"name": part, "kind": "sight", "city": c["city"]})
         requested_tasks = [("search_poi", {"city": t["city"], "keyword": t["name"], "count": 5})
                            for t in requested]
-        extra_cities = list(dict.fromkeys(t["city"] for t in targets if not _same_city_name(t["city"], c["city"])))
+        extra_cities = list(dict.fromkeys([*(t["city"] for t in targets if not _same_city_name(t["city"], c["city"])),*(r for r in c.get("route_regions") or [] if not _same_city_name(r,c["city"]))]))
         for city in extra_cities:
             requested_tasks.extend(("search_poi", {"city": city, "keyword": keyword, "count": count})
                                    for keyword, count in (("景点", 6), ("美食", 8), ("酒店", 6)))
@@ -2143,7 +2207,7 @@ class TravelAgent:
                 if target.get("kind")!="city" or _same_city_name(target["city"],c["city"]):continue
                 options=[p for items in pois.values() for p in items if destinations.matches(target,p) and place_sources.price(p,c["city"],c.get("start_date"))]
                 if options:
-                    anchor=min(options,key=lambda p:(not bool((place_sources.match(p,c["city"]) or {}).get("file")),p.get("name") or ""))
+                    anchor=min(options,key=lambda p:(not bool((place_sources.match(p,c["city"]) or {}).get("file")),len(p.get("name") or ""),p.get("name") or ""))
                     if not any(a.get("name")==anchor.get("name") for _,a in anchors):anchors.append((target["city"],anchor))
             def fetch_nearby(row):
                 city,p=row;result=tools.search_poi(city,"美食",10,center=(p["lng"],p["lat"]),radius_m=10000)
@@ -2180,6 +2244,32 @@ class TravelAgent:
                     self.state["tool_results_cache"][f'search_poi:{{"keyword":"酒店","city":"{city}","source":"Xotelo"}}'] = catalog
                     self._remember_places(catalog)
                     pois[hotel_label] = sorted(existing + extra, key=lambda p: not p.get("hotel_key"))
+        if c.get("local_self_drive") and c.get("hotel_requirements"):
+            from . import roadtrip_sources
+            quality_rows=roadtrip_sources.requested([c["city"],*extra_cities])
+            def quality_lookup(h):
+                try:
+                    r=tools.search_poi(h["city"],h.get("query") or h["name"].split("|")[0],8,exact_search=False)
+                    q=next((p for p in r.get("pois") or [] if roadtrip_sources.match(p)==h),None)
+                    if not q:
+                        # Geocode the actual published door address, only if the resolved address matches.
+                        g=tools.geocode(h["address"])
+                        if g.get("success") and all(t in str(g.get("name") or "") for t in h["tokens"]):
+                            q=dict(name=h["name"],address=h["address"],lng=g["lng"],lat=g["lat"],type="酒店",map_provider=g.get("map_provider"))
+                    if q:
+                        q["query_city"]=h["city"]
+                        return h,roadtrip_sources.enrich(q,h)
+                except Exception:pass
+                return h,None
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                for h,p in pool.map(quality_lookup,quality_rows):
+                    if not p:continue
+                    city=h["city"];label="酒店" if _same_city_name(city,c["city"]) else f"{city}·酒店"
+                    rows=pois.setdefault(label,[])
+                    rows.insert(0,p)
+                    self.state["tool_results_cache"]["search_poi:"+json.dumps({"city":city,"keyword":"酒店","quality_name":h["name"]},ensure_ascii=False,sort_keys=True)]={"success":True,"pois":[p],"map_provider":p.get("map_provider") or "address"}
+                    self._remember_places({"pois":[p]})
+            self._trace("已按酒店实际门店地址补查新开业/卫生口碑候选","prepare")
         self.state["prefetch"] = {"weather": weather, "pois": pois}
         if self.state.get("weather_unavailable"):
             self._trace(
@@ -2257,7 +2347,9 @@ class TravelAgent:
                             from . import publication_inventory
                             hint=publication_inventory.quote_label(poi,self.state["publication_hotel_rates"])
                             if not hint:continue
-                            hint="已查每晚全团参考价："+hint
+                            hint=("每晚全团参考预算（远期无订单报价时是上限而非实际房价）：" if c.get("local_self_drive") else "已查每晚全团参考价：")+hint
+                            if poi.get("hotel_quality_note"):
+                                hint+=" | "+poi["hotel_quality_note"]
                         if keyword == "美食" and (poi.get("menu") or poi.get("website")):
                             hint = "有官网"
                         lines.append(f"  · {poi.get('name')} | {poi.get('address') or ''} | {hint} | {photo_hint}")
@@ -2271,8 +2363,11 @@ class TravelAgent:
             if self.publication:
                 lines.append("正式成稿优先选择带真实地点图库、可查询营业和价格的同区候选。不同景点/餐厅不重复，用户点名去处必须保留；缺价不能写零。")
                 if self.state.get("publication_hotel_rates"):
-                    lines.append("只允许使用上述实际列出对应日期房价的酒店；如果某个片区没有已查房价酒店，安排当天往返已查价住宿城市，不能在该片区过夜。")
-                    lines.append(f"往返大交通预留 ¥{self._longhaul_budget(c):.0f}，当地住宿、餐食、门票、点间交通总预算仅 ¥{max(0,c['budget']-self._longhaul_budget(c)):.0f}。优先有明确价格的低价候选、公共交通与步行。")
+                    if c.get("local_self_drive"):
+                        lines.append("自驾环线必须顺路过夜离开上一个片区，优先选择上面有开业年份和卫生评分证据的旅宿；远期无实时报价时仅用明确的住宿预算上限，不假称有房。")
+                    else:
+                        lines.append("只允许使用上述实际列出对应日期房价的酒店；如果某个片区没有已查房价酒店，安排当天往返已查价住宿城市，不能在该片区过夜。")
+                    lines.append(f"往返大交通预留 ¥{self._longhaul_budget(c):.0f}，当地住宿、餐食、门票、点间交通总预算仅 ¥{max(0,c['budget']-self._longhaul_budget(c)):.0f}。优先匹配用户交通及住宿品质要求，并控制预算。")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
@@ -2337,7 +2432,7 @@ class TravelAgent:
                     if len(k)>1 and k[1]=="hotel" and value[0][0] is None:cache.pop(k,None)
                 rates=publication_inventory.hotel_calendar(self._hotel_pool(),c,cache)
             self.state["publication_hotel_rates"]=rates
-            self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，正式编排只使用有报价日期","prepare")
+            self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，仅用有来源参考金额的地点","prepare")
             self._trace("正在并行验证餐厅参考价与各地点真实高清图","prepare")
             photos,food_rates=publication_inventory.venue_inventory(self,c,rates)
             self.state["publication_photos"]=photos;self.state["publication_food_rates"]=food_rates
@@ -2483,9 +2578,12 @@ class TravelAgent:
             self._normalize_publication_venues(parsed,c)
             if self.publication:
                 recovery.canonical_required_sights(parsed,c,self._attraction_pool())
-            if recovery.compile_slow_regional_plan(parsed,c,self._attraction_pool(),self.state.get("publication_hotel_rates") or {},self._hotel_pool()):
+            if c.get("local_self_drive"):
+                from . import roadtrip_sources
+                if roadtrip_sources.compile_route_days(self,parsed,c):self._trace("按确认的北疆自驾顺序、真实住宿门店、地图景点和已验证价格动态编排行程","validation")
+            if not c.get("local_self_drive") and recovery.compile_slow_regional_plan(parsed,c,self._attraction_pool(),self.state.get("publication_hotel_rates") or {},self._hotel_pool()):
                 self._trace("已按真实城市片区编排慢游日期，避免同日跨多个方向且返程前住回出发城市","validation")
-            filled = [] if parsed.get("_publication_clustered") else recovery.fill_days(parsed, c, self._attraction_pool(),
+            filled = [] if parsed.get("_publication_clustered") or c.get("local_self_drive") else recovery.fill_days(parsed, c, self._attraction_pool(),
                                         (self.state.get("prefetch") or {}).get("weather") or [])
             if filled:
                 self._trace("已用本次地图候选补齐景点，涉及第 " + "、".join(map(str, filled)) + " 天", "validation")
@@ -2536,14 +2634,14 @@ class TravelAgent:
                 replaced = self._replace_placeholder_venues(parsed)
                 if replaced:
                     self._trace(f"已用检索到的真实地点替换 {replaced} 个占位名称", "validation")
-            venue_issues = self._select_venues(parsed, c)
-            if self._prefer_priced_sights(parsed,c):
+            venue_issues = [] if parsed.get("_roadtrip_compiled") else self._select_venues(parsed, c)
+            if not parsed.get("_roadtrip_compiled") and self._prefer_priced_sights(parsed,c):
                 venue_issues=self._select_venues(parsed,c)
                 self._trace("已优先使用同片区公开票价可查的候选","validation")
-            if not parsed.get("_publication_clustered") and recovery.optimize_publication_days(parsed,c,(self.state.get("prefetch") or {}).get("weather") or []):
+            if not c.get("local_self_drive") and not parsed.get("_publication_clustered") and recovery.optimize_publication_days(parsed,c,(self.state.get("prefetch") or {}).get("weather") or []):
                 self._trace("已按实际地点坐标重新排列跨城日期，减少折返","validation")
                 for day in parsed["days"]: day["weather_note"]=self._outline_weather(day["date"])
-            swaps = self._swap_for_weather(parsed, c)
+            swaps = 0 if parsed.get("_roadtrip_compiled") else self._swap_for_weather(parsed, c)
             if swaps:
                 self._trace(f"代码已按天气/室内偏好/宠物要求替换 {swaps} 个景点为检索到的候选", "validation")
             dropped = validator.autofix_duplicates(parsed, c)
@@ -2579,7 +2677,7 @@ class TravelAgent:
             if moved:
                 self._trace(f"代码已把 {moved} 个景点的时间挪进营业时段", "validation")
             # 末站到当晚住宿太远（夜里折返）时，就近换一家检索到的真实酒店
-            for notice in self._swap_far_hotel(parsed, c):
+            for notice in ([] if parsed.get("_roadtrip_compiled") else self._swap_far_hotel(parsed, c)):
                 self._trace(f"代码已就近换酒店：{notice}", "validation")
                 parsed["tips"] = list(parsed.get("tips") or []) + [notice]
 
@@ -2630,7 +2728,7 @@ class TravelAgent:
                                     note="已查路线，未取得当地车费")
                 leg_cost, leg_notes = 0.0, []
                 self.state["leg_transport"] = (leg_cost, leg_notes)
-            longhaul_cost = self._longhaul_budget(c)
+            longhaul_cost = self._longhaul_budget(c) + (c.get("rental_daily_cap",0)*c["days"]+c.get("roadtrip_extra_cap",0) if c.get("local_self_drive") else 0)
             # 车费已经写进明细条目时就不能再当 extra_transport，否则预算会重复计算
             issues = validator.validate(parsed, c, router=self._validate_router,
                                         extra_transport=(0.0 if transport_added else leg_cost) + longhaul_cost)
@@ -2759,7 +2857,7 @@ class TravelAgent:
                 previous_route_issues=set(self.state.get("route_issues") or [])
                 for d in itinerary.get("days", []):
                     if self.publication:
-                        d["items"]=[x for x in d.get("items",[]) if not (x.get("type")=="transport" and x.get("auto_fixed") and not x.get("long_haul"))]
+                        d["items"]=[x for x in d.get("items",[]) if not (x.get("type")=="transport" and x.get("auto_fixed") and not x.get("long_haul") and not x.get("roadtrip_anchor"))]
                     for x in d.get("items", []):
                         x.pop("route", None)
                         x.pop("route_minutes", None)
@@ -2780,7 +2878,7 @@ class TravelAgent:
             if info.get("source") == "amap":
                 price_note = f"票价来自高德实时查询（{info.get('queried_at')}，往返约 {info['total']:.0f} 元）"
             elif info.get("source") == "published_reference":
-                price_note=f"实际日期公开航班时刻及航线市场参考价（往返预算预留 {info['total']:.0f} 元）"
+                price_note=f"当前公开航线时刻示例、目标票价预算上限（往返 {info['total']:.0f} 元）" if info.get("future_reference") else f"实际日期公开航班时刻及航线市场参考价（往返预算预留 {info['total']:.0f} 元）"
             elif info.get("source") == "mixed":
                 price_note = f"单程实时、单程估算（往返约 {info['total']:.0f} 元，明细见行程条目）"
             else:
@@ -2805,6 +2903,19 @@ class TravelAgent:
                 by_day = {0: leg_cost}
             _ensure_transport_items(itinerary, by_day)
 
+        # 租车/保险与按实测里程计算的油费路桥费分别入账。
+        if c.get("local_self_drive") and c.get("rental_daily_cap") and itinerary.get("days"):
+            first=itinerary["days"][0]["items"]
+            if not any(it.get("roadtrip_rental") for it in first):
+                first.append(dict(type="transport",name="全程租车及基础保险预算",cost=round(c["rental_daily_cap"]*c["days"],1),cost_basis="estimated",note="车型与取还车日期确认后按实际订单结算；不含已单列的燃油、路桥费",roadtrip_rental=True))
+        if c.get("local_self_drive") and c.get("roadtrip_extra_cap") and itinerary.get("days"):
+            itinerary["days"][0]["items"].append(dict(type="transport",name="环湖燃油、停车与机动预留",cost=c["roadtrip_extra_cap"],cost_basis="estimated",note="自驾环湖约90公里、停车与临时路况预算预留，实际按消费结算"))
+        if c.get("local_self_drive"):
+            for day in itinerary.get("days") or []:
+                for it in day.get("items") or []:
+                    if it.get("type")=="transport" and not it.get("long_haul") and not it.get("roadtrip_rental") and ("市内交通" in str(it.get("name")) or "跨城及市内接驳" in str(it.get("name"))):
+                        it["name"]="自驾燃油及路桥费预算"
+                        it["note"]="按地图已规划实际路段每公里约1元预算；停车与路况变化留机动金"
         # 最终花费只认明细逐项累加，不再用日单价公式
         budget = tools.summarize_cost(itinerary)
         if leg_notes:
@@ -2829,6 +2940,14 @@ class TravelAgent:
                 status = "needs_adjustment"
         if itinerary.get("days"):
             travel_tips = []
+            if c.get("local_self_drive"):
+                travel_tips.extend([
+                    "租车：优先紧凑/中型SUV；确认异地限制、基础保险、车损免赔、押金及还车油量；取车检查轮胎、备胎、灯光和拍照留档。",
+                    "驾驶：长途每天实驾尽量不超过8小时，每约2小时在正规服务区休息；两人如均持有效驾照可轮换。山路、连续转场避免夜间疲劳驾驶。",
+                    "喀纳斯与禾木：夏季私家车通常不能驶入核心区，停车游客中心，按景区区间车运营及住宿接送安排携带一晚随身行李；不要尝试开车进村。",
+                    "赛里木湖：2026公开政策5座及以下车辆服务费120元/车，门票另购；出发前按官方小程序最新放票规则预约自驾车，约不到则乘区间车。",
+                    "住宿：远期房价为订房预算上限而非订单报价；预订时查看最近卫生及隔音差评、无烟房、独立卫浴、热水和必要的停车/接驳，达不到标准换同片区同品质备选。",
+                ])
             if missing:
                 travel_tips.append("出发前核对待核实的酒店房价、餐饮人均和景点门票，确认全部支出后再预订。")
             if c.get("visit_targets"):
@@ -2842,7 +2961,7 @@ class TravelAgent:
                 travel_tips.append("出行：保存离线旅行手册、酒店地址与电子票；跨城接驳日提前按时间轴出发。")
                 if c.get("start_date","")[5:7] in ("11","12","01","02","03") and c.get("visit_targets"):
                     travel_tips.append("冬季户外：穿保暖分层衣物和防滑鞋，山地景区以开放区域为准；遇到冰雪封路时使用当日市内备选。")
-                if info and info.get("source")=="published_reference":travel_tips.append("航班：按手册航班号购买经济舱，出发前至少两小时抵达机场；机上正餐与机场接驳已纳入大交通预算。")
+                if info and info.get("source")=="published_reference":travel_tips.append("航班：未来日期先以手册所列航线和时段参考筛选直飞航班，实际出票时选择相近时刻、出发前至少两小时到机场。" if info.get("future_reference") else "航班：按手册航班号购买经济舱，出发前至少两小时抵达机场；机上正餐与机场接驳已纳入大交通预算。")
             if not itinerary.get("tips") and not travel_tips:
                 travel_tips.append("出发前核对各站开放时间、预约要求与交通时间，并保存离线行程。")
             itinerary["tips"] = _merge_tags(itinerary.get("tips") or [], travel_tips)

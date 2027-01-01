@@ -70,6 +70,10 @@ def matches_sight(keyword: str, poi: dict[str, Any]) -> bool:
     if any(w in title + category for w in ("公交", "地铁", "停车", "交通设施", "public_transport",
                                             "餐厅", "酒店", "住宿", "restaurant", "accommodation", "游客中心", "售票处", "售票点", "交通服务")):
         return False
+    # A street named after a scenic place is not that attraction.
+    if title!=keyword and re.search(r"(?:路|街|大道|巷|停车场|服务区)$",title) and not any(w in category for w in ("风景名胜","公园","旅游景点","tourism.attraction")):
+        return False
+    if any(w in category for w in ("道路","road","street","地名地址信息")) and title!=keyword:return False
     return keyword in title or (len(keyword) >= 4 and keyword[:-2] in title and title.endswith(keyword[-2:]))
 
 

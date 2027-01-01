@@ -9,6 +9,21 @@ import base64
 
 ASSETS=Path(__file__).parent/"assets"/"place_sources"
 RECORDS=(
+    dict(names=("喀纳斯景区","喀纳斯风景区","喀纳斯湖","喀纳斯","喀纳斯湖景区","喀纳斯湖边观景台"),regions=("布尔津","阿勒泰"),file="kanas.jpg",
+         credit="CatOnMars / CC BY 4.0（缩放）",photo_url="https://commons.wikimedia.org/wiki/File:DSC_-_Altay_-_Khanas_Lake_-_Lake_View.jpg",
+         source="2026旺季公开参考：门票160+基础区间车70；2027以景区正式公告为准",price_url="https://travel.sina.cn/2026-07-11/detail-inihmrex8205487.d.html",price=230,reference_season=(5,6,7,8,9,10),valid_from="2026-06-01",valid_to="2026-10-15",booking=True,hours="08:00-20:00"),
+    dict(names=("禾木风景区","禾木景区","禾木村","禾木"),regions=("布尔津","阿勒泰"),file="hemu.jpg",
+         credit="CatOnMars / CC BY 4.0（缩放）",photo_url="https://commons.wikimedia.org/wiki/File:DSC_-_Altay_-_Hemu_Valley_1.jpg",
+         source="2026旺季公开参考：门票及景区车，按102元预算；2027以景区公告为准",price_url="https://travelnews.qunar.com/qa_strategy/kanasi-first-travel-guide",price=102,reference_season=(5,6,7,8,9,10),valid_from="2026-06-01",valid_to="2026-10-15",booking=True,hours="08:00-20:00"),
+    dict(names=("五彩滩","五彩滩景区","阿勒泰地区布尔津五彩滩"),regions=("布尔津","阿勒泰"),file="wucaitan.jpg",
+         credit="Fanghong / CC BY-SA 3.0（缩放）",photo_url="https://commons.wikimedia.org/wiki/File:ColourfulBeach.jpg",
+         source="公开旅游指南门票参考价；2027以景区公告为准",price_url="https://www.xinjianghaiwai.cn/j_17",price=50,reference_season=(5,6,7,8,9,10),valid_from="2026-06-01",valid_to="2026-10-15",hours="09:00-21:30"),
+    dict(names=("世界魔鬼城","世界魔鬼城景区","乌尔禾魔鬼城","魔鬼城景区"),regions=("克拉玛依","乌尔禾"),file="urho.jpg",
+         credit="M3th04 / CC0 1.0（缩放）",photo_url="https://commons.wikimedia.org/wiki/File:新疆乌尔禾魔鬼城景观.jpg",
+         source="克拉玛依市文旅局2026公开门票42元，另按区间车20元预留；2027以景区公告为准",price_url="https://www.klmy.gov.cn/klmys/ggwhfw/202609/1b6e661aa5db40658097a6d29f68ba6c.shtml",price=62,reference_season=(5,6,7,8,9,10),valid_from="2026-09-01",valid_to="2026-12-31",hours="08:30-21:00"),
+    dict(names=("赛里木湖","赛里木湖景区","赛里木湖国家级风景名胜区","赛里木湖风景名胜区"),regions=("博乐","博尔塔拉"),file="sayram.jpg",
+         credit="CatOnMars / CC BY 4.0（缩放）",photo_url="https://commons.wikimedia.org/wiki/File:DJI_-_Lake_Sayram_-_Lakeshore_Drone_View.jpg",
+         source="2026公开门票70元；5座车自驾服务费另120元/车；2027以景区公告为准",price_url="https://www.xinhuanet.com/local/20260803/4c0b11cad281454cb65de812d8fae976/c.html",price=70,vehicle_fee=120,reference_season=(5,6,7,8,9,10),valid_from="2026-08-20",valid_to="2026-12-31",booking=True,hours="08:00-20:00"),
     dict(names=("天山天池","天山天池风景区"),regions=("阜康","昌吉"),file="tianchi.jpg",
          credit="David Stanley / CC BY 2.0",photo_url="https://commons.wikimedia.org/wiki/File:Tianchi_Heavenly_Lake_(41516480271).jpg",
          source="新疆文旅厅公开门票及区间车价格；2026冬春政策",price_url="https://wlt.xinjiang.gov.cn/wlt/c112791/202409/e9392913591d403885cf81adac0e44f4.shtml",
@@ -59,10 +74,18 @@ def price(item,city,when):
     r=match(item,city)
     if not r or "price" not in r or not when: return None
     t=str(when)
-    if not r["valid_from"]<=t<=r["valid_to"]: return None
+    if not r["valid_from"]<=t<=r["valid_to"]:
+        # Last-published seasonal tariff can be used only as an explicitly labelled reference,
+        # never as a dated offer or future verified opening schedule.
+        if not (r.get("reference_season") and t>r["valid_to"] and int(t[5:7]) in r["reference_season"]):
+            return None
     return r
 def image(item,city):
     r=match(item,city)
+    if not r:
+        from . import roadtrip_sources
+        hotel=roadtrip_sources.match(item)
+        r=roadtrip_sources.HOTEL_PHOTOS.get(hotel["name"]) if hotel else None
     if not r: return None
     if r.get("remote_image"): return (r["remote_image"],r)
     if not r.get("file"): return None
@@ -87,6 +110,9 @@ def editorial_cover(result):
     try:month=date.fromisoformat(when).month
     except ValueError:return None
     visits=[it for day in (result.get("itinerary") or {}).get("days") or [] for it in day.get("items") or [] if it.get("type")=="attraction"]
+    if month in (5,6,7,8,9,10) and any("赛里木湖" in (it.get("name") or "") for it in visits):
+        p=ASSETS/"cover_sayram.jpg"
+        if p.is_file():return ("塞外湖光 · 赛里木湖实景资料照 · CatOnMars / CC BY 4.0",p.read_bytes(),"https://commons.wikimedia.org/wiki/File:DJI_-_Lake_Sayram_-_Lake_%26_Island_Drone_View.jpg")
     if month in (11,12,1,2,3) and any(it.get("name") in ("天山天池","天山天池风景区") and "阜康" in str(it.get("query_city") or "") for it in visits):
         p=ASSETS/"cover_tianchi_winter.jpg"
         if p.is_file():return ("冬日天山天池 · 实景资料照 · Jacy Mao / CC BY-SA 4.0",p.read_bytes(),"https://commons.wikimedia.org/wiki/File:Frozen_heaven_lake.jpg")

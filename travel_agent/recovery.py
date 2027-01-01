@@ -407,7 +407,7 @@ def fit_cross_city_capacity(plan,c):
         visits=[it for it in items if it.get("type")=="attraction"]
         dwell=sum(max(0,(validator.parse_hm(it.get("end")) or 0)-(validator.parse_hm(it.get("start")) or 0)) for it in visits)
         travel=sum(max(0,float(it.get("route_minutes") or 0)) for it in items)
-        excess=dwell+travel+config.LUNCH_MINUTES-config.DAILY_HOURS*60
+        excess=dwell+travel+config.LUNCH_MINUTES-float(c.get("daily_hours") or config.DAILY_HOURS)*60
         if excess<=0:continue
         # Prefer an optional site, and always leave a meaningful 120-minute visit for the required scenic area.
         for it in sorted(visits,key=lambda x:validator.required_place(x,c)):

@@ -132,6 +132,10 @@ def item_notes(item, *, include_price=True):
         route=item.get("route") or {}
         head=f"从{route.get('from')} · " if route.get("from") else ""
         note.append(head+f"接驳约 {item['route_minutes']} 分钟"+(f" · 建议 {route['depart_at']} 出发" if route.get("depart_at") else ""))
+        if route.get("driving_distance_m") is not None and route.get("driving_distance_m")>0:
+            note.append(f"自驾约 {float(route['driving_distance_m'])/1000:.0f} 公里")
+        elif route.get("self_drive") and route.get("distance_m"):
+            note.append(f"自驾约 {float(route['distance_m'])/1000:.0f} 公里")
         if route.get("summary"):note.append(text(route["summary"]))
     if item.get("address"): note.append(text(item["address"]))
     if item.get("open_time"): note.append("开放 "+text(item["open_time"]))

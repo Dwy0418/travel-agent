@@ -375,7 +375,7 @@ def autofix_dwell(itinerary: dict[str, Any], constraints: dict[str, Any],
             if isinstance(seconds, (int, float)) and seconds > 0:
                 transport_min += float(seconds) / 60
         dwell = sum(end - start for _, start, end in attrs)
-        target = min(config.DAILY_HOURS * 60 - transport_min - config.LUNCH_MINUTES,
+        target = min(float(constraints.get('daily_hours') or config.DAILY_HOURS) * 60 - transport_min - config.LUNCH_MINUTES,
                      dwell_hours * 60) - 10
         if dwell <= target:
             continue
@@ -631,7 +631,7 @@ def validate(
         items = day.get("items") or []
         attractions = [item for item in items if item.get("type") == "attraction"]
         transport_only_boundary=bool(constraints.get("_publication") and constraints.get("origin") and constraints.get("origin")!=constraints.get("city") and index in (0,len(days)-1))
-        if not attractions and not transport_only_boundary:
+        if not attractions and not transport_only_boundary and not (constraints.get("local_self_drive") and day.get("roadtrip_transfer")):
             issues.append(f"{label}没有任何景点安排，请补充")
 
         # 时间格式与先后顺序
@@ -706,13 +706,14 @@ def validate(
             legs.append((prev_item.get("name") or "?", cur_item.get("name") or "?", round(minutes)))
         total_min = dwell + transport_min + config.LUNCH_MINUTES
         dwell_cap = dwell_hours * 60  # 提示词里的软上限，只用于给配额建议，不作硬约束
-        if attractions and total_min > config.DAILY_HOURS * 60:
+        daily_limit=float(constraints.get('daily_hours') or config.DAILY_HOURS)
+        if attractions and total_min > daily_limit * 60:
             worst = max(legs, key=lambda leg: leg[2]) if legs else None
             detail = ""
             if worst:
                 detail = f"其中最远一段「{worst[0]}→{worst[1]}」车程约 {worst[2]} 分钟；"
-            gap = total_min - config.DAILY_HOURS * 60
-            allowed_dwell = config.DAILY_HOURS * 60 - transport_min - config.LUNCH_MINUTES
+            gap = total_min - daily_limit * 60
+            allowed_dwell = daily_limit * 60 - transport_min - config.LUNCH_MINUTES
             # 与提示词的「游览 ≤5h（慢节奏 ≤4h）」取更严者，并留 10 分钟缓冲，
             # 否则模型会贴着 8 小时上限反复微调（6.50h→6.17h 仍差 4 分钟）。
             dwell_cap = dwell_hours * 60
@@ -733,7 +734,7 @@ def validate(
                 advice = "请减少景点"
             issues.append(
                 f"{label}总耗时约 {total_min / 60:.2f} 小时（游览 {dwell / 60:.2f} 小时 + 交通 "
-                f"{transport_min / 60:.2f} 小时 + 午休 1 小时），超过当日可用 {config.DAILY_HOURS:.0f} 小时；"
+                f"{transport_min / 60:.2f} 小时 + 午休 1 小时），超过当日可用 {daily_limit:.0f} 小时；"
                 f"{detail}超出 {gap:.0f} 分钟，{advice}"
             )
 
@@ -809,20 +810,17 @@ def validate(
         for idx, day in enumerate(days):
             label = f"第 {idx + 1} 天"
             items = day.get("items") or []
-            if not any(
-                str(item.get("type") or "") in ("food", "meal") and (_item_cost(item) > 0 or item.get("price_pending"))
-                for item in items
-            ):
+            roadtrip=bool(constraints.get("local_self_drive"))
+            def is_meal(item):
+                return (str(item.get("type") or "") in ("food","meal") or (roadtrip and item.get("budget_item")=="food")) and (_item_cost(item)>0 or item.get("price_pending"))
+            meals=[item for item in items if is_meal(item)]
+            if not meals and not (roadtrip and idx in (0,total_days-1)):
                 issues.append(f"{label}没有任何餐饮花费，请补一条带 cost 的正餐（再便宜也要写实际金额）")
-            elif constraints.get("complete_meals"):
-                meals = [item for item in items
-                         if str(item.get("type") or "") in ("food", "meal") and (_item_cost(item) > 0 or item.get("price_pending"))]
-                lunch = any((start := parse_hm(item.get("start"))) is not None
-                            and 11 * 60 <= start <= 14 * 60 + 30 for item in meals)
-                dinner = any((start := parse_hm(item.get("start"))) is not None
-                             and start >= 16 * 60 for item in meals)
+            elif constraints.get("complete_meals") and not (roadtrip and idx in (0,total_days-1)):
+                lunch=any((t:=parse_hm(item.get("start"))) is not None and 11*60<=t<=(15*60+30 if roadtrip else 14*60+30) for item in meals)
+                dinner=any((t:=parse_hm(item.get("start"))) is not None and t>=16*60 for item in meals)
                 if not lunch or not dinner:
-                    issues.append(f"{label}缺少午餐或晚餐；请分别安排 11:00-14:30 的午餐与 16:00 后的晚餐，写明真实餐厅和花费")
+                    issues.append(f"{label}缺少午餐或晚餐；请分别安排午餐与16:00后的晚餐，标明实际餐厅或自驾服务区餐费预算")
             if idx < total_days - 1 and not any(
                 str(item.get("type") or "") == "hotel" and (_item_cost(item) > 0 or item.get("price_pending")) for item in items
             ):

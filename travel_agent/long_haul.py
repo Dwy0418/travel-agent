@@ -398,9 +398,13 @@ def _published_flight_leg(kind,r,people,coord):
     note=(f"{r['trip']} · {r['airports']}。{r['date']}航线公开低价参考 ¥{r['market_floor']}/人；"
           f"同航班邻近日期 {r['example_date']} 经济舱参考 ¥{r['example_fare']}/人。机票、税费及机场接驳预留 ¥{r['budget']}/人，实际按出票价格结算。"
           f"公开航班服务含正餐，{r['meal']}安排机上；提前 2 小时抵达机场办理手续。")
+    if r.get("future_reference"):
+        note=(f"{r['trip']} · {r['airports']}。时刻为当前公开航线示例，非目标日期已确认航班。"
+              f"单程每人预订预算上限 ¥{r['budget']:g}（含机票税费），未锁座；若超过上限优先选相邻日期或提前购票。"
+              "出发至少提前2小时抵达机场，机上餐食以实际承运方为准。")
     item=_item(kind,r["origin"],r["dest"],start,finish-start,total,"flight",note,coord,tag="航班参考")
     item.update(price_url=r["price_url"],schedule_url=r["schedule_url"],cost_basis="estimated",unit_price=r["budget"],price_quantity=people,price_currency="CNY",meal_included=r["meal"])
-    detail=dict(direction=kind,source="published_reference",unit_price=r["budget"],total=total,duration_min=finish-start,trips=[r["trip"]],departure_time=r["depart"],arrival_time=r["arrive"],price_url=r["price_url"],schedule_url=r["schedule_url"],queried_at=r["checked"])
+    detail=dict(direction=kind,source="published_reference",unit_price=r["budget"],total=total,duration_min=finish-start,trips=[r["trip"]],departure_time=r["depart"],arrival_time=r["arrive"],price_url=r["price_url"],schedule_url=r["schedule_url"],queried_at=r["checked"],future_reference=bool(r.get("future_reference")))
     return item,detail
 
 
@@ -466,13 +470,14 @@ def apply(itinerary: dict[str, Any], constraints: dict[str, Any], distance_km: f
         "distance_km": round(straight, 1),
         "route_km": travelled_km,
         "source": source,
+        "future_reference": bool(reference and any(r.get("future_reference") for r in reference)),
         "estimated": source != "amap",
         "queried_at": queried[0] if queried else "",
         "unit_price": est["unit_price"],
         "outbound": out_detail["total"],
         "inbound": in_detail["total"],
         "total": round(out_detail["total"] + in_detail["total"], 1),
-        "note": "按指定出行日公开航班时刻及同航线市场参考价作保守预算预留，非出票承诺。" if reference else est["note"],
+        "note": ("按当前公开航线时刻参考及目标票价上限编制；目标日期航班和价格尚非已售订单。" if any(r.get("future_reference") for r in reference) else "按指定出行日公开航班时刻及同航线市场参考价作保守预算预留，非出票承诺。") if reference else est["note"],
         "legs": [out_detail, in_detail],
     }
     itinerary["long_haul"] = info

@@ -402,6 +402,7 @@ def _day_intro(pdf, day, hero, items, height):
     start=next((str(i.get("start")) for i in items if i.get("start")),"")
     end=next((str(i.get("end")) for i in reversed(items) if i.get("end")),"")
     mins=sum(journal.number(i.get("route_minutes")) or 0 for i in items)
+    driving_km=sum((journal.number((i.get("route") or {}).get("driving_distance_m")) or 0) if (i.get("route") or {}).get("scenic_shuttle") else (journal.number((i.get("route") or {}).get("distance_m")) or 0) if (i.get("route") or {}).get("self_drive") else 0 for i in items)/1000
     split=bool(mins and tw>=91)
     left_w=tw*.65 if split else tw
     pdf.set_xy(tx,y+6)
@@ -418,6 +419,7 @@ def _day_intro(pdf, day, hero, items, height):
         if n: categories.append(f"{n} {label}")
     if categories:_text(pdf,"  ·  ".join(categories),9,IVORY,4.5,tx,left_w)
     if mins and not split:_text(pdf,f"已规划接驳约 {int(mins)} 分钟",8.5,LIGHT_GOLD,4.3,tx,left_w)
+    if driving_km:_text(pdf,f"自驾约 {driving_km:.0f} 公里",8.5,LIGHT_GOLD,4.3,tx,left_w)
     first_route=(items[0].get("route") or {}) if items else {}
     if first_route.get("depart_at"):_text(pdf,"首段建议出发 "+str(first_route["depart_at"]),8.5,LIGHT_GOLD,4.3,tx,left_w)
     left_end=pdf.get_y()
@@ -451,7 +453,7 @@ def _cover(pdf,result,v,feature):
     pdf.set_draw_color(*GOLD);pdf.line(x,30,x+w,30)
     pdf.set_xy(x,35)
     _text(pdf,"私人旅行档案",11,LIGHT_GOLD,6,x,w,family="serif")
-    city=v["city"].removesuffix("市")
+    city="北疆自驾环线" if (result.get("constraints") or {}).get("local_self_drive") and "北疆" in (result.get("constraints") or {}).get("request","") else v["city"].removesuffix("市")
     size=42
     pdf.set_font("serif",size=size)
     while size>24 and pdf.get_string_width(city)>w-3:
@@ -496,6 +498,8 @@ def _cover(pdf,result,v,feature):
         _text(pdf,value,14,IVORY,7.5,cx,cw-4,family="serif")
     pdf.set_y(y+18)
     _text(pdf,"为本次旅程独立编制  ·  "+v["pace"],10,IVORY,5,x,w)
+    target=(result.get("constraints") or {}).get("budget_target")
+    if target and target!=v["cap"]:_text(pdf,"目标预算 "+journal.money(target)+" · 预算机动上限 "+journal.money(v["cap"]),9,LIGHT_GOLD,4.8,x,w)
     if v["issues"] or v["pending"] or v["missing_stays"]:
         _text(pdf,"内部草稿 · 非成稿  /  "+journal.budget_caption(v),9,LIGHT_GOLD,4.8,x,w)
     elif v["cap"]:
@@ -567,6 +571,7 @@ def _lodging(pdf,v):
         except (TypeError,ValueError):pass
         detail=journal.text(first.get("address"))+" · "+" / ".join(f"{str(d.get('date') or '')[5:]} {journal.price(it).removesuffix(' · 估算')}" for d,it in stays)
         total=sum(journal.number(it.get("cost")) or 0 for _,it in stays)
+        if first.get("hotel_quality_note"): detail+=" · "+first["hotel_quality_note"]
         _record(pdf,f"{len(stays)} 晚\n{dates}",journal.text(first.get("name"),"住宿待定"),detail,journal.money(total))
     for day in missing:_record(pdf,journal.text(day.get("date")),"住宿待确认","该晚没有住宿条目。","房费待核实")
     if not groups and len(v["days"])<=1:_text(pdf,"当日往返，无住宿安排。",11,MUTED)
@@ -599,7 +604,7 @@ def _ledger(pdf,v,seen_links=None):
     _kicker(pdf,"DAILY EXPENSES")
     seen_links=seen_links if seen_links is not None else set()
     for day in v["days"]:
-        costs=[it for it in day.get("items") or [] if it.get("type") in ("attraction","food","meal","hotel","accommodation","transport")]
+        costs=[it for it in day.get("items") or [] if it.get("type") in ("attraction","food","meal","hotel","accommodation","transport") or (it.get("budget_item") and (journal.number(it.get("cost")) or 0)>0)]
         day_total=tools.summarize_cost({"days":[day]}).get("total",0)
         notes="；".join(f"{journal.text(it.get('name'))} {journal.price(it).removesuffix(' · 估算')}" for it in costs)
         links=[link for it in costs if journal.accounting(it) for link in _item_links(it,seen_links)]
@@ -642,11 +647,11 @@ def _guide(pdf,result,v,cover=None):
         elif entry:tips.append(str(entry))
     # A short numbered checklist, not a separate repeated title for every sentence.
     for n,tip in enumerate(dict.fromkeys(tips),1):
-        pdf.ln(1.3);y=pdf.get_y();x=pdf.l_margin
-        _text(pdf,f"{n:02d}",10,RUST,5,x,12,family="serif")
+        pdf.ln(.6);y=pdf.get_y();x=pdf.l_margin
+        _text(pdf,f"{n:02d}",9,RUST,4.3,x,12,family="serif")
         pdf.set_xy(x+13,y)
-        _text(pdf,tip,10,INK,5.1,x+13,pdf.epw-13)
-    pdf.ln(4);_rule(pdf)
+        _text(pdf,tip,9,INK,4.3,x+13,pdf.epw-13)
+    pdf.ln(2);_rule(pdf)
     _text(pdf,"订票、预约与价格",13,INK,6.5,family="serif")
     _text(pdf,"每日行程中的「购票参考 / 门票信息 / 房价参考 / 航班时刻」可直接点击；请按实际库存与出票、入住政策完成预订。",9,MUTED,4.8)
     # Preserve source/author/license and real hyperlinks without sprawling raw URLs.
@@ -657,13 +662,13 @@ def _guide(pdf,result,v,cover=None):
             if url and url.startswith(("https://","http://")) and item.get("photo_credit"):
                 credits[url]=(journal.text(item.get("name")),journal.text(item.get("photo_credit")))
     if cover:
-        credits[cover[2]]=("封面 · 冬日天山天池","Jacy Mao / CC BY-SA 4.0")
+        credits[cover[2]]=("封面",cover[0])
     if credits:
-        pdf.ln(3);_rule(pdf)
+        pdf.ln(1.5);_rule(pdf)
         _text(pdf,"图片来源与授权",12,INK,6,family="serif")
         _text(pdf,"点击地点名称可查看原图及其授权信息。",8,MUTED,4.5)
         for url,(name,credit) in credits.items():
-            _text(pdf,f"{name} · {credit}",8,MUTED,4.6,link=url)
+            _text(pdf,f"{name} · {credit}",8,MUTED,4.1,link=url)
     maps=result.get("map_sources") or []
     if maps:
         pdf.ln(2)

@@ -9039,6 +9039,7 @@ AGENT_PAYLOAD_KEYS = (
     "per_person",
     "request",
     "extreme_budget", "edit_day", "edit_context", "confirmed", "local_only",
+    "local_self_drive", "route_regions", "rental_daily_cap", "roadtrip_days", "flight_budget_cap", "budget_target", "roadtrip_extra_cap",
 )
 
 

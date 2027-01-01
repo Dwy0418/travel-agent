@@ -223,7 +223,13 @@ def search_poi(city: str, keyword: str, count: int = 5, center=None, prefer_geoa
             nearby=[p for p in result.get("pois") or [] if p.get("lng") is not None and p.get("lat") is not None and haversine_m(*center,p["lng"],p["lat"])<=radius_m]
             result.update(pois=nearby,count=len(nearby),success=bool(nearby),error="指定周边半径内没有真实地点" if not nearby else "")
         if result.get("success") and (exact_search or geo_map.named_sight(keyword)):
-            matches = [p for p in result.get("pois") or [] if geo_map.matches_sight(keyword, p)]
+            hotel_lookup=exact_search and any(word in keyword for word in ("酒店","民宿","宾馆","客栈","公寓","别苑"))
+            if hotel_lookup:
+                from .roadtrip_sources import norm
+                key=norm(keyword)
+                matches=[p for p in result.get("pois") or [] if any(x in str(p.get("type") or "") for x in ("住宿","酒店","民宿","宾馆","旅馆")) and (key in norm(p.get("name")) or norm(p.get("name")) in key)]
+            else:
+                matches = [p for p in result.get("pois") or [] if geo_map.matches_sight(keyword, p)]
             if not matches:
                 error = f"{provider} 没有匹配的景点"
                 errors.append(error)
@@ -357,7 +363,7 @@ ROUTE_SPEED_RANGE = {"driving": (4.0, 130.0), "walking": (0.8, 8.0), "transit": 
 ROUTE_SPEED_CHECK_KM = 5.0
 
 
-def _route_anomaly(mode: str, distance_m: Any, duration_sec: Any, allow_intercity: bool = False) -> str:
+def _route_anomaly(mode: str, distance_m: Any, duration_sec: Any, allow_intercity: bool = False, allow_roadtrip: bool = False) -> str:
     """单段路线体检：返回异常原因，空串表示数据可用。
 
     高德偶尔把跨城点位（或定位错的地点）算成一段市内车程，例如单段驾车 515 分钟。
@@ -367,9 +373,9 @@ def _route_anomaly(mode: str, distance_m: Any, duration_sec: Any, allow_intercit
     if distance is None or duration is None or distance <= 0 or duration <= 0:
         return ""  # 缺数据不在这里判死，由上层按「未核实」处理
     km, minutes = distance / 1000.0, duration / 60.0
-    if km > (350.0 if allow_intercity and mode in ("driving", "transit") else ROUTE_MAX_KM):
+    if km > (800.0 if allow_roadtrip and mode=="driving" else 350.0 if allow_intercity and mode in ("driving", "transit") else ROUTE_MAX_KM):
         return f"单段 {km:.0f} 公里，已超出市内行程范围（疑似跨城或定位错误）"
-    if minutes > (360.0 if allow_intercity and mode in ("driving", "transit") else ROUTE_MAX_MINUTES.get(mode, 240.0)):
+    if minutes > (540.0 if allow_roadtrip and mode=="driving" else 360.0 if allow_intercity and mode in ("driving", "transit") else ROUTE_MAX_MINUTES.get(mode, 240.0)):
         return f"单段 {minutes:.0f} 分钟，远超正常车程（疑似跨城或定位错误）"
     if km >= ROUTE_SPEED_CHECK_KM:
         low, high = ROUTE_SPEED_RANGE.get(mode, (0.0, 200.0))
@@ -388,6 +394,7 @@ def plan_route(
     overseas: bool = False,
     prefer_geoapify: bool = False,
     allow_intercity: bool = False,
+    allow_roadtrip: bool = False,
 ) -> dict[str, Any]:
     """Worldwide route with provider fallback; transit stays unknown when unsupported.
 
@@ -410,7 +417,7 @@ def plan_route(
         if not last.get("success"):
             attempts.append({"provider":provider,"ok":False,"reason":str(last.get("error") or "")[:120]})
             continue
-        reason = _route_anomaly(str(last.get("mode") or mode), last.get("distance_m"), last.get("duration_sec"), allow_intercity)
+        reason = _route_anomaly(str(last.get("mode") or mode), last.get("distance_m"), last.get("duration_sec"), allow_intercity, allow_roadtrip)
         if reason:
             # 跨城/定位错误造成的离谱时长：按失败处理，清空耗时与车费，避免污染单日总耗时和预算
             last = {
