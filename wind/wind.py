@@ -1,5 +1,5 @@
 """Local web companion to travel-agent; serves only the bundled page and API."""
-import os, sys, json, secrets, threading, time, base64, webbrowser
+import os, sys, json, secrets, threading, time, base64, webbrowser, hashlib
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
 from datetime import date
@@ -105,22 +105,34 @@ def present(r, reference=None):
     c=r.get('constraints') or {}
     it=r.get('itinerary') or {}
     days=[]
-    for day in it.get('days',[]):
+    overview=journal.overview(r)
+    for day_number,day in enumerate(it.get('days',[]),1):
         rows=[]
         for index,row in enumerate(day.get('items') or []):
             if not row.get('name'): continue
-            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source')
+            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source gateway_action roadtrip_anchor long_haul_mode reference_budget_cap activity_buffer_before')
             x['source_index']=index
-            x['route']=take(row.get('route') or {},'from mode minutes distance_m provider summary depart_at cross_city_access from_previous_night')
+            x['display_mode']=journal.item_mode(row)
+            x['accounting_only']=journal.accounting(row)
+            amount=journal.number(row.get('cost'))
+            display=journal.price(row)
+            label=('待核实' if journal.price_pending(row) else '预算上限' if '预算上限' in display else '估算' if '估算' in display else '免费' if display=='免费' else '¥0' if amount==0 else '来源价格')
+            x['source_price']={'amount':amount,'pending':journal.price_pending(row),'label':label,'display':display}
+            x['route']=take(row.get('route') or {},'from mode minutes distance_m driving_distance_m provider summary depart_at cross_city_access from_previous_night self_drive')
             x['journal_photo']=str(row.get('journal_photo') or '')
             x['photo_checked']=bool(row.get('photo_checked'))
+            if journal.image_url(x['journal_photo']):x['photo_key']=hashlib.sha256(x['journal_photo'].encode('utf8')).hexdigest()[:32]
+            if reference and x['photo_checked'] and journal.image_url(x['journal_photo']):
+                x['journal_photo']='/api/photo?reference='+quote(reference['id'])+'&fingerprint='+quote(reference['fingerprint'])+'&day='+str(day_number)+'&index='+str(index)
             x['photos'] = [url for url in row.get('photos') or [] if isinstance(url, str) and url.startswith('https://')][:4]
             rows.append(x)
-        days.append(dict(items=rows,note=day.get('weather_note') or '',date=day.get('date')))
+        days.append(dict(items=rows,title=journal.day_title(day),note=day.get('weather_note') or '',date=day.get('date')))
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),source_ref=reference,
+                route_title=journal.route_title(r),edition_id=journal.edition_id(r),date_label=journal.reference_date_label(r),
+                formal_budget={'total':overview['total'],'cap':overview['cap'],'pending':overview['pending'],'missing_stays':overview['missing_stays'],'caption':journal.budget_caption(overview)} if r.get('release_checked') else None,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
                 preparation=preparation.build(r),
                 tips=preparation.guide_tips(r)[:15],
@@ -296,10 +308,21 @@ class Handler(BaseHTTPRequestHandler):
             p=PHOTOS.get(self.path[7:])
             if not p or not p.is_file(): return self.send_error(404)
             return self.send_data(p.read_bytes(),'image/webp')
+        if self.path.startswith('/api/photo?'):
+            return self.send_photo()
         if self.path.startswith('/api/pdf'):
             return self.send_pdf()
         if self.path!='/':return self.send_error(404)
         self.send_data(SITE.read_bytes(),'text/html')
+
+    def send_photo(self):
+        qs=parse_qs(urlparse(self.path).query)
+        try:
+            ref={'id':(qs.get('reference') or [''])[0],'fingerprint':(qs.get('fingerprint') or [''])[0]}
+            data=wind_execution.photo(ref,int((qs.get('day') or ['0'])[0]),int((qs.get('index') or ['-1'])[0]))
+        except (ValueError,revisions.Conflict,TypeError,KeyError):data=None
+        if not data:return self.send_error(404,'Verified place photograph unavailable')
+        self.send_response(200);self.send_header('Content-Type','image/jpeg');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','private, max-age=300');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data)
 
     def send_pdf(self):
         qs=parse_qs(urlparse(self.path).query)

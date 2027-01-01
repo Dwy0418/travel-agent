@@ -125,3 +125,29 @@ def keep(reference):
         ok,why=store.save_trip(result)
     if not ok:raise SourceUnavailable('未能额外保存正式原件：'+str(why or '本机空间不足')+'；原行程未修改。')
     return {'saved':True}
+
+
+_photo_indexes={}
+
+
+def photo(reference,day_no,index):
+    """Serve the exact verified place photo, using the normal checked image cache.
+
+    Browser requests never supply an arbitrary image URL or substitute stock art.
+    The short bounded memo holds only validated photo pointers, not a mutable plan.
+    """
+    from . import pdf_export
+    ref=(str((reference or {}).get('id') or ''),str((reference or {}).get('fingerprint') or ''))
+    now=time.monotonic()
+    with _guard:
+        memo=_photo_indexes.get(ref)
+        if not memo or memo[0]<now:
+            result=source(reference)
+            pointers={(di,ix):journal.image_url(it.get('journal_photo')) for di,d in enumerate(result['itinerary']['days'],1)
+                      for ix,it in enumerate(d['items']) if it.get('photo_checked') and it.get('journal_photo')}
+            for key,(deadline,_) in list(_photo_indexes.items()):
+                if deadline<now:_photo_indexes.pop(key,None)
+            while len(_photo_indexes)>=6:_photo_indexes.pop(next(iter(_photo_indexes)))
+            memo=(now+120,pointers);_photo_indexes[ref]=memo
+        url=memo[1].get((int(day_no),int(index)))
+    return pdf_export._fetch_photo(url) if url else None
