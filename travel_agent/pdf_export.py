@@ -641,7 +641,7 @@ def _day_heading(pdf,day,index,*,paired=False):
     pdf.set_draw_color(*INK);pdf.set_line_width(.38);pdf.line(x,pdf.get_y(),x+pdf.epw,pdf.get_y());pdf.ln(3)
 
 
-def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact_opening=False, paired=False):
+def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact_opening=False, paired=False, hero_override=None):
     items=day.get("items") or []
     timeline=[it for it in items if not journal.accounting(it)]
     choices=[(row,photos[(index-1,row)]) for row,it in enumerate(items) if (index-1,row) in photos]
@@ -650,7 +650,7 @@ def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact
     _day_heading(pdf,day,index,paired=paired)
     count=len(timeline)
     tight=paired or compact_opening and count>4
-    if tight:
+    if tight and hero_override is None:
         # The first-day editorial photo belongs beside its actual timeline stop;
         # a separate hero would duplicate the visual hierarchy and use scarce height.
         hero=None
@@ -664,6 +664,7 @@ def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact
         dense=sum(len(journal.item_notes(it,include_price=False)) for it in timeline)>420
         hero_height=117 if count<=2 else 102 if count==3 else (60 if dense else 70) if count==4 else 48
         if compact_opening:hero_height=min(hero_height,52)
+        if hero_override is not None:hero_height=hero_override
         _day_intro(pdf,day,hero[1],timeline,hero_height)
     else:
         # A travel day is an intentional typographic plate, not a missing-picture placeholder.
@@ -701,7 +702,35 @@ def _quiet_transfer(day,index,photos):
     return any(x.get("type")=="transport" or x.get("gateway_action") or x.get("roadtrip_anchor") or (x.get("route") or {}).get("cross_city_access") for x in timeline)
 
 
-def _chapters(pdf,days,photos,seen_links,*,inline=False):
+def _adaptive_short_chapter(pdf,day,index,photos,seen_links,*,new_page,compact_opening,credit_reserve=0):
+    """Try a larger full-frame hero only when the complete chapter fits.
+
+    Reserve the real final credit block next to its photographs. No row, text,
+    source or other venue image can be dropped by the fit test.
+    """
+    items=day.get("items") or [];timeline=[x for x in items if not journal.accounting(x)]
+    # Do not select a meal photo as a scenic hero solely to fill empty space.
+    if not any(x.get("type")=="attraction" and (index-1,i) in photos for i,x in enumerate(items)) or len(timeline)>6:
+        _chapter(pdf,day,index,photos,seen_links,new_page=new_page,compact_opening=compact_opening);return
+    if new_page:pdf.add_page()
+    chosen=None
+    hero_row=next(i for i,x in enumerate(items) if x.get("type")=="attraction" and (index-1,i) in photos)
+    with Image.open(io.BytesIO(photos[index-1,hero_row][1])) as im:iw,ih=im.size
+    frame=pdf.epw if len(timeline)<=3 else pdf.epw*.76
+    for height in (112,98,86,74,62):
+        # Do not enlarge a small photograph below a 150-dpi effective print
+        # density. The whole frame remains intact (no pan/crop or upscaling).
+        scale=min(frame/iw,height/ih)
+        if not scale or 25.4/scale<150:continue
+        with pdf.offset_rendering() as probe:
+            _chapter(probe,day,index,photos,set(seen_links),new_page=False,compact_opening=compact_opening,hero_override=height)
+            probe.ln(credit_reserve+4)
+        if not probe.page_break_triggered:
+            chosen=height;break
+    _chapter(pdf,day,index,photos,seen_links,new_page=False,compact_opening=compact_opening,hero_override=chosen)
+
+
+def _chapters(pdf,days,photos,seen_links,*,inline=False,adaptive_short=False,credit_reserve=0):
     """Join only consecutive sparse logistics chapters after full dry layout.
 
     No rows, photos, booking/source links, or route metrics are omitted. If
@@ -726,7 +755,9 @@ def _chapters(pdf,days,photos,seen_links,*,inline=False):
                 n+=2;continue
             _chapter(pdf,days[n],n+1,photos,seen_links,new_page=False)
         else:
-            _chapter(pdf,days[n],n+1,photos,seen_links,new_page=not (inline and n==0),compact_opening=inline and n==0)
+            if adaptive_short and len(days)<=2:
+                _adaptive_short_chapter(pdf,days[n],n+1,photos,seen_links,new_page=not (inline and n==0),compact_opening=inline and n==0,credit_reserve=credit_reserve if n==len(days)-1 else 0)
+            else:_chapter(pdf,days[n],n+1,photos,seen_links,new_page=not (inline and n==0),compact_opening=inline and n==0)
         n+=1
 
 
@@ -908,9 +939,17 @@ def _sources(pdf,rows, *, compact=False):
         for label,url in rows:_text(pdf,label,8,MUTED,4.1,link=url or "")
 
 
-def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False, show_sources=True):
+def _guide_fits(pdf,result,v,cover=None,*,show_sources=True):
+    """True only when the complete guide and quiet margin fit current page."""
+    with pdf.offset_rendering() as probe:
+        _guide(probe,result,v,cover,continuous=True,start_page=False,show_sources=show_sources,fitted=True)
+        probe.ln(3)
+    return not probe.page_break_triggered
+
+
+def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False, show_sources=True, fitted=False):
     """One compact preparation checklist; attribution is a small linked appendix."""
-    if start_page or not continuous or pdf.will_page_break(78):pdf.add_page()
+    if start_page or not continuous or (not fitted and pdf.will_page_break(78)):pdf.add_page()
     _section(pdf,"04   /   BEFORE YOU GO","出发攻略","把出发前真正需要做的事集中在这里。",compact=continuous)
     if v["issues"]:
         _kicker(pdf,"NEEDS YOUR ATTENTION")
@@ -929,7 +968,7 @@ def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False, show_
         for stage in preparation.STAGES:
             stage_tasks=[t for t in prep["tasks"] if t["stage"]==stage]
             if not stage_tasks: continue
-            if pdf.will_page_break(30): pdf.add_page();_kicker(pdf,"PREPARATION / CONT.")
+            if not fitted and pdf.will_page_break(30): pdf.add_page();_kicker(pdf,"PREPARATION / CONT.")
             pdf.ln(gap)
             _text(pdf,stage,11,RUST,stage_h,family="serif")
             for task in stage_tasks:
@@ -1191,10 +1230,11 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
         _cover(pdf,result,v,feature)
     _route_atlas(pdf,v,result)
     seen_links=set()
-    _chapters(pdf,v["days"],photos,seen_links,inline=inline)
+    source_rows=_source_rows(result,v,cover if feature else None)
+    credit_reserve=_source_height(pdf,source_rows,compact=True) if short and source_rows else 0
+    _chapters(pdf,v["days"],photos,seen_links,inline=inline,adaptive_short=short,credit_reserve=credit_reserve)
     # A compact credit block belongs beside the images if the final route page
     # has room, rather than creating a nearly empty page after the notes.
-    source_rows=_source_rows(result,v,cover if feature else None)
     sources_on_route=bool(short and source_rows and not pdf.will_page_break(_source_height(pdf,source_rows,compact=True)))
     if sources_on_route:_sources(pdf,source_rows,compact=True)
     has_stays=any(True for _ in journal.stays(v["days"])) or v["missing_stays"]
@@ -1205,5 +1245,10 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
         _lodging(pdf,v,seen_links,compact=short)
         if not short or pdf.will_page_break(105):pdf.add_page()
     _ledger(pdf,v,seen_links,compact=short,itemized=v["count"]==2)
-    _guide(pdf,result,v,cover if feature else None,continuous=short,start_page=v["count"]==2,show_sources=not sources_on_route)
+    fitted=False
+    if v["count"]==2:
+        # Keep section hierarchy but do not force another page if the actual
+        # complete guide, including source credits, fits with a quiet margin.
+        fitted=_guide_fits(pdf,result,v,cover if feature else None,show_sources=not sources_on_route)
+    _guide(pdf,result,v,cover if feature else None,continuous=short,start_page=v["count"]==2 and not fitted,show_sources=not sources_on_route,fitted=fitted)
     return bytes(pdf.output())
