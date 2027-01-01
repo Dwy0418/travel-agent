@@ -120,10 +120,11 @@ def _save_cached_photo(url,data):
 def _fetch_photo(url: str, aspect: float = 1.5) -> bytes | None:
     """服务端取高德图，超时 / 非图片 / 过大一律返回 None 走占位图。"""
     url = str(url or "")
-    if url.startswith("data:image/jpeg;base64,") and len(url)<2_000_000:
+    if url.startswith("data:image/jpeg;base64,") and len(url)<PHOTO_MAX_BYTES*4//3+64:
         try:
             import base64
             data=base64.b64decode(url.split(",",1)[1],validate=True)
+            if len(data)>PHOTO_MAX_BYTES:return None
             with Image.open(io.BytesIO(data)) as im:
                 im.verify()
                 if max(im.size)>=900 and min(im.size)>=360: return data
@@ -311,11 +312,11 @@ def _section(pdf, kicker, title, subtitle="", compact=False):
 
 
 
-def _record(pdf,left,title,detail="",price=None,photo=None,compact=False,links=()):
+def _record(pdf,left,title,detail="",price=None,photo=None,compact=False,links=(),tight=False):
     """Three-column editorial rhythm: chronology, copy, full-frame photo."""
     x=pdf.l_margin; right=x+30; width=pdf.epw-30
     pw=ph=0
-    photo_w, photo_h=(53,32) if compact else (62,42)
+    photo_w, photo_h=(49,27) if tight else (53,32) if compact else (62,42)
     if photo:
         with Image.open(io.BytesIO(photo[1])) as im: iw,ih=im.size
         scale=min(photo_w/iw,photo_h/ih);pw,ph=iw*scale,ih*scale
@@ -419,6 +420,39 @@ def _day_intro(pdf,day,hero,items,height):
 
 
 
+def _edition_header(pdf,v):
+    """A compact editorial opening, with no reserved empty photo frame."""
+    x=pdf.l_margin;w=pdf.epw
+    pdf.set_xy(x,12)
+    _text(pdf,"随风",16,INK,7,x,50,family="serif")
+    pdf.set_xy(x+w*.43,13);pdf.set_font("Times",size=8);pdf.set_text_color(*RUST)
+    pdf.cell(w*.57,5,"PRIVATE TRAVEL SERIES  /  FIELD EDITION",align="R")
+    pdf.set_draw_color(*INK);pdf.set_line_width(.35);pdf.line(x,23,x+w,23)
+    pdf.set_xy(x,27)
+    city=v["city"].removesuffix("市")
+    size=37
+    pdf.set_font("serif",size=size)
+    while size>22 and pdf.get_string_width(city)>w*.65:
+        size-=1;pdf.set_font("serif",size=size)
+    _text(pdf,city,size,INK,max(12,size*.42),x,w*.66,family="serif")
+    title_bottom=pdf.get_y()
+    pdf.set_xy(x+w*.69,28)
+    _text(pdf,"私人旅行档案",13,INK,6,x+w*.69,w*.31,family="serif")
+    _text(pdf,f'{v["count"] or 1} 天 · {v["people"]} 人',9,RUST,5,x+w*.69,w*.31)
+    y=max(title_bottom,pdf.get_y())+2
+    pdf.set_fill_color(*CREAM);pdf.rect(x,y,w,17,"F")
+    for j,(label,value) in enumerate((("出发日期",v["start"]),("行程参考",journal.money(v["total"])),("预算上限",journal.money(v["cap"]) if v["cap"] else "未设置"))):
+        cx=x+j*w/3+3
+        pdf.set_xy(cx,y+2);_text(pdf,label,8,MUTED,4,cx,w/3-6)
+        _text(pdf,value,12,INK,6,cx,w/3-6,family="serif")
+    pdf.set_y(y+19)
+    if v["issues"] or v["pending"] or v["missing_stays"]:
+        _text(pdf,"内部草稿 · "+journal.budget_caption(v),9,RUST,4.5,x,w)
+    else:
+        _text(pdf,"专属行程 · 参考金额非订单",8,MUTED,4.5,x,w)
+    pdf.ln(1)
+
+
 def _cover(pdf,result,v,feature):
     """Destination-specific book jacket: image, editorial masthead, quiet colophon."""
     pdf.add_page(); x=pdf.l_margin;w=pdf.epw
@@ -446,10 +480,23 @@ def _cover(pdf,result,v,feature):
         pdf.image(io.BytesIO(data),x=(pdf.w-pw)/2,y=y,w=pw,h=ph)
         pdf.set_y(y+ph+1);_text(pdf,name,7.5,MUTED,4.2,x,w)
     else:
-        _text(pdf,"旅行，从此刻开始",27,INK,12,x,w,family="serif")
-        for day in v["days"][:6]:
-            _text(pdf,journal.day_title(day),12,MUTED,6,x,w)
-    pdf.set_y(max(pdf.get_y()+4,205))
+        # A real trip index fills the editorial panel instead of a missing-photo box.
+        _kicker(pdf,"THE JOURNEY / AT A GLANCE")
+        indexed=v["days"][:8]
+        for row in range(0,len(indexed),2):
+            y=pdf.get_y();ends=[]
+            for col,day in enumerate(indexed[row:row+2]):
+                cx=x+col*w/2
+                _text(pdf,f"{row+col+1:02d}",16,RUST,7,cx,13,family="serif")
+                pdf.set_xy(cx+15,y)
+                _text(pdf,_day_title(day),11,INK,5,cx+15,w/2-18,family="serif")
+                _text(pdf,str(day.get("date") or "")[5:],8,MUTED,4,cx+15,w/2-18)
+                ends.append(pdf.get_y())
+            pdf.set_y(max(ends)+3)
+            _rule(pdf)
+        if len(v["days"])>len(indexed):
+            _text(pdf,f"另有 {len(v['days'])-len(indexed)} 天详见每日行程。",9,MUTED,5)
+    pdf.set_y(max(pdf.get_y()+4,205) if feature else pdf.get_y()+5)
     y=pdf.get_y()
     _text(pdf,"专属行程  /  TRIP EDITION",9,RUST,5,x,w)
     route=f'{v["origin"]} → {v["city"]}' if v["origin"] else v["city"]
@@ -467,7 +514,7 @@ def _cover(pdf,result,v,feature):
         _text(pdf,"内部草稿 · 非成稿  /  "+journal.budget_caption(v),9,RUST,4.5,x,w)
     elif v["cap"]:
         _text(pdf,"预算上限 "+journal.money(v["cap"])+" · "+journal.budget_caption(v),9,MUTED,4.5,x,w)
-    pdf.set_y(max(pdf.get_y()+2,271))
+    pdf.set_y(max(pdf.get_y()+2,271) if feature else pdf.get_y()+5)
     raw="|".join((v["city"],v["start"],str(v["count"]),str(v["people"]),v["pace"]))
     edition="SF-"+hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8].upper()
     pdf.set_font("Times",size=8);pdf.set_text_color(*RUST);pdf.set_char_spacing(.65)
@@ -577,17 +624,28 @@ def _day_heading(pdf,day,index):
     pdf.set_draw_color(*INK);pdf.set_line_width(.38);pdf.line(x,pdf.get_y(),x+pdf.epw,pdf.get_y());pdf.ln(3)
 
 
-def _chapter(pdf, day, index, photos, seen_links=None):
+def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact_opening=False):
     items=day.get("items") or []
     timeline=[it for it in items if not journal.accounting(it)]
     choices=[(row,photos[(index-1,row)]) for row,it in enumerate(items) if (index-1,row) in photos]
     hero=min(choices,key=lambda x:({"attraction":0,"hotel":1,"accommodation":1}.get(items[x[0]].get("type"),2),x[0])) if choices else None
-    pdf.add_page()
+    if new_page:pdf.add_page()
     _day_heading(pdf,day,index)
     count=len(timeline)
-    if hero:
+    tight=compact_opening and count>4
+    if tight:
+        # The first-day editorial photo belongs beside its actual timeline stop;
+        # a separate hero would duplicate the visual hierarchy and use scarce height.
+        hero=None
+        mins,km,start,end,depart=_day_metrics(timeline)
+        summary=" · ".join(x for x in [f"{start}–{end}" if start and end else "",
+            f"自驾 {km:.0f} 公里" if km else "", f"接驳约 {int(mins)} 分钟" if mins else "",
+            f"建议出发 {depart}" if depart else ""] if x)
+        if summary:_text(pdf,summary,9,MUTED,5)
+    elif hero:
         dense=sum(len(journal.item_notes(it,include_price=False)) for it in timeline)>420
         hero_height=117 if count<=2 else 102 if count==3 else (60 if dense else 70) if count==4 else 48
+        if compact_opening:hero_height=min(hero_height,52)
         _day_intro(pdf,day,hero[1],timeline,hero_height)
     else:
         # A travel day is an intentional typographic plate, not a missing-picture placeholder.
@@ -612,12 +670,15 @@ def _chapter(pdf, day, index, photos, seen_links=None):
             detail=mode+(" · "+detail if detail else "")
         photo=None if hero and row==hero[0] else photos.get((index-1,row))
         _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,
-                photo=photo,compact=count>=4,links=() if item.get("type") in ("hotel","accommodation") else _item_links(item,seen_links))
+                photo=photo,compact=count>=4,tight=tight,links=() if item.get("type") in ("hotel","accommodation") else _item_links(item,seen_links))
 
 
 
-def _lodging(pdf,v,seen_links=None):
-    _section(pdf,"02   /   STAYS","夜宿之选","每一晚独立列出 · 参考房费与住客卫生评价，不等于完成预订。",compact=True)
+def _lodging(pdf,v,seen_links=None, *, compact=False):
+    if compact:
+        _section(pdf,"02   /   STAYS","住宿与入住","参考房费 · 不代表完成预订。",compact=True)
+    else:
+        _section(pdf,"02   /   STAYS","夜宿之选","每一晚独立列出 · 参考房费与住客卫生评价，不等于完成预订。",compact=True)
     groups={};missing=[]
     for day in v["days"]:
         hotels=[it for it in day.get("items") or [] if it.get("type") in ("hotel","accommodation")]
@@ -626,7 +687,7 @@ def _lodging(pdf,v,seen_links=None):
     all_stays=[it for group in groups.values() for _,it in group]
     ratings=[float(m.group(1)) for it in all_stays if (m:=re.search(r"卫生(\d(?:\.\d)?)/5",str(it.get("hotel_quality_note") or "")))]
     years=[int(m.group(1)) for it in all_stays if (m:=re.search(r"(20\d{2})年开业",str(it.get("hotel_quality_note") or "")))]
-    if all_stays:
+    if all_stays and not compact:
         x=pdf.l_margin;y=pdf.get_y()+2;w=pdf.epw
         cols=[("住宿晚数",str(len(all_stays))+" 晚"),("卫生评分",f"{min(ratings):.1f}–{max(ratings):.1f} / 5" if ratings and len(ratings)==len(all_stays) else "逐店见下"),("最早开业",str(min(years))+" 年" if years and len(years)==len(all_stays) else "逐店见下")]
         for j,(label,value) in enumerate(cols):
@@ -655,12 +716,21 @@ def _lodging(pdf,v,seen_links=None):
     if not groups and len(v["days"])<=1:_text(pdf,"当日往返，无住宿安排。",11,MUTED)
 
 
-def _ledger(pdf,v,seen_links=None):
+def _ledger(pdf,v,seen_links=None, *, compact=False,itemized=False):
     _section(pdf,"03   /   TRAVEL EXPENSES","费用手账","参考预算，实际消费以出票与入住价格为准。",compact=True)
-    _text(pdf,journal.money(v["total"]),36,INK,16,family="serif")
-    if v["people"]:_text(pdf,"人均 "+journal.money(v["total"]/v["people"]),13,RUST,7,family="serif")
-    _text(pdf,f'预算上限 {journal.money(v["cap"])} · {journal.budget_caption(v)}',10,RUST if v["pending"] else MUTED,5)
-    if v["cap"]:
+    if compact:
+        x=pdf.l_margin;y=pdf.get_y();w=pdf.epw
+        _text(pdf,journal.money(v["total"]),28,INK,12,x,w*.45,family="serif")
+        pdf.set_xy(x+w*.46,y+1)
+        if v["people"]:_text(pdf,"人均 "+journal.money(v["total"]/v["people"]),12,RUST,6,x+w*.46,w*.54,family="serif")
+        if v["cap"]:_text(pdf,"预算上限 "+journal.money(v["cap"]),9,MUTED,4.5,x+w*.46,w*.54)
+        pdf.set_y(max(y+12,pdf.get_y())+1)
+        _text(pdf,journal.budget_caption(v),9,RUST if v["pending"] else MUTED,4.5)
+    else:
+        _text(pdf,journal.money(v["total"]),36,INK,16,family="serif")
+        if v["people"]:_text(pdf,"人均 "+journal.money(v["total"]/v["people"]),13,RUST,7,family="serif")
+        _text(pdf,f'预算上限 {journal.money(v["cap"])} · {journal.budget_caption(v)}',10,RUST if v["pending"] else MUTED,5)
+    if v["cap"] and not compact:
         y=pdf.get_y()+2;pdf.set_fill_color(*CREAM);pdf.rect(pdf.l_margin,y,pdf.epw,2.5,"F")
         pdf.set_fill_color(*(RUST if v["total"]>v["cap"] else OLIVE))
         pdf.rect(pdf.l_margin,y,pdf.epw*min(1,max(0,v["total"]/v["cap"])),2.5,"F")
@@ -694,6 +764,31 @@ def _ledger(pdf,v,seen_links=None):
         day_total=tools.summarize_cost({"days":[day]}).get("total",0)
         notes="；".join(f"{journal.text(it.get('name'))} {journal.price(it).removesuffix(' · 估算')}" for it in costs)
         links=[link for it in costs if journal.accounting(it) for link in _item_links(it,seen_links)]
+        # Two-day field editions can afford a true itemized account. Keep each
+        # charge visible on the same line as the payee, without another giant table.
+        if itemized:
+            if pdf.will_page_break(19):pdf.add_page()
+            x=pdf.l_margin;right=x+32;width=pdf.epw-32;y=pdf.get_y()
+            _text(pdf,f'第 {day.get("day")} 天',8,MUTED,4.2,x,29)
+            _text(pdf,journal.money(day_total),11,INK,5.1,x,29,family="serif")
+            left_end=pdf.get_y()
+            pdf.set_xy(right,y)
+            for it in costs:
+                label=journal.text(it.get("name"));amount=journal.price(it).removesuffix(" · 估算")
+                pdf.set_font("noto",size=8.8)
+                label_width=width-29
+                lines=pdf.multi_cell(label_width,4.5,_clean(label),dry_run=True,output="LINES")
+                if pdf.will_page_break(max(5,4.5*len(lines))):pdf.add_page()
+                yy=pdf.get_y()
+                _text(pdf,label,8.8,MUTED,4.5,right,label_width)
+                end=pdf.get_y()
+                pdf.set_xy(right+label_width,yy)
+                _text(pdf,amount,8.8,INK,4.5,right+label_width,29)
+                pdf.set_y(max(end,pdf.get_y())+.5)
+            for label,url in links:_text(pdf,label,8,RUST,4.3,right,width,link=url)
+            pdf.set_y(max(left_end,pdf.get_y())+1)
+            _rule(pdf)
+            continue
         # A narrow daily-total column and a denser item-level breakdown.
         x=pdf.l_margin;right=x+32;width=pdf.epw-32
         pdf.set_font("noto",size=9.3)
@@ -714,10 +809,10 @@ def _ledger(pdf,v,seen_links=None):
         _text(pdf,v["budget"]["route_note"],8,MUTED,4.3)
 
 
-def _guide(pdf,result,v,cover=None):
+def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False):
     """One compact preparation checklist; attribution is a small linked appendix."""
-    pdf.add_page()
-    _section(pdf,"04   /   BEFORE YOU GO","出发攻略","把出发前真正需要做的事集中在这里。")
+    if start_page or not continuous or pdf.will_page_break(78):pdf.add_page()
+    _section(pdf,"04   /   BEFORE YOU GO","出发攻略","把出发前真正需要做的事集中在这里。",compact=continuous)
     if v["issues"]:
         _kicker(pdf,"NEEDS YOUR ATTENTION")
         for issue in v["issues"]:
@@ -762,7 +857,7 @@ def _guide(pdf,result,v,cover=None):
     tips=list(dict.fromkeys(str(t).strip() for t in v["tips"] if str(t).strip()))
     # The model's day-by-day recap predates final venue selection. It duplicates the
     # authoritative itinerary and can refer to superseded hotels; never publish it.
-    tips=[t for t in tips if not t.startswith(("简短攻略：","简短攻略:"))]
+    tips=[t for t in tips if not t.startswith(("简短攻略：","简短攻略:","本次根据地图候选自动排程"))]
     if not tips: tips=["保存离线手册及购票订单，出发日查看天气预报。"]
     for entry in result.get("guide_tips") or []:
         if isinstance(entry,dict):
@@ -777,8 +872,11 @@ def _guide(pdf,result,v,cover=None):
         pdf.set_xy(x+13,y)
         _text(pdf,tip,9,INK,4.3,x+13,pdf.epw-13)
     pdf.ln(2);_rule(pdf)
-    _text(pdf,"订票、预约与价格",13,INK,6.5,family="serif")
-    _text(pdf,"每日行程中的「购票参考 / 门票信息 / 房价参考 / 航班时刻」可直接点击；请按实际库存与出票、入住政策完成预订。",9,MUTED,4.8)
+    if not continuous:
+        _text(pdf,"订票、预约与价格",13,INK,6.5,family="serif")
+        _text(pdf,"每日行程中的「购票参考 / 门票信息 / 房价参考 / 航班时刻」可直接点击；请按实际库存与出票、入住政策完成预订。",9,MUTED,4.8)
+    elif not prep["tasks"]:
+        _text(pdf,"每日行程中的来源链接可供订票与预约参考；未代订。",8,MUTED,4.2)
     # Preserve source/author/license and real hyperlinks without sprawling raw URLs.
     credits={}
     for day in v["days"]:
@@ -853,13 +951,23 @@ def _find_photo_candidates(item, city):
         pass
     return list(dict.fromkeys(urls))
 
-def fetch_place_photos(days, city="", *, enrich=False):
+def fetch_place_photos(days, city="", *, enrich=False, annotate=False):
     """One full-frame source photo per unique venue; reject duplicate pixels/near duplicates."""
-    if enrich:
+    previous={}
+    if enrich or annotate:
         for day in days:
             for it in day.get("items") or []:
-                it["journal_photo"]=""
-                it["photo_checked"]=True
+                previous[id(it)]=it.get("journal_photo")
+                if enrich:
+                    it["journal_photo"]=""
+                    it["photo_checked"]=True
+    def selected(it,url,meta):
+        if enrich or annotate:
+            if enrich:it["photos"]=[url];it["journal_photo"]=url
+            if meta:
+                it["photo_credit"]=meta["credit"];it["photo_source"]=meta["photo_url"]
+            elif url!=previous.get(id(it)):
+                it.pop("photo_credit",None);it.pop("photo_source",None)
     locations=list(photo_locations(days))
     def gather(loc):
         n,i,it=loc
@@ -867,7 +975,7 @@ def fetch_place_photos(days, city="", *, enrich=False):
         def first(xs):
             for url in xs:
                 data=_fetch_photo(url)
-                if data: return [(url,data)]
+                if data: return [(url,data,None)]
             return []
         verified=place_sources.image(it,city)
         # Use the source-cited local photo if available; no unnecessary map image download.
@@ -875,8 +983,7 @@ def fetch_place_photos(days, city="", *, enrich=False):
             u,meta=verified
             data=_fetch_photo(u)
             if data:
-                if enrich: it["photo_credit"]=meta["credit"];it["photo_source"]=meta["photo_url"]
-                return [(u,data)]
+                return [(u,data,meta)]
         found=first(urls[:4])
         if not found and enrich:
             urls=_find_photo_candidates(it,city)
@@ -886,12 +993,12 @@ def fetch_place_photos(days, city="", *, enrich=False):
         choices=list(pool.map(gather,locations))
     out={}; signatures=[]; missing=[]
     for (n,i,it),options in zip(locations,choices):
-        for url,data in options:
+        for url,data,meta in options:
             sig=_photo_signature(data)
             if any((sig^existing).bit_count()<=5 for existing in signatures): continue
             signatures.append(sig)
             out[n,i]=(it["name"],data)
-            if enrich: it["photos"]=[url]; it["journal_photo"]=url
+            selected(it,url,meta)
             break
         else:
             # Try remaining same-venue URLs if the preferred image duplicated another site.
@@ -905,7 +1012,7 @@ def fetch_place_photos(days, city="", *, enrich=False):
                     sig=_photo_signature(data)
                     if any((sig^existing).bit_count()<=5 for existing in signatures): continue
                     out[n,i]=(it["name"],data); signatures.append(sig); found=True
-                    if enrich: it["photos"]=[url]; it["journal_photo"]=url
+                    selected(it,url,None)
                     break
             if not found: missing.append(it["name"])
     return out,missing
@@ -914,17 +1021,21 @@ def _press_photo(data):
     """Full pixel dimensions and framing; avoid needlessly large delivery PDFs."""
     with Image.open(io.BytesIO(data)) as image:
         b=io.BytesIO()
-        image.convert("RGB").save(b,format="JPEG",quality=85,optimize=True)
+        image.convert("RGB").save(b,format="JPEG",quality=92,optimize=True)
         output=b.getvalue()
     return output if len(output)<len(data) else data
 
 
 def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
     """Compact continuous magazine, one image per distinct visited location."""
-    v=journal.overview(result)
     if strict:
         journal.require_release(result)
-    photos,missing=fetch_place_photos(v["days"],v["city"])
+    # Export-local annotations reflect the exact embedded photograph. The
+    # original released itinerary (and carry-on HTML) remains unchanged.
+    from copy import deepcopy
+    result=deepcopy(result)
+    v=journal.overview(result)
+    photos,missing=fetch_place_photos(v["days"],v["city"],annotate=True)
     if strict and missing:
         raise journal.ReleaseError("图片清晰度或完整性未通过："+ "、".join(missing))
     pdf=_ItineraryPDF(v["city"]+" · 私人旅行杂志")
@@ -935,14 +1046,24 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
         if not any((sig^_photo_signature(row[1])).bit_count()<=5 for row in photos.values()):feature=cover[:2]
     photos={key:(name,_press_photo(data)) for key,(name,data) in photos.items()}
     if feature:feature=(feature[0],_press_photo(feature[1]))
-    _cover(pdf,result,v,feature)
+    short=1<=v["count"]<=2
+    inline=short and not feature
+    if inline:
+        pdf.add_page()
+        _edition_header(pdf,v)
+    else:
+        _cover(pdf,result,v,feature)
     _route_atlas(pdf,v,result)
     seen_links=set()
     for n,d in enumerate(v["days"]):
-        _chapter(pdf,d,n+1,photos,seen_links)
+        _chapter(pdf,d,n+1,photos,seen_links,new_page=not (inline and n==0),compact_opening=inline and n==0)
+    has_stays=any(True for _ in journal.stays(v["days"])) or v["missing_stays"]
+    # Short books keep related logistics together; long books keep their
+    # existing independent chapters. An empty stay chapter is never created.
     pdf.add_page()
-    _lodging(pdf,v,seen_links)
-    pdf.add_page()
-    _ledger(pdf,v,seen_links)
-    _guide(pdf,result,v,cover if feature else None)
+    if has_stays:
+        _lodging(pdf,v,seen_links,compact=short)
+        if not short or pdf.will_page_break(105):pdf.add_page()
+    _ledger(pdf,v,seen_links,compact=short,itemized=v["count"]==2)
+    _guide(pdf,result,v,cover if feature else None,continuous=short,start_page=v["count"]==2)
     return bytes(pdf.output())

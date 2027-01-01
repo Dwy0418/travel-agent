@@ -70,6 +70,33 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(html.count("data:image/jpeg;base64,"),2)
             self.assertNotIn("https://example.test",html)
 
+    def test_short_no_cover_photo_uses_inline_opening_and_no_empty_stay_page(self):
+        import re
+        r=self.result()
+        photos={(0,0):("地点甲",self.img()),(0,1):("地点乙",self.img(True))}
+        with patch("travel_agent.pdf_export.fetch_place_photos",return_value=(photos,[])), \
+             patch("travel_agent.place_sources.editorial_cover",return_value=("重复封面",self.img(),"https://example.test/cover")), \
+             patch("travel_agent.pdf_export._lodging",wraps=pdf_export._lodging) as stays, \
+             patch("travel_agent.pdf_export._cover",wraps=pdf_export._cover) as cover:
+            content=pdf_export.build_itinerary_pdf(r,strict=True)
+        self.assertEqual(len(re.findall(rb"/Type /Page\b",content)),2)
+        stays.assert_not_called();cover.assert_not_called()
+        self.assertNotIn(b"https://example.test/cover",content)
+
+    def test_preferred_duplicate_photo_cannot_misattribute_alternate(self):
+        r=self.result();a,b=self.img(),self.img(True)
+        first,second=r["itinerary"]["days"][0]["items"]
+        second.update(photo_credit="Wrong credit",photo_source="https://example.test/wrong",journal_photo="https://example.test/rejected")
+        source_meta={"credit":"Source author / CC BY 4.0","photo_url":"https://example.test/license"}
+        def source(it,city):
+            return ("https://example.test/rejected",source_meta) if it["name"]=="地点乙" else None
+        with patch("travel_agent.place_sources.image",side_effect=source), \
+             patch("travel_agent.pdf_export._fetch_photo",side_effect=lambda u:b if u.endswith("/b") else a):
+            photos,missing=pdf_export.fetch_place_photos(r["itinerary"]["days"],enrich=True)
+        self.assertFalse(missing);self.assertEqual(len(photos),2)
+        self.assertNotIn("photo_credit",second)
+        self.assertEqual(second["journal_photo"],"https://example.test/b")
+
     def test_roadtrip_atlas_requires_real_coordinates(self):
         r=self.result()
         r["constraints"]["local_self_drive"]=True
