@@ -56,9 +56,10 @@ def run():
                     other.get_by_role('button',name='接回原规划').click()
                     other.get_by_text('已接回原规划任务',exact=False).first.wait_for(timeout=30000)
                     p.get_by_text('原任务已在其他页面接回',exact=False).first.wait_for(timeout=30000)
-                    # Explicit cancel through the app's real progress control.
-                    cancel=other.get_by_role('button',name='取消规划')
-                    cancel.first.click(timeout=10000)
+                    # Click the actual visible progress-card control, not the native
+                    # Streamlit relay button briefly visible during a rerun.
+                    cancel=other.locator('[data-ci-cancel="1"]:visible')
+                    cancel.click(timeout=15000)
                     other.get_by_role('button',name='开始合成规划').wait_for(timeout=30000)
                     assert other.get_by_text('合成测试任务启动数: 2',exact=True).count()==1
                     p.close();p=other
