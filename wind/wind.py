@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -128,6 +128,10 @@ def present(r):
                        '草稿' if r.get('draft') or r.get('source')=='draft' else '规划结果',
                 sources=r.get('map_sources',[]), abroad=config.is_overseas(str(c.get('city',''))))
 
+class FormIssue(ValueError):
+    """A correctable input problem, safe to show without starting an agent."""
+
+
 def payload(p):
     text=str(p.get('idea',''))[:500]
     d=base._idea_constraints(text)
@@ -136,8 +140,24 @@ def payload(p):
     if d['city'] in ('新疆', '新疆维吾尔自治区'):
         d['city'] = '乌鲁木齐市'
     if not d['city'] or date.fromisoformat(d['start_date'])<date.today(): raise ValueError
-    if not d['origin'] or d['origin']==d['city']:
+    explicit_local=p.get('local_only') is True or d['origin']=='仅规划市内'
+    if not d['origin'] and not explicit_local:
+        raise FormIssue('还差出发地。已在当地？请明确勾选「仅规划当地（不含往返）」。')
+    if config.is_overseas(d['city']) and not explicit_local and d['origin']!=d['city']:
+        raise FormIssue('境外目前仅规划当地行程，不包含跨境往返。请明确勾选仅当地后再开始。')
+    if explicit_local or d['origin'].removesuffix('市')==d['city'].removesuffix('市'):
         d.update(origin=d['city'],local_only=True)
+    parsed=base.parse_plan_text(text,allow_lookup=False)
+    intent=natural.transport_intent(text,parsed.get('origin') or d['origin'],parsed.get('city') or d['city'])
+    if not d.get('local_only'):
+        if intent['conflict']:
+            raise FormIssue('旅行想法涉及不同跨城方式，目前只支持同一往返交通方式；请统一去返方式。')
+        if intent['mode'] and d['transport_mode']!=intent['mode']:
+            raise FormIssue('想法写的是'+long_haul.MODE_LABELS[intent['mode']]+'，但所选往返方式不同；请统一出行方式后再开始。')
+    if intent['local_self_drive']:d['local_self_drive']=True
+    d.update(profile.infer_needs(text))
+    if d.get('strict_accessibility') or '无障碍' in d.get('hard',[]):
+        raise FormIssue(accessibility_evidence.blocker(d))
     for k,m in [('days',10),('people',50),('rooms',50),('budget',100000000)]:
         v=int(p[k])
         if not 1<=v<=m: raise ValueError
@@ -163,13 +183,20 @@ def handle(op,p):
             found['destination_note'] = '新疆范围很大，先以乌鲁木齐为落脚城市；想去伊犁或喀什，可在下方改成具体城市。'
         if found.get('start') and found.get('end') and not found.get('days'):
             found['days']=(found['end']-found['start']).days+1
-        parsed={**take(found,'city days people budget origin per_person destination_note'),**profile.infer(t),
+        parsed={**take(found,'city days people budget origin per_person destination_note transport_mode local_self_drive'),**profile.infer(t),**profile.infer_needs(t),
+                'transport_conflict':found.get('transport_conflict',[]),
+                'local_only':natural.local_scope_intent(t),
                 'start_date':str(found.get('start') or '')}
         companions = base.plain_companions(found.get('companions') or [])
         if len(companions)==1: parsed['companion']=companions[0]
         return parsed
+    if op=='validate':
+        try:payload(p)
+        except FormIssue as exc:return {'error':str(exc)}
+        return {'ready':True}
     if op=='plan':
-        d=payload(p)
+        try:d=payload(p)
+        except FormIssue as exc:return {'error':str(exc)}
         if not config.llm_candidates(): return {'error':'原项目还没有可用的模型配置。你可以先打开城市样册。'}
         with lock:
             client=str(p.get('client') or '')[:100]
@@ -218,7 +245,10 @@ def handle(op,p):
             return dict(progress=job.live or base.PLAN_STAGES[stage][0],count=job.variant_done,
                         outline=[x.get('name') for d in ((job.outline or {}).get('itinerary') or {}).get('days', []) for x in d.get('items', []) if x.get('name')][:8])
         plans=[present(x) for x in job.results or [job.result] if x and x.get('release_checked') and not journal.release_problems(x)]
-        if not plans:return {'error':'未能生成完整行程。请检查地图和模型服务，或修改旅行条件再试。'}
+        if not plans:
+            if isinstance(job.error,journal.ReleaseError):return {'error':str(job.error)}
+            if isinstance(job.error,agent.AgentError):return {'error':'这次没能规划成功：'+zh_labels.friendly_error(job.error)}
+            return {'error':'未能生成完整行程。请检查地图和模型服务，或修改旅行条件再试。'}
         return {'plans':plans}
     raise ValueError
 

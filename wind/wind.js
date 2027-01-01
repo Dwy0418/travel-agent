@@ -39,7 +39,7 @@ function read(k,fallback){try{return JSON.parse(localStorage.getItem('wind4.'+k)
 function write(k,v){try{localStorage.setItem('wind4.'+k,JSON.stringify(v));return true}catch{say('浏览器空间不足或未开放存储，请导出行程。');return false}}
 const prefs=read('prefs',{}),saved=read('saved',[]),copy=v=>JSON.parse(JSON.stringify(v));
 let paused=read('paused',null);
-let form={idea:'',city:live?'':'珠海',origin:'',start_date:tomorrow(),days:2,people:2,rooms:1,budget:3000,transport_mode:'auto',multi:false,...prefs,...(paused?.form||{})};
+let form={idea:'',city:live?'':'珠海',origin:'',local_only:false,start_date:tomorrow(),days:2,people:2,rooms:1,budget:3000,transport_mode:'auto',multi:false,...prefs,...(paused?.form||{})};
 let page='home',cover=0,active=0,day=0,plan=null,choices=[],past=null,delay=30,query='',filter='全部',limit=12,job='',pdfJob='',variant=0,client='',turn=0,loading=false,prevIdea=form.idea;
 if(paused?.status==='进行中'){
  paused.status='已暂停';write('paused',paused);
@@ -61,7 +61,7 @@ function home(){
  const input=$('#idea');input.oninput=()=>{if(form.idea!==input.value)form.fromRoute=false;form.idea=input.value;input.style.height='auto';input.style.height=Math.min(160,input.scrollHeight+1)+'px'};input.oninput();if(!input.value)input.style.height='';
  input.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();document.querySelector('[data-a=confirm]').click()}};
 }
-function conditions(){return [form.origin?form.origin+'出发':'仅市内',short(form.start_date)+' – '+short(dateAt(form.start_date,form.days-1)),money(form.budget)+' / '+form.people+'人'].map(t=>b('confirm',safe(t)+icon('down',15))).join('<i></i>')}
+function conditions(){return [form.local_only?'仅当地（不含往返）':form.origin?form.origin+'出发':live?'确认出发地':'当地样册',short(form.start_date)+' – '+short(dateAt(form.start_date,form.days-1)),money(form.budget)+' / '+form.people+'人'].map(t=>b('confirm',safe(t)+icon('down',15))).join('<i></i>')}
 async function api(op,data={}){
  const response=await fetch('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
  if(!response.ok)throw Error('暂时连不上本机规划服务，请重新打开新版。');
@@ -90,7 +90,10 @@ async function parse(){
   let num=s=>Number(s)||'零一二三四五六七八九十'.indexOf(s.replace('两','二'));
   for(const [k,re] of [['days',/(\d+|[一二两三四五六七八九十])天/],['people',/(\d+|[一二两三四五六七八九十])个?人/],['budget',/预算\s*(\d+)/]]){let m=text.match(re);if(m)found[k]=num(m[1])}
  }
- for(const k of ['days','people','budget','origin','city','start_date'])if(found[k]||k==='city')form[k]=found[k];
+ for(const k of ['days','people','budget','origin','city','start_date','transport_mode'])if(found[k]||k==='city')form[k]=found[k];
+ if(found.origin)form.local_only=false;
+ if(found.local_only===true)form.local_only=true;
+ form.transport_conflict=found.transport_conflict||[];form.local_self_drive=!!found.local_self_drive;
  form.destination_note=found.destination_note||'';
  if(found.dietary)form.dietary=found.dietary;
  if(found.per_person)form.budget=Math.round(found.per_person*form.people);
@@ -100,23 +103,28 @@ async function parse(){
 }
 function confirmPlan(){
  modal(live?'确认这趟旅行':'试读城市样册',`<form id="confirm">
- ${form.idea?'<label class="field">补充想法（以下方填写的条件为准）<textarea name="idea" rows="2" maxlength="500">'+safe(form.idea)+'</textarea></label>':''}
- <div class="pair">${field('origin','出发地',form.origin,'text','placeholder="留空仅规划市内" maxlength="36"')}${field('city','目的地',form.city,'text','required maxlength="36" list="cities"')}
+ ${form.idea?'<label class="field">补充想法（以下方填写的条件为准）<textarea name="idea" rows="3" maxlength="500">'+safe(form.idea)+'</textarea></label>':''}
+ <div class="pair">${field('origin','出发地',form.origin,'text','placeholder="填写出发城市" maxlength="36"')}${field('city','目的地',form.city,'text','required maxlength="36" list="cities"')}
  ${field('start_date','出发日期',form.start_date,'date','required min="'+iso(new Date)+'"')}${field('days','旅行天数',form.days,'number','min="1" max="10" required')}
  ${field('people','出行人数',form.people,'number','min="1" max="50" required')}${field('rooms','房间数',form.rooms,'number','min="1" max="50" required')}
  ${field('budget','总预算（元）',form.budget,'number','required min="1" max="100000000"')}${select('transport_mode','往返交通',['auto','high_speed','flight','train','coach','self_drive'])}</div>
+ ${live?'<label class="check scope-check"><input type="checkbox" name="local_only" '+(form.local_only?'checked':'')+'>已在当地，仅规划当地段 <small>不含往返大交通</small></label>':''}
+ ${form.local_self_drive?'<p class="scope-review">当地租车／自驾 · 与往返大交通分别安排</p>':''}
  ${form.destination_note?'<p class="hint small">'+safe(form.destination_note)+'</p>':''}
  <datalist id="cities">${[...new Set([...cities.map(x=>x.name),...routes.map(r=>r.city)])].map(x=>'<option value="'+safe(x)+'"></option>').join('')}</datalist>
  <div class="between">${b('moreprefs',icon('sliders')+' '+safe([form.companion,form.pace,form.budget_style].filter(Boolean).join(' · ')||'住宿、饮食和其他偏好'),'inline linkbtn')}<small id="per"></small></div>
  <label class="check"><input type="checkbox" name="multi" ${form.multi?'checked':''}>比较三套方案 ${live?'<small>会增加模型和地图调用</small>':''}</label>
  ${live?'':'<p class="hint small">离线样册提供珠海、巴黎和京都的示范路线。可改日期、天数、人数和预算，实际按偏好选店和查价需打开本机规划版。</p>'}
- <button class="cta wide">${live?'开始规划':'打开样册'} ↗</button></form>`);
- const f=$('#confirm');f.oninput=()=>{$('#per').textContent='人均 '+money(Math.round(f.budget.value/Math.max(1,f.people.value)))};f.oninput();
- f.onsubmit=e=>{e.preventDefault();readFields();if(!form.city||form.rooms>form.people){f.elements[!form.city?'city':'rooms'].focus();$('#per').textContent=!form.city?'请填写目的地':'房间数不能多于人数';return}
- if(!live){let k=cityIndex(form.city);if(k<0||form.days>cities[k].days.length){$('#per').textContent=k<0?'请选择珠海、巴黎或京都':'此样册最多 '+cities[k].days.length+' 天';return}sheet.close();examples(k,form.multi,true)}
- else{sheet.close();generate()}};
+ <p id="confirmHint" class="scope-hint" role="status" hidden></p><button class="cta wide">${live?'开始规划':'打开样册'} ↗</button></form>`);
+ const f=$('#confirm'),hint=$('#confirmHint'),showHint=message=>{hint.textContent=message;hint.hidden=!message;if(message)requestAnimationFrame(()=>f.querySelector('button.cta.wide')?.scrollIntoView({block:'nearest'}))};
+ f.oninput=()=>{showHint('');$('#per').textContent='人均 '+money(Math.round(f.budget.value/Math.max(1,f.people.value)));if(live){const local=f.elements.local_only.checked;f.elements.origin.disabled=local;f.elements.transport_mode.disabled=local}};f.oninput();
+ f.onsubmit=async e=>{e.preventDefault();readFields();if(!form.city||form.rooms>form.people){f.elements[!form.city?'city':'rooms'].focus();showHint(!form.city?'请填写目的地':'房间数不能多于人数');return}
+ if(!live){let k=cityIndex(form.city);if(k<0||form.days>cities[k].days.length){showHint(k<0?'请选择珠海、巴黎或京都':'此样册最多 '+cities[k].days.length+' 天');return}sheet.close();examples(k,form.multi,true);return}
+ if(!form.origin&&!form.local_only){showHint('还差出发地。已在当地？请明确勾选仅规划当地。');f.elements.origin.focus();return}
+ const go=f.querySelector('button.cta.wide');go.disabled=true;
+ try{await api('validate',form);if(!f.isConnected)return;sheet.close();generate()}catch(err){if(f.isConnected)showHint(err.message)}finally{go.disabled=false}};
 }
-function readFields(){const f=$('#confirm'),vals=Object.fromEntries(new FormData(f));if(vals.idea&&form.city&&form.city.replace(/市$/,'')!==vals.city.trim().replace(/市$/,'')&&vals.idea===form.idea&&form.fromRoute)vals.idea='';for(let k of ['days','people','rooms','budget'])vals[k]=Number(vals[k]);Object.assign(form,vals,{city:vals.city.trim(),origin:vals.origin.trim(),multi:!!vals.multi});prevIdea=form.idea;if($('#idea'))$('#idea').value=form.idea;if($('#conditions'))$('#conditions').innerHTML=conditions()}
+function readFields(){const f=$('#confirm'),vals=Object.fromEntries(new FormData(f));if(vals.idea&&form.city&&form.city.replace(/市$/,'')!==vals.city.trim().replace(/市$/,'')&&vals.idea===form.idea&&form.fromRoute)vals.idea='';for(let k of ['days','people','rooms','budget'])vals[k]=Number(vals[k]);Object.assign(form,vals,{city:vals.city.trim(),origin:(vals.origin??form.origin??'').trim(),local_only:!!vals.local_only,multi:!!vals.multi});prevIdea=form.idea;if($('#idea'))$('#idea').value=form.idea;if($('#conditions'))$('#conditions').innerHTML=conditions()}
 function voice(){
  const Rec=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!Rec)return say('浏览器不支持语音输入，可以使用键盘听写。');

@@ -106,3 +106,8 @@
 .prep-resources{margin-top:24px}.prep-resources>summary{padding:10px 0}
 @media(max-width:600px){.prep-ready-head{flex-direction:column;gap:9px}.prep-ready-count{text-align:left}.prep-ready-count strong{font-size:31px}.prep-stage summary{font-size:16px}.prep-task-row label{min-height:36px}.prep-task-links a{min-height:30px}.prep-ready .actions{flex-wrap:wrap}}
 .prep-next{color:#4d6653;font-size:15px;font-weight:600;line-height:1.5;margin:13px 0 17px;overflow-wrap:anywhere}
+
+/* Explicit trip scope and validation stay beside the primary action. */
+.scope-check{align-items:flex-start;flex-wrap:wrap;gap:8px}.scope-check small{color:var(--muted);font-size:12px}.scope-review{font-size:13px;border-left:2px solid var(--red);padding-left:10px;color:var(--muted);line-height:1.5}.scope-hint{background:#f7e8d6;color:#783e1d;border-radius:8px;padding:10px 12px;font-size:14px;line-height:1.5;margin:4px 0}.scope-hint[hidden]{display:none}.field :disabled{opacity:.55;background:#eeeae2}
+
+@media(max-width:620px){#confirm .field{margin:0}#confirm .pair{gap:7px 10px}#confirm .check{margin:8px 0}#confirm .scope-review{margin:7px 0}#confirm textarea{min-height:82px;height:88px;padding:9px 10px}#confirm .field input,#confirm .field select{min-height:44px}#confirm .scope-hint{margin:6px 0}#confirm button.cta.wide{min-height:46px}}

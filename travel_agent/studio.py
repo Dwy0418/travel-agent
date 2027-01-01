@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from . import agent, config, long_haul, profile, regions, store, tools, voice
+from . import natural, agent, config, long_haul, profile, regions, store, tools, voice
 
 ASSETS = Path(__file__).parent / "assets"
 LOCAL = "仅规划市内"
@@ -132,7 +132,7 @@ def apply_idea(parse, city_to_region):
     if found.get("origin"):
         s["f_origin"] = found["origin"]
         s["f_origin_confirmed"]=True
-    if any(v in text for v in ("仅规划市内", "只玩市区", "已经在目的地", "只规划市内")):
+    if natural.local_scope_intent(text):
         s["f_origin"] = LOCAL
         s["f_origin_confirmed"]=True
     if found.get("transport_mode") in long_haul.MODE_LABELS:
@@ -409,7 +409,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     s.setdefault("f_origin_confirmed",bool(s.get("f_origin") and s.get("f_origin")!=LOCAL))
     if s.get("f_origin")==LOCAL and not s.get("f_origin_confirmed"):
         # Old form cache could contain the old implicit local default.
-        if any(x in str(s.get("f_idea") or "") for x in ("仅规划市内","只玩市区","已经在目的地","只规划市内")):
+        if natural.local_scope_intent(s.get("f_idea")):
             s["f_origin_confirmed"]=True
         else:s["f_origin"]=None
     s.setdefault("f_budget_custom", False)

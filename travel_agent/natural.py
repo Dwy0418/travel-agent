@@ -356,3 +356,9 @@ def transport_intent(text, origin="", destination=""):
     modes=list(dict.fromkeys(m for _,m in sorted(hits)))
     return {"mode":modes[0] if len(modes)==1 else None,"modes":modes,
             "conflict":len(modes)>1,"local_self_drive":bool(any(x in raw for x in ("当地租车","租车自驾","自驾环线","当地自驾")) or ("自驾" in raw and "环线" in raw) or re.search(r"当地租.{0,8}(?:SUV|车).{0,8}自驾",raw,re.I))}
+
+
+def local_scope_intent(text: str) -> bool:
+    """Explicit positive local-only wording, not a default or a negated request."""
+    raw=str(text or "")
+    return any(not _negated(raw,m.start()) for m in re.finditer(r"仅规划市内|只玩市区|已经在目的地|只规划市内|仅规划当地|只规划当地",raw))
