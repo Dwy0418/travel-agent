@@ -21,6 +21,7 @@ tools/*
 !tools/probe_round*.py
 !tools/build_covers.py
 !tools/image_bench.py
+!tools/smoke_wind_browser.py
 .specstory/
 .vscode/
 *.zip

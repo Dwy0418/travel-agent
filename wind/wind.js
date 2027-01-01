@@ -743,7 +743,7 @@ function exportView(){
  if(get('offlineFile'))get('offlineFile').onclick=()=>portable('html');if(get('calendarFile'))get('calendarFile').onclick=()=>portable('ics');
  get('download').onclick=async()=>{
   if(live&&plan.source_ref&&!plan.localEdited){
-   try{const ref=plan.source_ref,url='/api/pdf?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint)+(privateMode?'&private=1':'');const res=await fetch(url);if(!res.ok)throw Error('本机原件无法导出，请重新打开正式行程。');const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}catch(err){say(err.message)}return
+   try{const ref=plan.source_ref,url='/api/pdf?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint)+(privateMode?'&private=1':'');const res=await fetch(url);if(!res.ok){let reason='本机原件无法导出，请重新打开正式行程。';try{reason=(await res.json()).error||reason}catch{}throw Error(reason)}const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}catch(err){say(err.message)}return
   }
   if(typeof pdfJob==='undefined'||!pdfJob||variant<0||choices[variant]?.id!==plan.id||plan.localEdited||privateMode){printJournal(privateMode);return}
   const a=document.createElement('a');a.href='/api/pdf?job='+encodeURIComponent(pdfJob)+'&variant='+variant;
@@ -817,7 +817,7 @@ async function generate(){
   while(id===turn){
    const r=await api('poll',{job,background:document.hidden});if(id!==turn)return;
    if(r.plans){if(document.hidden)document.title="行程已排好 · 随风";compareDiff=false;comparisonContext=r.comparison_context||null;choices=r.plans;pdfJob=job;job='';paused=null;write('paused',null);if(choices.length>1)compare();else{enter(choices[0]);if(form.multi)say(r.variant_report?.message||'这次只有一套完整行程。')}return}
-   $('#progress').textContent=r.progress+(r.outline?.length?'　·　已找到 '+r.outline.join('、'):'')+(form.multi?'　·　已处理 '+r.count+' / 3 套':'');
+   $('#progress').textContent=r.progress+(r.outline?.length?'　·　已找到 '+r.outline.join('、'):'')+(form.multi?'　·　已处理 '+r.count+' / '+Number(form.variant_count||3)+' 套':'');
    await new Promise(resolve=>setTimeout(resolve,1400))
   }
  }catch(e){if(id===turn){paused=null;write('paused',null);home();modal('这次没排好','<p>'+safe(e.message)+'</p><p>刚才的条件已保留。</p>'+b('confirm','重新确认','cta wide')+b('explore','先看看目的地','wide plain'))}}

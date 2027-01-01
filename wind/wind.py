@@ -391,6 +391,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length',str(len(content)))
         self.end_headers()
         self.wfile.write(content)
+    def send_problem(self,code,message):
+        # HTTP status lines are ASCII/Latin-1. Localized explanation belongs in
+        # UTF-8 JSON, never the reason phrase (otherwise the client disconnects).
+        data=json.dumps({'error':str(message)},ensure_ascii=False).encode('utf8')
+        self.send_response(code)
+        self.send_header('Content-Type','application/json; charset=utf-8')
+        self.send_header('Content-Length',str(len(data)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.end_headers();return self.wfile.write(data)
+
     def do_GET(self):
         if self.headers.get('Host')!=host:return self.send_error(404)
         if self.path=='/api/health':
@@ -458,27 +469,27 @@ class Handler(BaseHTTPRequestHandler):
         reference=(qs.get('reference') or [''])[0]
         if reference:
             try:res=wind_execution.source({'id':reference,'fingerprint':(qs.get('fingerprint') or [''])[0]})
-            except wind_execution.SourceUnavailable:return self.send_error(409,'Verified itinerary archive unavailable')
+            except wind_execution.SourceUnavailable:return self.send_problem(409,'无法打开精确本机原件，请重新打开已保存的正式行程。')
         else:
             key=(qs.get('job') or [''])[0]
             try: vi=int((qs.get('variant') or ['0'])[0] or 0)
             except ValueError: vi=0
             with lock:
                 entry=jobs.get(key)
-            if not entry: return self.send_error(404, '规划已不在本机内存，请用打印另存为 PDF。')
+            if not entry: return self.send_problem(404, '规划已不在本机内存，请重新打开正式原件。')
             jr=entry[0]
             res=(jr.results[vi] if jr.results and 0<=vi<len(jr.results) else jr.result)
-        if not res or not res.get('release_checked'): return self.send_error(409, '暂无通过验收的行程。')
+        if not res or not res.get('release_checked'): return self.send_problem(409, '暂无通过验收的行程。')
         try:
             private=bool(reference and (qs.get('private')==['1'] or qs.get('prep')==['1']))
             legacy=qs.get('checked',[])[:64] if qs.get('prep')==['1'] else None
             res=preparation_progress.snapshot(res,include_private=private,legacy_ids=legacy)
             data=pdf_export.build_itinerary_pdf(res,strict=True)
-        except journal.ReleaseError:
-            return self.send_error(409, '行程未通过成稿校验，请重新规划。')
+        except (journal.ReleaseError,preparation_progress.ProgressError) as exc:
+            return self.send_problem(409, '未通过成稿校验：'+str(exc))
         except Exception as exc:
             print('PDF failed', type(exc).__name__)
-            return self.send_error(500, 'PDF 生成失败，请重试。')
+            return self.send_problem(500, 'PDF 生成失败，请重试。')
         city=((res.get('constraints') or {}).get('city') or (res.get('itinerary') or {}).get('city') or '行程')
         fname=f"{city}-私人旅行杂志.pdf"
         self.send_response(200)

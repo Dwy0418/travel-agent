@@ -30,3 +30,8 @@
 相同自驾总览也写入可离线打开的HTML手册及Streamlit每日行程，不自动请求网络；地图用纯CSS放大横移，日序跳转实际章节。
 
 正式景点详情可显式刷新当前公开营业参考；精确点位与名称匹配，远期不请求，失败不伪造新时段，并列机构地址/地图地址及实际官方预约渠道公告，绝不自动改计划。
+
+
+## 浏览器验收（开发／CI）
+
+在源目录运行 `python -m pip install -r requirements-browser-test.txt`，Windows 使用已安装的 Microsoft Edge，其他平台先执行 `python -m playwright install --with-deps chromium --only-shell`。随后 `python tools/smoke_wind_browser.py` 启动隔离的真实本机服务和实际浏览器（桌面与手机视口），检查行中调整采用/撤销、精确版本、跨新浏览器书架、PDF成功下载及重复图导致的拒稿状态。所有数据是明确的合成测试素材，测试期间禁止对外请求，不读写用户的真实旅行资料；不新增正式运行依赖。

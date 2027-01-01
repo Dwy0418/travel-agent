@@ -1,0 +1,2 @@
+# Development/CI only; not needed to run 随风.
+playwright==1.66.1

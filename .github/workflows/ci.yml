@@ -30,3 +30,25 @@ jobs:
 
       - name: 自检脚本
         run: python selftest.py
+
+
+  browser-smoke:
+    runs-on: ubuntu-latest
+    env:
+      CI: "true"
+      MAP_PROVIDER: osm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-browser-test.txt
+      - name: 安装隔离浏览器测试依赖
+        run: pip install -r requirements.txt -r requirements-browser-test.txt
+      - name: 安装 Chromium headless shell
+        run: python -m playwright install --with-deps chromium --only-shell
+      - name: 正式伴旅离线浏览器回归
+        run: python tools/smoke_wind_browser.py
