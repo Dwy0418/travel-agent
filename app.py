@@ -25,7 +25,7 @@ from urllib.parse import quote, unquote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, covers, digest, draft, agent, config, journal, long_haul, natural, now as nowmod, official, pdf_export, preparation, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, execution_ui, covers, digest, draft, agent, config, journal, long_haul, natural, now as nowmod, official, pdf_export, preparation, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -7279,7 +7279,7 @@ def _open_example(preset):
 
 
 def render_today(result):
-    """今天：手选日期与时间看当前站、下一站和建议出发；迟到只顺延未完成的站。"""
+    """按计划时刻查看日程；实际进度由旅客选择，先预览再调整。"""
     s = st.session_state
     itinerary = result.get("itinerary") or {}
     c = result.get("constraints") or {}
@@ -7300,10 +7300,10 @@ def render_today(result):
                               now=picked.hour * 60 + picked.minute, day_no=day_no)
         lines = []
         if state.get("current"):
-            lines.append("**当前站** " + str(state["current"].get("name"))
+            lines.append("**计划当前站** " + str(state["current"].get("name"))
                          + f"（{state['current'].get('start')}–{state['current'].get('end')}）")
         elif state.get("next"):
-            lead = "这一天尚未开始" if state.get("phase") == "before" else "下一站"
+            lead = "这一天尚未开始" if state.get("phase") == "before" else "计划下一站"
             lines.append("**" + lead + "**，" + str(state["next"].get("name"))
                          + f"（{state['next'].get('start')} 开始）")
         else:
@@ -7317,23 +7317,9 @@ def render_today(result):
         head[2].markdown("　·　".join(lines) if lines else state.get("note", ""))
         if state.get("note"):
             st.caption(state["note"])
-        act = st.columns([1, 1, 1, 2.2], vertical_alignment="center")
-        for i, minutes in enumerate((15, 30, 60)):
-            if act[i].button(f"我晚了 {minutes} 分钟", key=f"late_{minutes}",
-                             width="stretch", disabled=state.get("phase") != "day"):
-                try:
-                    plan = nowmod.late_plan(result, day_no, minutes,
-                                            now_min=picked.hour * 60 + picked.minute)
-                    new = revisions.delay(result, day_no, plan["index"], minutes)
-                except revisions.Conflict as exc:
-                    st.warning(str(exc))
-                else:
-                    first = revisions.day_of(new["itinerary"], day_no)["items"][plan["index"]]
-                    _commit_revision(new, f"第 {day_no} 天按晚 {minutes} 分钟顺延，已完成和已锁定的站没动；"
-                                          f"现在「{first.get('name')}」{first.get('start')} 开始。可撤销。")
-                    st.rerun()
+        execution_ui.render(result, day_no, picked, _commit_revision, _undo_one)
         snapshot = deepcopy(result)
-        act[3].download_button("下载离线随身手册（.html）", data=lambda: nowmod.carry_on_html(snapshot, strict=not (snapshot.get("example") or snapshot.get("draft")),today=stamp.date()).encode("utf-8"),
+        st.download_button("下载离线随身手册（.html）", data=lambda: nowmod.carry_on_html(snapshot, strict=not (snapshot.get("example") or snapshot.get("draft")),today=stamp.date()).encode("utf-8"),
                                file_name=f"{c.get('city') or '行程'}-随身版.html", mime="text/html",
                                key="carry_download", width="stretch", on_click="ignore",
                                disabled=bool(journal.release_problems(snapshot)) and not (snapshot.get("example") or snapshot.get("draft")),
@@ -7416,6 +7402,7 @@ def _open_saved(row):
     s["_last_payload"] = dict(trip["constraints"])
     s["_saved_name"] = trip.get("name", "")
     s.pop("_undo", None)
+    s.pop("_execution_preview", None)
     s.pop("_time_preview", None)
     s.pop("_swap_preview", None)
     st.rerun()
@@ -7439,6 +7426,7 @@ def _open_history(row):
     s["_last_payload"] = dict(trip.get("params") or trip.get("constraints") or {})
     s["_saved_name"] = trip.get("name", "")
     s.pop("_undo", None)
+    s.pop("_execution_preview", None)
     s.pop("_time_preview", None)
     s.pop("_swap_preview", None)
     st.rerun()
@@ -10155,6 +10143,7 @@ def _undo_one():
     if not history:
         s["_targeted_note"] = "现在没有可撤销的修改。"
         return
+    s.pop("_execution_preview", None)
     s.pop("_time_preview", None)
     s.pop("_swap_preview", None)
     s["result"] = history.pop()
@@ -10163,6 +10152,7 @@ def _undo_one():
 
 def _commit_revision(new, message):
     s = st.session_state
+    s.pop("_execution_preview",None)
     s.pop("_time_preview",None)
     s.pop("_swap_preview",None)
     history = s.setdefault("_undo", [])
@@ -10187,14 +10177,14 @@ def _render_day_edit(day):
     mine = preview if (preview and preview.get("source") == "day" and int(preview.get("number") or 0) == n) else None
     # 有候选时保持展开，否则重跑一次页面就把候选折起来了
     with st.expander(f"调整第 {n} 天", expanded=bool(mine)):
-        st.caption("顺延会保留原来的停留时长和站间间隔，遇到已锁定的安排就停止。跨城交通始终固定。")
+        st.caption("正式行程请在上方「行中调整」预览实际进度后的时间轴；本区可管理锁定、预约与换站。" if result.get("release_checked") else "顺延会保留原来的停留时长和站间间隔，遇到已锁定的安排就停止。跨城交通始终固定。")
         idx = st.selectbox("从哪一项开始",options,
                   format_func=lambda i:("已锁定 · " if items[i].get("locked") else "")+
                     str(items[i].get("start",""))+"　"+str(items[i]["name"]),key=f"item_{n}")
         mins = st.selectbox("推迟多久",[15,30,45,60,90,120],index=1,format_func=lambda x:f"{x} 分钟", key=f"mins_{n}")
         row = st.columns(2)
         locked = bool(items[idx].get("locked"))
-        if row[0].button("顺延安排",key=f"delay_{n}", disabled=locked, width="stretch"):
+        if row[0].button("顺延安排",key=f"delay_{n}", disabled=locked or bool(result.get("release_checked")), width="stretch", help="正式行程请使用上方行中调整，先预览后采用。"):
             try:
                 new = revisions.delay(result,n,idx,mins)
             except revisions.Conflict as exc:

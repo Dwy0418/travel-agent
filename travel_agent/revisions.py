@@ -64,6 +64,8 @@ def check_day(day, constraints):
 
 def delay(result, day_no, index, minutes):
     """从选中项起平移，保留原有缓冲。不可跨越锁定项、跨城班次或闭馆时段。"""
+    if result.get("release_checked"):
+        raise Conflict("正式行程请使用「行中调整」，明确实际进度并先预览后采用。")
     new = deepcopy(result)
     day = day_of(new["itinerary"], day_no)
     items = day["items"]
