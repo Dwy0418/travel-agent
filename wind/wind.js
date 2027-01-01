@@ -355,7 +355,7 @@ function journalMarkup(includePrivate=false){
   return '<figure class="pj-place-photo"><img src="'+safe(u)+'" alt="'+safe(x.name)+'" referrerpolicy="no-referrer">'+(x.photo_credit?'<figcaption>'+safe(x.photo_credit)+(x.photo_source?' · '+external(x.photo_source,'图片来源'):'')+'</figcaption>':'')+'</figure>';
  }
  const t=total(plan),a=tripAudit(plan),sum=budgetSummary(plan,t),cover=plan.days[0],headline=plan.route_title||plan.city;
- const rows=xs=>xs.filter(x=>!accountingOnly(x)).map(x=>'<div class="pj-row"><time>'+safe((x.start||'时间待定')+(x.end?'–'+x.end:''))+'</time><div><small>'+safe(kinds[x.type]||'行程')+'</small><h3>'+safe(x.name)+'</h3><p>'+safe([x.address,routeText(x),x.open_time?'开放 '+x.open_time:'',x.note,includePrivate&&x.reserved?'已自行标记预约':x.needs_booking?'按计划日期查看预约条件':''].filter(Boolean).join(' · '))+'</p>'+placePhoto(x)+'</div><span>'+safe(priceText(x))+'</span></div>').join('');
+ const rows=xs=>xs.filter(x=>!accountingOnly(x)).map(x=>'<div class="pj-row"><time>'+safe((x.start||'时间待定')+(x.end?'–'+x.end:''))+'</time><div><small>'+safe(kinds[x.type]||'行程')+'</small><h3>'+safe(x.name)+'</h3><p>'+safe([x.address,officialAddressText(x),routeText(x),x.open_time?'开放 '+x.open_time:'',x.note,includePrivate&&x.reserved?'已自行标记预约':x.needs_booking?'按计划日期查看预约条件':''].filter(Boolean).join(' · '))+'</p>'+placePhoto(x)+'</div><span>'+safe(priceText(x))+'</span></div>').join('');
  const days=plan.days.map((d,i)=>'<section class="pj-page"><div class="pj-kicker">DAY '+pad(i+1)+' / THE ROUTE</div><h2>'+safe(d.title||('第 '+(i+1)+' 天 · '+plan.city))+'</h2><p>'+safe(d.date)+(d.note?' · '+safe(d.note):'')+'</p>'+(plan.demo?journalPhoto(d):'')+rows(d.items)+'</section>').join('');
  const stays=a.lodging.flatMap(d=>d.items).length?a.lodging.map(({day,items})=>items.length?'<h3>'+safe(plan.days[day].date)+' · 入住</h3>'+rows(items):'<p class="pj-note">该晚住宿缺少具体门店</p>').join(''):'';
  const costs=plan.days.map((d,i)=>'<h3>DAY '+pad(i+1)+' · '+safe(d.date)+'</h3><div class="pj-cost-list">'+[...d.items,...(d.extra||[])].map(x=>'<div><span>'+safe(x.name)+'</span><strong>'+safe(priceText(x))+'</strong></div>').join('')+'</div>').join('');
@@ -430,14 +430,26 @@ function atlasModal(){
  modal('沿途一览 · 自驾参考','<div class="atlas-summary"><div><small>已记录驾车里程</small><strong>'+safe(km==null?'无独立记录':km+' km')+'</strong></div><div><small>独立驾驶时间</small><strong>'+safe(drive)+'</strong></div></div>'+map+'<p class="small">'+safe(a.note)+'</p>'+(a.missing_days.length?'<p class="hint">第 '+safe(a.missing_days.join('、'))+' 天无精确锚点，不猜测连接。</p>':'')+'<div class="atlas-days">'+rows+'</div>');
 }
 function isFixed(x){return x.locked||x.reserved||x.long_haul||x.gateway_action||x.roadtrip_anchor||['transport','hotel','accommodation'].includes(x.type)}
+function officialAddressText(x){return x?.official_address&&x?.official_location_url&&(!x.address||!String(x.official_address).includes(String(x.address)))?'主管机关公开地址 · '+x.official_address+'（按实际地图点位与入口核对）':''}
 function priceText(x){let [label,v]=price(x);return (v!=null&&v>0?money(v)+' · ':'')+label}
 function external(s,label){try{let u=new URL(s);return ['http:','https:'].includes(u.protocol)?`<a target="_blank" rel="noopener noreferrer" href="${safe(u.href)}">${label} ↗</a>`:''}catch{return ''}}
 function stop(i){
  active=i;let x=selected();trip();modal(x.name,`<div class="between"><b>${safe(x.start)}${x.end?' – '+safe(x.end):''} · ${kinds[x.type]||'行程'}</b><span>${priceText(x)}</span></div>
- ${[x.address,x.open_time,routeText(x),x.note,x.price_source].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
- <div class="actions">${external(x.schedule_url,'班次参考')} ${external(x.booking_url,'办理入口')} ${external(x.opening_url,'开放信息')} ${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
+ ${[x.address,officialAddressText(x),x.open_time,routeText(x),x.note,x.price_source].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
+ <div class="actions">${!plan.demo&&plan.release_checked&&!plan.localEdited&&x.type==='attraction'?b('openingRefresh','刷新公开营业时段','plain'):''}${external(x.schedule_url,'班次参考')} ${external(x.booking_url,'办理入口')} ${external(x.opening_url,'开放信息')} ${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
  <div class="actions rule">${b('done',icon('check')+(x.done?'撤销完成':'标记完成'),'inline')}${x.type==='transport'||x.long_haul||x.gateway_action?'<small>固定交通安排</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
  <div class="actions" style="margin-top:20px">${isFixed(x)?'':b('swap','换一站','plain')}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
+}
+async function openingRefresh(){
+ const p=plan,stop=selected(),di=day,reference=p.source_ref;
+ if(!live||!reference||!p.release_checked||p.localEdited||stop?.type!=='attraction'){say('请从本机正式原件选择真实景点。');return}
+ modal('营业参考 · '+stop.name,'<p class="small">主动查询这一处景点的当前公开地图时段，不确认临时闭馆、余票或预约。原行程不变。</p><div id="openingResult" aria-live="polite"><p>正在核对原地点与最新条目…</p></div>');
+ const target=$('#openingResult');
+ try{const r=await api('opening_refresh',{reference,day:di+1,index:stop.source_index});if(!target.isConnected||plan!==p)return;
+  const state=(r.status==='matches'?'常规时段匹配':r.status==='conflict'?'参考时段冲突':r.status==='notice'?'条目含关闭提示':r.status==='future'?'远期不作推断':r.status==='past'?'不回推历史实况':'没有可靠的新时段');
+  target.innerHTML='<div class="opening-meta"><small>'+safe(r.name)+' · '+safe(r.region)+'</small><h3>'+safe(state)+'</h3><p>'+safe(r.date)+' · 计划 '+safe(r.scheduled)+'</p><small>'+safe(r.date_context)+' · '+(r.requested?'当地查询 ':'查看时刻（未请求地图） ')+'<span class="opening-clock">'+safe(r.queried_at.replace('T',' '))+'</span>'+'</small></div><div class="opening-compare"><div><small>原计划公开参考</small><strong>'+safe(r.original_hours||'未列时段')+'</strong></div><div><small>'+safe(r.provider||(r.requested?'本次未取得地图来源':'本次未请求地图'))+'</small><strong>'+safe(r.fresh_hours||(r.requested?'本次未取得新时段':'未请求新时段'))+'</strong></div></div><p class="'+(r.status==='conflict'||r.status==='notice'?'hint':'small')+'">'+safe(r.message)+'</p>'+(r.match_meters!=null?'<p class="small">同名/已知别名和精确点位匹配 · 与原位置相距 '+safe(r.match_meters)+' 米</p>':'')+((r.map_attempts||[]).length?'<p class="small">地图来源尝试：'+r.map_attempts.map(x=>safe(x.provider)+(x.ok?'：有返回':'：无可用返回')).join(' → ')+'</p>':'')+
+   '<div class="opening-address"><small>原计划地图地址</small><p>'+safe(r.original_address||'无门牌记录')+'</p>'+(r.fresh_address&&r.fresh_address!==r.original_address?'<small>本次地图条目地址</small><p>'+safe(r.fresh_address)+'</p>':'')+(r.official_address?'<small>主管机关公开机构地址</small><p>'+safe(r.official_address)+'</p>':'')+(r.address_note?'<p class="hint">'+safe(r.address_note)+'</p>':'')+'</div><p>'+safe(r.suggestion)+'</p>'+(r.booking_note?'<p class="small">'+safe(r.booking_note)+'</p>':'')+'<div class="actions">'+external(r.map_url,'原地点精确地图')+external(r.official_location_url,'机构地址来源（非参观时段）')+external(r.opening_url,'场馆开放公告')+external(r.booking_url,'预约入口')+external(r.booking_source,'预约渠道声明')+external(r.source_website,'地图条目网站')+'</div><p class="small">'+safe(r.note)+'</p>';
+ }catch(err){if(target.isConnected)target.innerHTML='<p class="hint">'+safe(err.message)+'</p><p class="small">原计划保留。</p>'}
 }
 function sameRef(a,b){return !!a&&!!b&&a.id===b.id&&a.fingerprint===b.fingerprint}
 function save(notify=true){
@@ -827,6 +839,7 @@ async function act(token){
  case 'trip':trip();break;
  case 'day':day=n;active=firstStop();trip();break;
  case 'atlas':atlasModal();break;
+ case 'openingRefresh':await openingRefresh();break;
  case 'atlasZoom':{const wrap=$('.atlas-map-wrap'),btn=$('[data-a=atlasZoom]');if(wrap&&btn){const z=wrap.classList.toggle('zoomed');btn.setAttribute('aria-pressed',String(z));btn.textContent=z?'还原图示':'放大图示 ↗';if(z)wrap.scrollLeft=(wrap.scrollWidth-wrap.clientWidth)/2;else wrap.scrollLeft=0}break}
  case 'atlasDay':sheet.close();day=n;active=firstStop();trip();break;
  case 'stop':stop(n);break;

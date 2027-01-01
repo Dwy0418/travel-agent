@@ -164,7 +164,7 @@ def _quote(item, poi, city, kind, check_in, people, rooms):
                 extra={"price_url":fact["price_url"]}
                 if fact.get("hours"): extra["open_time"]=fact["hours"]
                 if fact.get("booking"): extra["needs_booking"]=True
-                for field in ("booking_url","booking_note","booking_required","opening_url"):
+                for field in ("booking_url","booking_note","booking_required","opening_url","booking_source","official_address","official_location_url"):
                     if fact.get(field): extra[field]=fact[field]
                 seasonal = " · 上季公开参考价" if str(check_in) > fact["valid_to"] else ""
                 return (fact["price"]+(fact.get("vehicle_fee",0)/max(1,people) if item.get("local_self_drive") else 0),fact["source"]+seasonal),extra
@@ -272,7 +272,7 @@ def apply(itinerary, constraints, candidates, cache=None):
         note = str(item.get("note") or "")
         if previous:
             note = note.removesuffix(previous).rstrip(" ·")
-        for field in ("unit_price", "price_quantity", "price_currency", "price_url", "menu_url", "menu_estimate", "venue_url", "booking_url", "booking_note", "booking_required", "opening_url"):
+        for field in ("unit_price", "price_quantity", "price_currency", "price_url", "menu_url", "menu_estimate", "venue_url", "booking_url", "booking_note", "booking_required", "opening_url", "booking_source", "official_address", "official_location_url"):
             item.pop(field, None)
         item.update(priced_by_agent=True, cost=None, cost_basis="unknown", price_pending=True, **links)
         item["budget_item"] = key[1]

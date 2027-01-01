@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -245,6 +245,9 @@ def handle(op,p):
             if op=='preparation_mark':return preparation_progress.mark(result,p.get('task'),p.get('done'))
             return preparation_progress.migrate(result,p.get('tasks'),confirm=p.get('confirm') is True)
         except (revisions.Conflict,preparation_progress.ProgressError) as exc:return {'error':str(exc)}
+    if op=='opening_refresh':
+        try:return opening_refresh.refresh(wind_execution.source(p.get('reference')),p.get('day'),p.get('index'))
+        except (opening_refresh.OpeningIssue,revisions.Conflict) as exc:return {'error':str(exc)}
     if op=='weather_refresh':
         try:return weather_refresh.refresh(wind_execution.source(p.get('reference')),p.get('day'))
         except (weather_refresh.WeatherIssue,revisions.Conflict) as exc:return {'error':str(exc)}

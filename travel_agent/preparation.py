@@ -62,11 +62,11 @@ def _links(items, category):
     distinct = len({_s(x.get("name")) for x in items}) > 1
     price_label={"transport":"购票参考","hotel":"房价参考","ticket":"门票信息"}.get(category,"价格参考")
     if category == "opening":
-        fields=(("opening_url","开放公告"),("venue_url","场馆信息"),("website","地点网站"),("booking_url","预约说明"))
+        fields=(("opening_url","开放公告"),("venue_url","场馆信息"),("website","地点网站"),("booking_url","预约说明"),("booking_source","预约渠道公告"),("official_location_url","机构地址来源"))
     elif category == "dietary":
         fields=(("menu_url","菜单参考"),("venue_url","餐厅信息"),("website","餐厅网站"))
     else:
-        fields=(("booking_url","预约说明"),("schedule_url","班次时刻参考"),("price_url",price_label),
+        fields=(("booking_url","预约说明"),("booking_source","预约渠道公告"),("schedule_url","班次时刻参考"),("price_url",price_label),("official_location_url","机构地址来源"),
                 ("venue_url","场馆 / 门店信息"),("website","地点网站"),("menu_url","菜单参考"))
     for item in items:
         for key,label in fields:
@@ -250,16 +250,16 @@ def build(result, *, today=None):
             continue
         when = f"{_due(d) or ('第'+str(i+1)+'天')} {_timing(item)}".strip()
         detail = "按计划日期和到达时间查看预约政策、开售安排及库存；"+_price([item])
-        if item.get("booking_note") and _url(item.get("booking_url")):
+        if item.get("booking_note") and (_url(item.get("booking_url")) or _url(item.get("booking_source"))):
             detail += "；" + _s(item.get("booking_note")).rstrip("。")
         if item.get("open_time"):
             detail += "；已列营业参考：" + _s(item.get("open_time"))
         # 'reserved' from a historical/model result is not a ticket confirmation.
         add("ticket",STAGES[0],_s(item.get("name")),detail,when,_due(start,-3),
             (_identity(item),when,people,bool(item.get("needs_booking")),bool(item.get("booking_required")),
-             _s(item.get("booking_url")), _s(item.get("booking_note"))),[item],
+             _s(item.get("booking_url")), _s(item.get("booking_note")))+((_s(item.get("booking_source")),) if _url(item.get("booking_source")) else ()),[item],
             "已确认实际预约 / 购票" if item.get("booking_required") else "已确认实际预约 / 购票或无需预约",
-            source_note=_s(item.get("booking_note")) if _url(item.get("booking_url")) else "")
+            source_note=_s(item.get("booking_note")) if (_url(item.get("booking_url")) or _url(item.get("booking_source"))) else "")
 
     meal_items = [item for _,_,item in flat if item.get("type") in MEALS]
     dietary = _s(c.get("dietary"))
@@ -384,7 +384,7 @@ def filter_execution_tip(result, raw):
     # equipment advice, and exact rules already supported by a venue source.
     rules=("脱鞋","穿鞋套","寄存行李","禁止拍照","不能拍照","禁止携带")
     supported=" ".join(str(x.get("booking_note") or "") for x in items
-                       if _url(x.get("booking_url")) or _url(x.get("venue_url")) or _url(x.get("opening_url")))
+                       if _url(x.get("booking_url")) or _url(x.get("booking_source")) or _url(x.get("venue_url")) or _url(x.get("opening_url")))
     fragments=re.split(r"(?<=[。！？；])",tip)
     return "".join(fragment for fragment in fragments if any(word in fragment for word in ("询问","咨询","确认是否","如需")) or not any(rule in fragment and rule not in supported for rule in rules)).strip()
 

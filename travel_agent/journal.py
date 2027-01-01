@@ -158,9 +158,12 @@ def item_notes(item, *, include_price=True):
             note.append(f"自驾约 {float(route['distance_m'])/1000:.0f} 公里")
         if route.get("summary"):note.append(text(route["summary"]))
     if item.get("address"): note.append(text(item["address"]))
+    if item.get("official_address") and image_url(item.get("official_location_url")) and (not item.get("address") or text(item.get("address")) not in text(item["official_address"])):
+        note.append("机构公开地址 "+text(item["official_address"])+("（与地图门牌不同）" if item.get("address") else "（地图门牌未列）"))
     if item.get("open_time"): note.append("开放 "+text(item["open_time"]))
     if item.get("reserved"): note.append("预约 "+text(item["reserved"]))
-    if item.get("needs_booking"): note.append("可能需要预约（未查余票）")
+    if item.get("booking_required"):note.append("需按官方渠道预约（未查余票）")
+    elif item.get("needs_booking"): note.append("可能需要预约（未查余票）")
     if item.get("locked"): note.append("时间已锁定")
     if item.get("note"):
         description=text(item["note"])

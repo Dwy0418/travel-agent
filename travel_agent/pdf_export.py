@@ -361,7 +361,7 @@ def _item_links(item, seen):
     kind=str(item.get("type") or "")
     price_label=("房价参考" if kind in ("hotel","accommodation") else
                  "购票参考" if kind=="transport" else "门票信息" if kind=="attraction" else "费用来源")
-    fields=(("price_url",price_label),("schedule_url","航班时刻"),("booking_url","预约说明"),("opening_url","开放公告"))
+    fields=(("booking_source","预约渠道公告"),("price_url",price_label),("schedule_url","航班时刻"),("booking_url","预约说明"),("opening_url","开放公告"),("official_location_url","机构地址来源"))
     if item.get("gateway_action"):
         fields=(*fields,("venue_url","乘机须知" if item.get("gateway_action")=="checkin" else "航站区指南"))
     for key,label in fields:

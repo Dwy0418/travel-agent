@@ -10275,6 +10275,8 @@ def _render_day_edit(day):
         idx = st.selectbox("从哪一项开始",options,
                   format_func=lambda i:("已锁定 · " if items[i].get("locked") else "")+
                     str(items[i].get("start",""))+"　"+str(items[i]["name"]),key=f"item_{n}")
+        from travel_agent import opening_refresh_ui
+        opening_refresh_ui.render(result,n,idx)
         mins = st.selectbox("推迟多久",[15,30,45,60,90,120],index=1,format_func=lambda x:f"{x} 分钟", key=f"mins_{n}")
         row = st.columns(2)
         from travel_agent import visit_progress
