@@ -453,7 +453,7 @@ function stop(i){
  ${[x.address,officialAddressText(x),x.open_time,routeText(x),x.note,x.price_source,x.hotel_quality?.state!=='unavailable'?x.hotel_quality?.note:''].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
  <div class="actions">${!plan.demo&&plan.release_checked&&!plan.localEdited&&x.type==='attraction'?b('openingRefresh','刷新公开营业时段','plain'):''} ${external(x.hotel_quality?.url===x.price_url?'':x.hotel_quality?.url,'住宿公开资料')} ${external(x.schedule_url,'班次参考')} ${external(x.booking_url,'办理入口')} ${external(x.opening_url,'开放信息')} ${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
  <div class="actions rule">${b('done',icon('check')+(x.done?'撤销完成':'标记完成'),'inline')}${x.type==='transport'||x.long_haul||x.gateway_action?'<small>固定交通安排</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
- <div class="actions" style="margin-top:20px">${isFixed(x)||x.self_arranged_meal?'':b('swap','换一站','plain')}${!plan.demo&&plan.release_checked&&x.type==='attraction'&&!isFixed(x)&&!x.done&&x.cost_basis==='free'&&!x.needs_booking?b('skip','取消这站','plain'):''}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
+ <div class="actions" style="margin-top:20px">${isFixed(x)||x.self_arranged_meal?'':b('swap','换一站','plain')}${!plan.demo&&plan.release_checked&&x.type==='attraction'&&!isFixed(x)&&!x.done&&x.cost_basis==='free'&&!x.needs_booking?b('skip','取消这站','plain'):''}${!plan.demo&&plan.release_checked&&['walking','driving','transit'].includes(x.route?.mode)&&!x.done&&!x.locked&&!x.reserved?b('modeSwitch','切换接驳','plain'):''}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
 }
 async function openingRefresh(){
  const p=plan,stop=selected(),di=day,reference=p.source_ref;
@@ -667,6 +667,15 @@ function verifiedSwap(){
 function canSkip(){
  const x=selected(),z=items()[active+1];
  return x&&x.type==='attraction'&&!isFixed(x)&&!x.done&&z&&!z.done;
+}
+function modeSwitch(){
+ const x=selected(),ref=plan.source_ref,id=plan.id,di=day,idx=active,labels={walking:'步行',driving:'驾车／打车参考',transit:'公共交通'};if(!live||!ref||plan.localEdited||!plan.release_checked||!x||x.done||x.locked||x.reserved||!labels[x.route?.mode])return;
+ modal('切换此站前的接驳',`<p>只重新测量原上一站到「${safe(x.name)}」的路线，保存原地点、时刻及预约；不代叫车、买票或假设退款。</p><form id="verifiedMode" class="execution-form"><label class="field">新的接驳方式<select name="mode">${Object.entries(labels).filter(([v])=>v!==x.route.mode).map(([v,l])=>'<option value="'+v+'">'+safe(l)+'</option>').join('')}</select></label><label class="check"><input type="checkbox" name="confirm" required>确认尚未进行此段接驳，前序安排已完成或保留，能从原上一站出发。</label><label class="check"><input type="checkbox" name="budget">总参考费用不增加</label><button class="cta wide">测量新方式并预览</button></form><div id="verifiedModeResult" aria-live="polite"></div>`);
+ const f=$('#verifiedMode'),out=$('#verifiedModeResult');let token=null;f.oninput=()=>{token=null;out.innerHTML=''};
+ f.onsubmit=async e=>{e.preventDefault();if(!f.confirm.checked)return;const bt=f.querySelector('button');bt.disabled=true;out.innerHTML='<p class="small">测量原两处地点的新接驳…</p>';const marks=items().map(it=>({index:it.source_index,done:it.done===true,locked:it.locked===true,reserved:it.reserved===true})).filter(it=>it.done||it.locked||it.reserved);
+ try{const r=await api('mode_preview',{reference:ref,request:{day:di+1,index:x.source_index,mode:f.mode.value,budget_locked:f.budget.checked,prefix_confirmed:true,confirm_progress:true,marks}});if(!f.isConnected||plan.id!==id||day!==di||active!==idx)return;token=r.token;const q=r.summary,l=q.route;out.innerHTML='<div class="hint"><b>'+safe(q.from_)+' → '+safe(q.to)+'</b><p>'+safe(labels[q.old_mode])+' '+safe(q.old_minutes)+'分钟 → '+safe(labels[l.mode])+' '+safe(l.minutes)+'分钟 / '+safe((l.distance_m/1000).toFixed(2))+' 公里 · '+safe(l.provider)+'</p>'+(l.summary?'<p>'+safe(l.summary)+' · 步行 '+safe((l.walking_distance_m/1000).toFixed(2))+' 公里</p>':'')+'<p>前序保留至 '+safe(q.earliest_depart)+'；最迟建议 '+safe(q.latest_depart)+' 出发，下一站仍 '+safe(q.next_start)+'。非实时班次或安全保证。</p><p>全程参考 '+money(q.total)+' · 变化 '+money(q.delta)+'；旧交通预算保留，新预留非实付。</p><button id="adoptMode" class="cta wide">确认切换并保留原件</button></div>';
+ $('#adoptMode').onclick=async()=>{if(!token||plan.id!==id||day!==di||active!==idx||!f.confirm.checked)return;const yes=$('#adoptMode');yes.disabled=true;try{const q=await api('mode_apply',{reference:ref,token,confirm_progress:true});if(f.isConnected&&plan.id===id)adoptFormal(q.plan,'接驳方式切换',di,idx)}catch(err){out.innerHTML='<p class="hint">'+safe(err.message)+'</p>'}finally{yes.disabled=false}};
+ }catch(err){if(f.isConnected)out.innerHTML='<p class="hint">'+safe(err.message)+'</p><p class="small">原计划未修改。</p>'}finally{bt.disabled=false}};
 }
 function verifiedSkip(){
  const x=selected(),ref=plan.source_ref,oldId=plan.id,oldDay=day,oldActive=active;
@@ -944,6 +953,7 @@ async function act(token){
  case 'mapAt':{const [di,ni]=val.split(',').map(Number);openMap(plan.days[di]?.items[ni]);break}
  case 'copyPlace':{const x=mapTarget||selected();try{await navigator.clipboard.writeText([x.query_city||plan.city,x.navigation?.point?.name||x.name,x.address||x.navigation?.point?.address||''].filter(Boolean).join(' '));say('已复制地点与地址')}catch{say('请手动复制地点名称')}}break;
  case 'skip':skipPreview();break;
+ case 'modeSwitch':modeSwitch();break;
  case 'skipOK':skipConfirmed();break;
  case 'adjust':if(!selected())return say('当天没有可调整的站点');delay=30;adjust();break;
  case 'delay':delay=n;adjust();break;

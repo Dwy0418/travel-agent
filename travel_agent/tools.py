@@ -532,6 +532,20 @@ def _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mod
             "estimated": False,
         }
         if mode=="transit":
+            # Amap V5 segments.walking (V3-compatible distances in metres).
+            # Missing/ambiguous fields are unknown, never assumed zero.
+            walking=0.;walk_known=bool(first.get("segments"))
+            for seg in first.get("segments") or []:
+                if not isinstance(seg,dict) or "walking" not in seg:walk_known=False;continue
+                value=seg["walking"]
+                if value==[]:continue
+                meters=_to_float(value.get("distance")) if isinstance(value,dict) else None
+                if meters is None or not math.isfinite(meters) or meters<0:walk_known=False
+                else:walking+=meters
+            if walk_known:result["walking_distance_m"]=round(walking)
+            # A multimodal result may include taxi or a reservation-sensitive train.
+            # Such a result must not be offered as a simple public-transit switch.
+            result["transit_booking_risk"]=any(isinstance(seg,dict) and (bool(seg.get("taxi")) or bool(seg.get("railway"))) for seg in first.get("segments") or [])
             lines=[]
             for segment in first.get("segments") or []:
                 if not isinstance(segment,dict): continue

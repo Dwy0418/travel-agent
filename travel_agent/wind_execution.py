@@ -335,3 +335,34 @@ def skip_apply(reference,token,*,confirm_progress=False):
     try:visit_progress.transfer(original,result)
     except visit_progress.VisitError as exc:result["_visit_warning"]=str(exc)
     return result,new_reference
+
+
+_mode_pending={}
+
+def mode_preview(reference,request):
+    from . import verified_mode
+    if request.get("confirm_progress") is not True:raise revisions.Conflict("请确认尚未进行此段接驳且能从原上一站出发。")
+    original,day_no,index=_prepared(reference,request)
+    proposal=verified_mode.preview(original,day_no,index,request.get("mode"),budget_locked=request.get("budget_locked") is True,confirm_progress=True)
+    token=secrets.token_urlsafe(24);now=time.monotonic()
+    with _guard:
+        for key,(deadline,*_) in list(_mode_pending.items()):
+            if deadline<now:_mode_pending.pop(key,None)
+        while len(_mode_pending)>=40:_mode_pending.pop(next(iter(_mode_pending)))
+        _mode_pending[token]=(now+600,deepcopy(reference),deepcopy(request),proposal)
+    return {"token":token,"summary":deepcopy(proposal["summary"])}
+
+def mode_apply(reference,token,*,confirm_progress=False):
+    from . import verified_mode
+    if confirm_progress is not True:raise revisions.Conflict("请确认尚未进行此段接驳。")
+    with _guard:record=_mode_pending.pop(str(token),None)
+    if not record or record[0]<time.monotonic() or record[1]!=reference:raise revisions.Conflict("接驳预览已失效或原件变化，请重新预览。")
+    _,_,request,proposal=record
+    original,_,_=_prepared(reference,request);result=verified_mode.apply(original,proposal,confirm_progress=True)
+    if journal.release_problems(result):raise revisions.Conflict("切换后仍未通过正式校验，保留原计划。")
+    new_reference=archive(result,parent=reference);result["_local_id"]=new_reference["id"]
+    try:preparation_progress.transfer(original,result)
+    except preparation_progress.ProgressError as exc:result["_prep_warning"]=str(exc)
+    try:visit_progress.transfer(original,result)
+    except visit_progress.VisitError as exc:result["_visit_warning"]=str(exc)
+    return result,new_reference

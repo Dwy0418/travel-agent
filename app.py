@@ -10426,10 +10426,9 @@ def _render_day_edit(day):
                     str(items[i].get("start",""))+"　"+str(items[i]["name"]),key=f"item_{n}")
         from travel_agent import opening_refresh_ui
         opening_refresh_ui.render(result,n,idx)
-        from travel_agent import verified_skip_ui
+        from travel_agent import verified_skip_ui,verified_mode_ui
         verified_skip_ui.render(result,n,idx,_commit_revision)
-        from travel_agent import verified_skip_ui
-        verified_skip_ui.render(result,n,idx,_commit_revision)
+        verified_mode_ui.render(result,n,idx,_commit_revision)
         mins = st.selectbox("推迟多久",[15,30,45,60,90,120],index=1,format_func=lambda x:f"{x} 分钟", key=f"mins_{n}")
         row = st.columns(2)
         from travel_agent import visit_progress

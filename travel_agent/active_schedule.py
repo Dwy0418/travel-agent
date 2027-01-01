@@ -347,6 +347,8 @@ def audit_day(day,c,index=0,total=None):
                 if distance<=0:
                     faults.append("点间步行距离尚未核实")
                 used+=max(0,distance)/1000
+            elif route.get("mode")=="transit" and route.get("walking_distance_m") is not None:
+                used+=max(0,number(route.get("walking_distance_m")))/1000
         if used>walk+1e-6:
             faults.append(f"园内与点间步行合计 {used:.1f} 公里超过 {walk:g} 公里")
     return list(dict.fromkeys(faults))

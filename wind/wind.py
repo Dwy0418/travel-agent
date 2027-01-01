@@ -318,6 +318,12 @@ def handle(op,p):
             if op=='ledger_split':return expenses.split(result,p.get('record_id'),payer=p.get('payer'),participants=p.get('participants'))
             return expenses.delete(result,p.get('record_id'),confirm=p.get('confirm') is True)
         except (expenses.ExpenseError,revisions.Conflict) as exc:return {'error':str(exc)}
+    if op in ('mode_preview','mode_apply'):
+        try:
+            if op=='mode_preview':return wind_execution.mode_preview(p.get('reference'),p.get('request') or {})
+            result,ref=wind_execution.mode_apply(p.get('reference'),p.get('token'),confirm_progress=p.get('confirm_progress') is True)
+            return {'plan':present(result,ref)}
+        except revisions.Conflict as exc:return {'error':str(exc)}
     if op in ('skip_preview','skip_apply'):
         try:
             if op=='skip_preview':return wind_execution.skip_preview(p.get('reference'),p.get('request') or {})
