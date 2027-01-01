@@ -106,6 +106,22 @@ def run():
       assert p.evaluate('attachment')!=old_attachment and launch.call_count==1
       stale=p.request.post(url+'/api/detach',data=json.dumps({'client':owner,'job':key,'attachment':old_attachment}),headers=h).json()
       assert stale['detached'] is False
+      # A separately opened tab offers explicit resume; it must not steal
+      # the still-active tab until the traveler actually chooses that action.
+      previous=p;fresh=resumed.new_page();fresh.on('pageerror',lambda e:errors.append(str(e)));fresh.goto(url+'/');fresh.wait_for_function('live===true')
+      assert not fresh.evaluate('autoReconnect') and not fresh.evaluate('loading')
+      attached=previous.evaluate('attachment')
+      assert w.attachments[key]==attached and launch.call_count==1
+      fresh.locator('[data-a=mine]:visible').first.click();fresh.locator('[data-a=resume]').click()
+      fresh.get_by_text('合成规划进度',exact=False).first.wait_for()
+      assert fresh.locator('#reconnectBadge').is_visible()
+      assert fresh.evaluate('paused.job')==key and launch.call_count==1
+      previous.get_by_text('原任务在另一页面继续',exact=False).first.wait_for()
+      assert fresh.evaluate("read('paused',null).attachment===attachment")
+      stale_cancel=previous.request.post(url+'/api/cancel',data=json.dumps({'client':owner,'job':key,'attachment':attached}),headers=h).json()
+      assert stale_cancel['code']=='JOB_SUPERSEDED'
+      previous.close();p=fresh
+      assert p.evaluate("read('paused',null).attachment===attachment")
       job=w.jobs[key][0];job.results=[deepcopy(r)];job.finished.set()
       p.wait_for_function('plan && plan.edition_id==='+json.dumps(old));assert launch.call_count==1
       # An explicit cancel clears recoverability; a reload does not launch again.
@@ -120,10 +136,13 @@ def run():
        w.detached_clients[owner3]=time.monotonic()-1
        w.last_seen[third]=time.monotonic()-w.ORPHAN_SECONDS-1
       w._sweep_jobs();assert job3.cancelled.is_set()
-      p=resumed.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.goto(url+'/');p.get_by_text('刚才的规划已暂停、失效或不在本机服务中。',exact=False).first.wait_for()
+      p=resumed.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.goto(url+'/');p.wait_for_function('live===true')
+      if not p.evaluate('autoReconnect'):
+       p.locator('[data-a=mine]:visible').first.click();p.locator('[data-a=resume]').click()
+      p.get_by_text('刚才的规划已暂停、失效或不在本机服务中。',exact=False).first.wait_for()
       assert launch.call_count==3 and p.evaluate("paused.status==='已暂停'")
      assert not errors,errors;resumed.close();b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/cancel/expiry, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

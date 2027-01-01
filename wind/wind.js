@@ -49,10 +49,14 @@ function applyRoomDefault(){if(!form.rooms_custom)form.rooms=Math.max(1,Math.cei
 function applyBudgetDefault(){if(!form.budget_custom)form.budget=budgetReference(form.budget_style,form.people,form.days)}
 function needsBrief(){return [form.max_walk_km?'步行≤'+form.max_walk_km+'公里/日':'',form.min_rest_minutes?'午休≥'+form.min_rest_minutes+'分钟':'',form.max_daily_hours?'每日活动≤'+form.max_daily_hours+'小时':'',form.strict_accessibility?'全程无障碍（硬需求）':''].filter(Boolean).join(' · ')}
 applyRoomDefault();applyBudgetDefault();
+let previousAttachment='';try{previousAttachment=sessionStorage.getItem('wind4.pageAttachment')||''}catch{}
 const attachment=crypto.randomUUID?.()||String(Date.now())+'-'+Math.random().toString(36).slice(2);
+try{sessionStorage.setItem('wind4.pageAttachment',attachment)}catch{}
+const autoReconnect=!!(paused?.client&&(paused.status==='可恢复'||(paused.status==='进行中'&&previousAttachment&&paused.attachment===previousAttachment)));
+function ownsTask(token,...expected){const stored=read('paused',null);const key=expected.length?expected[0]:attachment;return !!(stored?.client===token&&stored.attachment===key)}
 let page='home',cover=0,active=0,day=0,plan=null,choices=[],past=null,delay=30,query='',filter='全部',limit=12,job='',pdfJob='',variant=0,client='',turn=0,loading=false,prevIdea=form.idea;
 if(paused?.status==='进行中'){
- paused.status=paused.client?'可恢复':'已暂停';write('paused',paused);
+ paused={...paused,status:paused.client?'可恢复':'已暂停'};
 }
 const cityIndex=n=>cities.findIndex(c=>c.name===String(n).replace(/市$/,'')),idx=()=>cityIndex(plan.city),D=()=>plan.days[day],items=()=>D().items,selected=()=>items()[active];
 function view(name,html){sheet.close();page=name;root.innerHTML=html;window.scrollTo(0,0)}
@@ -826,11 +830,12 @@ async function generate(recover=false){
  if(loading)return;
  if(recover&&(!paused?.client||paused.status!=='可恢复'))return;
  loading=true;const id=++turn;
+ const originalAttachment=recover?paused.attachment:attachment;
+ let acquired=!recover;
  if(recover){Object.assign(form,paused.form);client=paused.client;job=paused.job||''}
- else{client=crypto.randomUUID?.()||String(Date.now());job='';paused={form:copy(form),client,status:'进行中'}}
+ else{client=crypto.randomUUID?.()||String(Date.now());job='';paused={form:copy(form),client,attachment,status:'进行中'};write('paused',paused)}
  const thisClient=client;
- paused.status='进行中';write('paused',paused);
- view('progress',`<section class="wrap saving"><div aria-hidden="true">${stamp(cityIndex(form.city))}</div><div class="kicker">TRAVEL JOURNAL &nbsp; / &nbsp; ${safe(form.city)}</div><h1>正在编排你的 ${form.days} 天</h1><p id="progress" role="status">${recover?'正在接回刚才的任务，不会重新调用模型…':'正在准备旅行条件…'}</p><p class="muted">刷新或短时离开页面可接回同一任务；服务收到离开通知后约 30 秒内有效。明确取消立即停止。</p><details class="wait-quiz"><summary>等车小游戏 · 猜城市</summary><div id="city-quiz"></div></details>${b('cancel','取消规划','plain')}</section>`);
+ view('progress',`<section class="wrap saving"><div aria-hidden="true">${stamp(cityIndex(form.city))}</div><div class="kicker">TRAVEL JOURNAL &nbsp; / &nbsp; ${safe(form.city)}</div><h1>正在编排你的 ${form.days} 天</h1><p id="progress" role="status">${recover?'正在接回刚才的任务，不会重新调用模型…':'正在准备旅行条件…'}</p><p id="reconnectBadge" class="small" hidden>已接回原任务 · 未启动新规划</p><p class="muted">刷新或短时离开页面可接回同一任务；服务收到离开通知后约 30 秒内有效。明确取消立即停止。</p><details class="wait-quiz"><summary>等车小游戏 · 猜城市</summary><div id="city-quiz"></div></details>${b('cancel','取消规划','plain')}</section>`);
  try{
   cityQuiz();
   let response;
@@ -842,19 +847,27 @@ async function generate(recover=false){
    }
    if(!response?.job){const e=Error('还没有可接回的原任务，请稍后尝试恢复；不会自动重新规划。');e.code='NETWORK';throw e}
   }else response=await api('plan',{...form,client:thisClient,attachment});
-  if(id!==turn){if(!recover)await api('cancel',{client:thisClient});return}
-  job=response.job;paused.job=job;write('paused',paused);
+  if(id!==turn){if(!recover)await api('cancel',{client:thisClient,attachment});return}
+  job=response.job;acquired=true;
+  paused={form:copy(form),client:thisClient,attachment,job,status:'进行中'};
+  const shared=read('paused',null);
+  if(!shared?.client||shared.client===thisClient)write('paused',paused);
+  if(recover)$('#reconnectBadge').hidden=false;
   while(id===turn){
    const r=await api('poll',{job,client:thisClient,attachment,background:document.hidden});if(id!==turn)return;
-   if(r.plans){if(document.hidden)document.title="行程已排好 · 随风";compareDiff=false;comparisonContext=r.comparison_context||null;choices=r.plans;pdfJob=job;job='';paused=null;write('paused',null);if(choices.length>1)compare();else{enter(choices[0]);if(form.multi)say(r.variant_report?.message||'这次只有一套完整行程。')}return}
+   if(r.plans){if(document.hidden)document.title="行程已排好 · 随风";compareDiff=false;comparisonContext=r.comparison_context||null;choices=r.plans;pdfJob=job;job='';if(ownsTask(thisClient))write('paused',null);paused=null;if(choices.length>1)compare();else{enter(choices[0]);if(form.multi)say(r.variant_report?.message||'这次只有一套完整行程。')}return}
    $('#progress').textContent=r.progress+(r.outline?.length?'　·　已找到 '+r.outline.join('、'):'')+(form.multi?'　·　已处理 '+r.count+' / '+Number(form.variant_count||3)+' 套':'');
    await new Promise(resolve=>setTimeout(resolve,1400))
   }
  }catch(e){if(id===turn){
+    if(e.code==='JOB_SUPERSEDED'){
+     paused=null;home();modal('原任务在另一页面继续','<p>'+safe(e.message)+'</p>'+b('close','知道了','cta wide'));return
+    }
     const reconnect=e.code==='NETWORK'||e.code==='JOB_DETACHED';
-    paused=reconnect?{form:copy(form),client:thisClient,job,status:'可恢复'}:{form:copy(form),status:'已暂停'};
-    write('paused',paused);home();
-    modal(reconnect?'尝试接回原规划':'这次没排好','<p>'+safe(e.message)+'</p><p>刚才的条件已保留，不会自动发起另一份规划。</p>'+(reconnect?b('resume','接回原任务','cta wide')+b('discardPaused','停止并清除恢复记录','plain wide'):b('confirm','重新确认','cta wide'))+b('explore','先看看目的地','wide plain'))
+    const own=ownsTask(thisClient),sameOld=!acquired&&ownsTask(thisClient,originalAttachment);
+    paused=reconnect?{form:copy(form),client:thisClient,attachment:acquired?attachment:originalAttachment,job,status:'可恢复'}:{form:copy(form),status:'已暂停'};
+    if(own||sameOld&&e.code==='JOB_EXPIRED')write('paused',paused);home();
+    modal(reconnect?'尝试接回原规划':e.code==='JOB_EXPIRED'?'原规划已暂停':'这次没排好','<p>'+safe(e.message)+'</p><p>刚才的条件已保留，不会自动发起另一份规划。</p>'+(reconnect?b('resume','接回原任务','cta wide')+b('discardPaused','停止并清除恢复记录','plain wide'):b('confirm','重新确认','cta wide'))+b('explore','先看看目的地','wide plain'))
  }}
  finally{if(id===turn)loading=false}
 }
@@ -881,9 +894,9 @@ async function act(token){
  case 'compare':compare();break;
  case 'diff':compareDiff=!compareDiff;compare();break;
  case 'pick':enter(choices[n]);break;
- case 'cancel':{const stopped=client;turn++;loading=false;job='';paused={form:copy(form),status:'已暂停'};write('paused',paused);home();if(stopped)await api('cancel',{client:stopped});break}
+ case 'cancel':{const stopped=client,own=ownsTask(stopped);turn++;loading=false;job='';paused={form:copy(form),status:'已暂停'};if(own)write('paused',paused);home();if(stopped)await api('cancel',{client:stopped,attachment});break}
  case 'resume':if(!paused)break;if(paused.status==='可恢复'&&paused.client&&live){await generate(true);break}Object.assign(form,paused.form);home();confirmPlan();break;
- case 'discardPaused':{const stopped=paused?.client;if(stopped&&live)await api('cancel',{client:stopped});paused=null;write('paused',null);mine();break}
+ case 'discardPaused':{const stopped=paused?.client;if(stopped&&live)await api('cancel',{client:stopped,attachment});if(stopped?ownsTask(stopped):!read('paused',null)?.client)write('paused',null);paused=null;mine();break}
  case 'mine':mine();break;
  case 'localOpen':await openLocalSaved(n);break;
  case 'localRemove':removeLocalSaved(n);break;
@@ -930,12 +943,12 @@ async function act(token){
 document.addEventListener('click',e=>{let btn=e.target.closest('[data-a]');if(btn)act(btn.dataset.a).catch(error=>modal('暂时无法完成','<p>'+safe(error.message)+'</p>'+b('close','知道了','cta')))});
 sheet.addEventListener('click',e=>{if(e.target===sheet){let r=sheet.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)sheet.close()}});
 window.addEventListener('pagehide',()=>{
- if(!loading||!paused)return;
+ if(!loading||!paused||!ownsTask(client))return;
  paused.status='可恢复';paused.job=job;write('paused',paused);
  if(live&&client)navigator.sendBeacon('/api/detach',new Blob([JSON.stringify({client,job,attachment})],{type:'application/json'}));
 });
 window.addEventListener('pageshow',event=>{
- if(event.persisted&&live&&paused?.status==='可恢复'&&paused.client){turn++;loading=false;void generate(true)}
+ if(event.persisted&&live&&paused?.status==='可恢复'&&paused.client&&ownsTask(paused.client,paused.attachment)){turn++;loading=false;void generate(true)}
 });
 async function bootRuntime(){
  if(localCandidate){
@@ -947,6 +960,6 @@ async function bootRuntime(){
   if(!live&&!paused?.form?.city&&!form.city)form.city='珠海';
  }
  home();
- if(live&&paused?.status==='可恢复'&&paused.client)void generate(true);
+ if(live&&autoReconnect&&paused?.status==='可恢复'&&paused.client)void generate(true);
 }
 bootRuntime();

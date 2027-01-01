@@ -262,6 +262,10 @@ def _sweep_jobs(now=None):
                 _remove_job(key,cancel=True)
 
 
+def _superseded_job():
+    return {'error':'同一规划任务已经由另一个页面接回。此页不会重复启动或停止它。','code':'JOB_SUPERSEDED'}
+
+
 def _expired_job():
     return {'error':'刚才的规划已暂停、失效或不在本机服务中。原旅行条件保留；重新开始需要再次确认。','code':'JOB_EXPIRED'}
 
@@ -409,8 +413,10 @@ def handle(op,p):
         if op=='cancel':
             with lock:
                 client=str(p.get('client') or '')[:100]
-                if client:cancelled_clients[client]=time.monotonic()+120
                 key=owners.get(client) if client else p.get('job')
+                if key in jobs and attachments.get(key) and attachments[key]!=str(p.get('attachment') or '')[:100]:
+                    return _superseded_job()
+                if client:cancelled_clients[client]=time.monotonic()+120
                 if key and key in jobs:_remove_job(key,cancel=True)
                 if client:
                     owners.pop(client,None);detached_clients.pop(client,None)
@@ -422,7 +428,7 @@ def handle(op,p):
             job,_=jobs[key]
             client=str(p.get('client') or '')[:100]
             if any(owned==key for owned in owners.values()) and owners.get(client)!=key:return _expired_job()
-            if attachments.get(key) and attachments[key]!=str(p.get('attachment') or '')[:100]:return _expired_job()
+            if attachments.get(key) and attachments[key]!=str(p.get('attachment') or '')[:100]:return _superseded_job()
             if any(owned==key and owner in detached_clients for owner,owned in owners.items()):
                 return {'error':'页面已离开，需先恢复原任务。','code':'JOB_DETACHED'}
             last_seen[key]=now + (600 if p.get('background') is True else 0)
@@ -456,13 +462,18 @@ def stop_orphaned_jobs():
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*_):pass
     def send_data(self,content,mime):
-        self.send_response(200)
-        self.send_header('Content-Type',mime+'; charset=utf-8')
-        self.send_header('Cache-Control','no-store')
-        self.send_header('X-Frame-Options','DENY')
-        self.send_header('Content-Length',str(len(content)))
-        self.end_headers()
-        self.wfile.write(content)
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type',mime+'; charset=utf-8')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Frame-Options','DENY')
+            self.send_header('Content-Length',str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+        except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError):
+            # Reload/closing can abort an in-flight heartbeat after its state
+            # update; the exact task remains governed by its reconnect lease.
+            return
     def send_problem(self,code,message):
         # HTTP status lines are ASCII/Latin-1. Localized explanation belongs in
         # UTF-8 JSON, never the reason phrase (otherwise the client disconnects).
