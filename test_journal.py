@@ -68,7 +68,10 @@ class PublicationTest(unittest.TestCase):
             self.assertTrue(pdf_export.build_itinerary_pdf(r,strict=True).startswith(b"%PDF"))
             html=now.carry_on_html(r,strict=True)
             self.assertEqual(html.count("data:image/jpeg;base64,"),2)
-            self.assertNotIn("https://example.test",html)
+            # The embedded bytes are offline. Source/credit links are
+            # deliberate user-clicked anchors, never external image requests.
+            self.assertNotIn('src="https://example.test',html)
+            self.assertIn('href="https://example.test/',html)
 
     def test_formal_portable_embeds_explicit_license_only_and_preserves_source(self):
         from copy import deepcopy
