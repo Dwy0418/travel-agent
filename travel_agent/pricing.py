@@ -257,6 +257,7 @@ def apply(itinerary, constraints, candidates, cache=None):
 
     for item, key, qty in pending:
         (value, label), links = cache[key]
+        item.pop("reference_budget_cap",None)
         poi=next((p for _,p in candidates if p.get("name")==item.get("name") and p.get("lng")==item.get("lng") and p.get("lat")==item.get("lat")), {})
         if key[1]=="hotel" and poi.get("hotel_quality_note"):
             item["hotel_quality_note"]=poi["hotel_quality_note"]

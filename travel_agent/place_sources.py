@@ -6,6 +6,7 @@ Price is public reference pricing, not remaining tickets or a booking quote.
 from pathlib import Path
 from datetime import date
 import base64
+from . import northwest_evidence
 
 ASSETS=Path(__file__).parent/"assets"/"place_sources"
 RECORDS=(
@@ -84,6 +85,8 @@ RECORDS=(
     dict(names=("新疆美术馆",),regions=("乌鲁木齐",),source="新疆美术馆官网：免费入馆",
          price_url="https://www.xinjiangartmuseum.cn/",price=0,valid_from="2026-12-31",valid_to="2027-01-31",booking=True)
 )
+RECORDS=(*RECORDS,*northwest_evidence.RECORDS)
+
 def match(item,city=""):
     if not item or item.get("lng") is None or item.get("lat") is None: return None
     name=str(item.get("name") or "").strip()
@@ -94,7 +97,8 @@ def match(item,city=""):
 def price(item,city,when):
     r=match(item,city)
     if not r or "price" not in r or not when: return None
-    t=str(when)
+    try:t=date.fromisoformat(str(when)).isoformat()
+    except ValueError:return None
     if not r["valid_from"]<=t<=r["valid_to"]:
         # Last-published seasonal tariff can be used only as an explicitly labelled reference,
         # never as a dated offer or future verified opening schedule.
@@ -117,10 +121,12 @@ def image(item,city):
 
 def search_names(cities, when):
     """Find source-backed candidate names to look up on the selected map, not a preset itinerary."""
+    try:when=date.fromisoformat(str(when)).isoformat()
+    except ValueError:return []
     result=[]
     for city in dict.fromkeys(cities):
         for r in RECORDS:
-            if "price" in r and any(k in city for k in r["regions"]) and r["valid_from"]<=str(when)<=r["valid_to"]:
+            if "price" in r and any(k in city for k in r["regions"]) and (r["valid_from"]<=str(when)<=r["valid_to"] or (r.get("reference_season") and str(when)>r["valid_to"] and int(str(when)[5:7]) in r["reference_season"])):
                 result.append((city,r["names"][0]))
     return result
 

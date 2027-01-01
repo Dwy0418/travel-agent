@@ -2,6 +2,7 @@
 Planning caps are spending allowances, never presented as live hotel quotes.
 """
 import re
+from . import northwest_evidence
 
 HOTELS=(
     dict(city="乌鲁木齐市",name="全季酒店(乌鲁木齐天山国际机场阳光恒昌店)",query="全季酒店 阳光恒昌",tokens=("北京北路","3999"),address="乌鲁木齐市新市区北京北路3999号阳光恒昌H座1楼",year=2025,clean=4.9,cap=400,note="免费停车、接送机",url="https://mm.ctrip.com/html5/hotel/hoteldetail/130638813.html"),
@@ -15,6 +16,8 @@ HOTELS=(
     dict(city="奎屯市",name="奎屯美居酒店(友好时尚购物中心店)",query="美居酒店",aliases=("美居酒店(友好时尚购物中心奎屯站店)",),tokens=("团结东街","12"),address="奎屯市团结东街12号",year=2025,clean=4.8,cap=400,note="免费停车、充电桩、健身室",url="https://m.ctrip.com/html5/hotel/hoteldetail/131831632.html"),
 )
 
+HOTELS=(*HOTELS,*northwest_evidence.HOTELS)
+
 def norm(s):
     return re.sub(r"[^\w\u4e00-\u9fff]","",str(s or "")).lower()
 
@@ -24,12 +27,26 @@ def match(p):
     for h in HOTELS:
         n=norm(h["name"])
         # Strong exact branch name plus address evidence; tolerate OTA suffixes in the map name.
-        if (name==n or name in [norm(a) for a in h.get("aliases",())] or (len(name)>=5 and (name in n or n in name))) and all(t in address for t in h["tokens"]):
+        names=[n,*[norm(a) for a in h.get("aliases",())]]
+        # Do not mistake a paired charging station, car park, or restaurant
+        # for the verified accommodation merely because its name contains the hotel.
+        name_equal=name in names
+        if not name_equal and any(t in name for t in ("充电站","停车场","会议厅","餐厅","公交站","停车点")):continue
+        ptype=str(p.get("type") or "").lower()
+        if ptype and not any(t in ptype for t in ("住宿","酒店","宾馆","民宿","旅馆","hotel","hostel","accommodation","guesthouse")):continue
+        region=str(p.get("query_city") or "").strip()
+        if region and re.sub(r"[市县]$","",region)!=re.sub(r"[市县]$","",h["city"]):continue
+        primary=all(t in address for t in h["tokens"])
+        # A verified alternate street spelling/number needs both the exact venue
+        # name and public business telephone; it is not a relaxed fuzzy match.
+        phones={re.sub(r"\D","",tel) for tel in re.split(r"[;；,，/]",str(p.get("tel") or ""))}
+        alternate=bool(name_equal and h.get("identity_phone") in phones and any(all(t in address for t in group) for group in h.get("alternate_tokens",())))
+        if (name_equal or (len(name)>=5 and (name in n or n in name))) and (primary or alternate):
             return h
     return None
 
 def label(h):
-    return f"{h['year']}年开业；"+(f"携程卫生{h['clean']:.1f}/5；" if h.get("clean") else "")+h["note"]+"（2026公开住客评价，非现场承诺）"
+    return f"{h['year']}年开业；"+(f"携程卫生{h['clean']:.1f}/5；" if h.get("clean") else "")+h["note"]+f"（{h.get('source_checked_at') or '2026'}公开住客评价，非现场承诺）"
 
 def requested(cities):
     return [h for h in HOTELS if h["city"] in cities]
@@ -112,6 +129,8 @@ def scenic_route(prev,cur,lookup,route):
 # Exact public OTA property gallery images inspected for correct property, not generic scene art.
 HOTEL_PHOTOS={'全季酒店(乌鲁木齐天山国际机场阳光恒昌店)': {'remote_image': 'https://dimg04.c-ctrip.com/images/1mc2412000mgzh65pE6EB.jpg', 'photo_url': 'https://mm.ctrip.com/html5/hotel/hoteldetail/130638813.html', 'credit': '携程对应门店公开相册（房型/季节参考）'}, '布尔津问津别苑': {'remote_image': 'https://dimg04.c-ctrip.com/images/1mc4t12000rdg4pta9499.jpg', 'photo_url': 'https://m.ctrip.com/html5/hotel/hoteldetail/131706862.html', 'credit': '携程对应门店公开相册（房型/季节参考）'}, '崇野集·屿桐|观景民宿(喀纳斯景区店)': {'remote_image': 'https://dimg04.c-ctrip.com/images/1mc3f12000u6qdqcl8434.jpg', 'photo_url': 'https://m.ctrip.com/html5/hotel/hoteldetail/131830077.html', 'credit': '携程对应门店公开相册（房型/季节参考）'}, '禾木吉克普林滑雪度假区亚朵见野酒店': {'remote_image': 'https://dimg04.c-ctrip.com/images/1mc6m12000tc3oca09A90.jpg', 'photo_url': 'https://m.ctrip.com/html5/hotel/hoteldetail/133409834.html', 'credit': '携程对应门店公开相册（房型/季节参考）'}, '兰欧·尚品酒店(克拉玛依乌尔禾世界魔鬼城店)': {'remote_image': 'https://dimg04.c-ctrip.com/images/1mc3x12000m5a67byA7BA.jpg', 'photo_url': 'https://m.ctrip.com/html5/hotel/hoteldetail/130272437.html', 'credit': '携程对应门店公开相册（房型/季节参考）'}, '赛湖天泉酒店(赛里木湖景区店)': {'remote_image': 'https://dimg04.c-ctrip.com/images/0201n12000oiwu01wDE3B.jpg', 'photo_url': 'https://m.ctrip.com/html5/hotel/hoteldetail/132011144.html', 'credit': '携程对应门店公开相册（房型/季节参考）'}, '奎屯美居酒店(友好时尚购物中心店)': {'remote_image': 'https://dimg04.c-ctrip.com/images/1mc5h12000o8e2cze214D.jpg', 'photo_url': 'https://m.ctrip.com/html5/hotel/hoteldetail/131831632.html', 'credit': '携程对应门店公开相册（房型/季节参考）'}, '鹏游山居·山野秘境·民宿(禾木店)': {'remote_image': 'https://dimg04.c-ctrip.com/images/1mc5112000nxffjed600B_Z_1280_1280_R50_Q90_Mht8_3.jpg', 'photo_url': 'https://m.ctrip.com/html5/hotel/hoteldetail/131569612.html', 'credit': '携程对应门店公开相册（房型/季节参考）'}}
 
+HOTEL_PHOTOS.update(northwest_evidence.HOTEL_PHOTOS)
+
 def compile_route_days(engine,plan,c):
     """Compile a user-specified ordered road-trip spine from actual mapped venues.
     The model supplies free-text preferences and venue suggestions; the compiler enforces
@@ -178,7 +197,7 @@ def compile_route_days(engine,plan,c):
                 if fact and fact.get("hours"):item["open_time"]=fact["hours"]
                 items.append(item)
             elif kind=="food":
-                p=meal(attr if anchor=="sight" else stay,maxkm=35)
+                p=meal(attr if anchor=="sight" else stay,maxkm=float(spec.get("meal_radius_km") or 35))
                 if p:items.append(as_item(p,"food",a,b,note))
                 else:items.append(dict(type="rest",name="沿途简餐与补给",start=a,end=b,cost=80,cost_basis="estimated",budget_item="food",transport="walking",note="不绑定虚构餐厅；在有正规停车条件的服务区或到达地选餐，两人预算预留"))
             elif kind=="meal_allowance":

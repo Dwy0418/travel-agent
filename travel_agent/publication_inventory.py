@@ -27,7 +27,13 @@ def dated_hotels(pool,rates,when):
 
 
 def quote_label(p,rates):
-    return " / ".join(f"{day[5:]} ¥{price:g}" for day,price in sorted(rates.get(key(p),{}).items()))
+    def label(day,price):
+        far=(date.fromisoformat(day)-date.today()).days>120
+        # The numerical calendar stores total allowances too; never call an
+        # eligible far-date cap a confirmed quote, even when a live rate exists.
+        basis="参考预算/非库存 " if far and p.get("reference_hotel_cap") else ""
+        return f"{day[5:]} {basis}¥{price:g}"
+    return " / ".join(label(day,price) for day,price in sorted(rates.get(key(p),{}).items()))
 
 
 def localize_hotels(engine,c):

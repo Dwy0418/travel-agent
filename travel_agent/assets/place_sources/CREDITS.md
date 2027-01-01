@@ -19,3 +19,10 @@ Northern Xinjiang licensed reference photographs (resized, uncropped):
 - sayram.jpg: CatOnMars / CC BY 4.0, https://commons.wikimedia.org/wiki/File:DJI_-_Lake_Sayram_-_Lakeshore_Drone_View.jpg
 - cover_sayram.jpg: CatOnMars / CC BY 4.0, https://commons.wikimedia.org/wiki/File:DJI_-_Lake_Sayram_-_Lake_%26_Island_Drone_View.jpg
 Licenses: https://creativecommons.org/licenses/by/4.0/ ; https://creativecommons.org/licenses/by-sa/3.0/ ; https://creativecommons.org/publicdomain/zero/1.0/
+# Northwest Xinjiang evidence added 2027-01-01
+- nalati.jpg: Yoshi Canopus, 2024-06-19, CC0 1.0, https://commons.wikimedia.org/wiki/File:Nalati_Grassland_4,_Xinjiang,_China.jpg, scaled from 2016 × 1512 to 2000 × 1500.
+- koktokay.jpg: Yanxutong1215, 2021-06-24, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:可可托海景区额尔齐斯大峡谷.jpg, Wikimedia 1280 × 871 thumbnail, only resize/JPEG re-encode.
+- yining-sixstar.jpg: HaziiDozen, 2025-10-10, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:六星街清真寺.jpg, Wikimedia 1280 × 853, mosque exterior in district; no visitor access assumed.
+- yining-han-princess.jpg: HaziiDozen, 2025-10-10, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:汉家公主纪念馆.jpg, Wikimedia 1280 × 960; exterior.
+- license text: https://creativecommons.org/licenses/by-sa/4.0/ and https://creativecommons.org/publicdomain/zero/1.0/
+- Hotel photo URL references only (no copied commercial photos in source). Room/availability are not represented as confirmed. Refer to OTA property gallery, checked 2027-01-01.

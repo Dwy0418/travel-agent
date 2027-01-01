@@ -464,7 +464,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         ),
         "complete_meals": bool(raw.get("confirmed") or raw.get("complete_meals")),
         "request": request,
-        "visit_targets": destinations.extract("" if local_self_drive and selected["must_do"] else request, selected["must_do"], city),
+        "visit_targets": destinations.extract(request, selected["must_do"], city, explicit_only=bool(local_self_drive and selected["must_do"])),
         # 约束提取的落地口径：validator 与提示词共用，避免各说各话。
         "elder": elder,
         "child": child,
@@ -1195,8 +1195,9 @@ class TravelAgent:
                 pool = pools[kind]
                 if kind in ("food","hotel") and self.publication and day.get("_publication_region") and not itinerary.get("_roadtrip_compiled"):
                     region=day.get("_publication_stay_region") if kind=="hotel" else day.get("_publication_region")
-                    same=[p for p in pool if str(p.get("query_city") or c["city"]).removesuffix("市")==region]
-                    if same:pool=same
+                    same=[p for p in pool if _same_city_name(p.get("query_city") or c["city"], region)]
+                    if same or (region and kind=="hotel" and c.get("local_self_drive") and not validator.required_place(item,c)):
+                        pool=same
                 if kind=="hotel" and self.publication and not c.get("hotel_requirements") and not validator.required_place(item,c):
                     from . import publication_inventory
                     rates=self.state.get("publication_hotel_rates") or {}
@@ -1230,6 +1231,16 @@ class TravelAgent:
                         if not match or not local_to_anchor(match):
                             match = None
                     elif self.publication and pool:
+                        if kind=="hotel" and c.get("local_self_drive"):
+                            # An arbitrary distant hotel is not local accommodation.
+                            pool=[p for p in pool if anchor.get("query_city") and
+                                  _same_city_name(p.get("query_city"),anchor["query_city"])]
+                            if not pool:
+                                for key in ("lng","lat","address","query_city"):
+                                    item.pop(key,None)
+                                issues.append(f"第{index+1}晚缺少{anchor.get('query_city') or anchor.get('name')}附近住宿，不能用异地门店替代")
+                                continue
+                            if match not in pool:match=None
                         def dist(p): return tools.haversine_m(anchor["lng"],anchor["lat"],p["lng"],p["lat"])
                         threshold=min(map(dist,pool))+5000
                         pool=[p for p in pool if dist(p)<=threshold]
@@ -1272,6 +1283,9 @@ class TravelAgent:
                     if not candidates and kind == "food":
                         candidates = [p for p in pool if serving(p)]
                     if not candidates:
+                        if kind=="hotel" and self.publication and c.get("local_self_drive"):
+                            for key in ("lng","lat","address","query_city"):
+                                item.pop(key,None)
                         issues.append(f"第{index + 1}天缺少可核实的{'酒店' if kind == 'hotel' else '餐厅' if kind == 'food' else '景点'}")
                         continue
                     neighbors = [it for it in items if it.get("type") == "attraction" and
@@ -1419,9 +1433,21 @@ class TravelAgent:
             for it in day.get("items") or []:
                 if it.get("type") not in ("food","hotel","attraction") or it.get("locked") or it.get("reserved"): continue
                 match=next(((k,p) for k,p in candidates if p.get("name")==it.get("name")),None)
+                if match is None:
+                    # Only a unique actual POI with matching geographic prefix.
+                    name=str(it.get("name") or "")
+                    if "·" in name:
+                        region, exact=name.split("·",1)
+                        qualified={(p.get("name"),p.get("lng"),p.get("lat")):(k,p)
+                                   for k,p in candidates
+                                   if p.get("name")==exact.strip()
+                                   and p.get("query_city")
+                                   and _same_city_name(p["query_city"],region.strip())}
+                        if len(qualified)==1:
+                            match=next(iter(qualified.values()))
                 if match:
                     k,p=match
-                    it.update(type=category(k,p),lng=p["lng"],lat=p["lat"],query_city=p.get("query_city") or c["city"])
+                    it.update(name=p["name"],type=category(k,p),lng=p["lng"],lat=p["lat"],query_city=p.get("query_city") or c["city"])
     @staticmethod
     def _publication_repair_draft(plan):
         """Keep the verified draft in repair context without images or provider payloads."""

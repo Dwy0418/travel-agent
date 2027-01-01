@@ -146,7 +146,7 @@ def is_indoor(item: dict[str, Any]) -> bool:
 
 def required_place(item: dict[str, Any], constraints: dict[str, Any]) -> bool:
     name = str(item.get("name") or "").strip()
-    return bool(item.get("reserved") or item.get("locked") or (name and name in str(constraints.get("must_do") or ""))
+    return bool(item.get("reserved") or item.get("locked") or (name and name in destinations.affirmative_text(constraints.get("must_do") or ""))
                 or (item.get("type") == "attraction" and (item.get("_required_city_representative") or any(destinations.matches(t, item) for t in constraints.get("visit_targets") or [] if not constraints.get("_publication") or t.get("kind")=="sight"))))
 
 
