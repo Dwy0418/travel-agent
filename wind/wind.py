@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -212,6 +212,7 @@ def payload(p):
     if d['rooms']>d['people']:raise ValueError
     if d.get('strict_accessibility') or '无障碍' in d.get('hard',[]):
         raise FormIssue(accessibility_evidence.blocker(d))
+    if (food_block:=food_safety.blocker({**d,'request':text})):raise FormIssue(food_block)
     if p.get('companion'):d['companions']=[str(p['companion'])[:20]]
     d.update(confirmed=True,request=text,budget_custom=p.get('budget_custom') is True,per_person=None)
     return d
@@ -270,6 +271,7 @@ def _expired_job():
     return {'error':'刚才的规划已暂停、失效或不在本机服务中。原旅行条件保留；重新开始需要再次确认。','code':'JOB_EXPIRED'}
 
 def handle(op,p):
+    if op=='food_safety':return {'report':food_safety.report({'dietary':p.get('dietary'),'idea':p.get('idea')})}
     if op=='accessibility':
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
         context['request']=str(p.get('idea') or '')[:500]

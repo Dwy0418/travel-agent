@@ -2545,6 +2545,8 @@ class TravelAgent:
             # Stop early rather than let the model assert unsupported accessibility or spend retry tokens.
             from . import accessibility_evidence
             raise AgentError(accessibility_evidence.blocker(c))
+        from . import food_safety
+        if (food_block:=food_safety.blocker(c)):raise AgentError(food_block)
         c["_publication"]=self.publication
         self.state = {
             "user_constraints": c,

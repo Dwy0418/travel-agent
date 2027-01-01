@@ -210,7 +210,9 @@ def infer(text: str) -> dict[str, str]:
     elif any(w in t for w in ("特种兵", "多玩几个", "多逛几处")):
         got["pace"] = "多玩几处"
 
-    diet = [word for word in ("素食", "清真", "不吃辣", "无麸质", "海鲜过敏", "花生过敏") if word in t]
+    from . import food_safety
+    diet = [word for word in ("素食", "清真", "不吃辣", "无麸质") if word in t]
+    diet.extend(food_safety.identify(t))
     if diet:
         got["dietary"] = "、".join(diet)
     return got

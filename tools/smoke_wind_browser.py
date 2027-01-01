@@ -141,8 +141,20 @@ def run():
        p.locator('[data-a=mine]:visible').first.click();p.locator('[data-a=resume]').click()
       p.get_by_text('刚才的规划已暂停、失效或不在本机服务中。',exact=False).first.wait_for()
       assert launch.call_count==3 and p.evaluate("paused.status==='已暂停'")
-     assert not errors,errors;resumed.close();b.close()
+     assert not errors,errors;resumed.close()
+     # Real form guard and source guide; no model job for explicit food allergy.
+     dietary=context({'width':390,'height':844});p=dietary.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.goto(url+'/');p.wait_for_function('live===true')
+     with patch.object(w.base,'_PlanJob') as no_job:
+      p.evaluate("Object.assign(form,{idea:'梅州两天，海鲜过敏',dietary:'海鲜过敏',city:'梅州',origin:'梅州',local_only:true,transport_mode:'auto',start_date:tomorrow(),days:2,people:2,rooms:1,budget:3000,multi:false});confirmPlan()")
+      p.locator('[data-a=foodSafetyGuide]').click();p.get_by_text('饮食安全 · 逐店核对',exact=True).wait_for()
+      p.get_by_text('官方资料',exact=True).click()
+      assert p.locator('a[href*="scjgj.xinjiang.gov.cn"]').count()==1
+      assert p.get_by_text('不能确认时不要将该处当成已落实的餐食',exact=False).count() or p.get_by_text('不能确认时不要将该处当作已落实的餐食',exact=False).count()
+      p.locator('[data-a=backConfirm]').click();p.locator('#confirm button.cta.wide').click()
+      p.get_by_text('暂不发布正式餐厅行程',exact=False).first.wait_for()
+      no_job.assert_not_called()
+     assert not errors,errors;dietary.close();b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, explicit allergy preflight, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

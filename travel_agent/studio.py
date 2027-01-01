@@ -563,6 +563,20 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             st.button("保存以上限制为我的常用值",key="save_common_needs",on_click=save_common_needs,width="stretch",
                       help="只在明确点击后保存四项操作性限制到本机；不保存个人身份或病史，不变更原消费偏好。")
             st.text_input("忌口或饮食要求", key="f_dietary", placeholder="例如：素食、不吃辣、花生过敏", max_chars=80)
+            from . import food_safety
+            food_context={"dietary":s.get("f_dietary"),"request":s.get("f_idea")}
+            food_report=food_safety.report(food_context)
+            if food_report["required"]:
+                with st.container(key="food_safety_guide"):
+                    st.markdown("#### 饮食安全 · 逐店核对表")
+                    st.warning(food_report["reason"])
+                    st.caption(food_report["scope"]+" · 资料查阅 "+food_report["checked_at"])
+                    for row in food_report["rows"]:
+                        st.markdown("**"+row["title"]+"**")
+                        st.write(row["ask"])
+                    for source in food_report["sources"]:
+                        st.markdown(f"[{source['title']}]({source['url']})")
+
             st.text_input("一定要安排", key="f_must_do", placeholder="例如：看日落、吃客家菜、住在老城区", max_chars=120)
             access_context["must_do"]=s.get("f_must_do","")
             if s.get("f_strict_accessibility") or "无障碍" in (from_text.get("hard") or []):
@@ -653,6 +667,8 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             elif s.get("f_strict_accessibility") or "无障碍" in (from_text.get("hard") or []):
                 from . import accessibility_evidence
                 s["_form_hint"] = accessibility_evidence.blocker(access_context)
+            elif (food_block:=food_safety.blocker({"dietary":s.get("f_dietary"),"request":s.get("f_idea")})):
+                s["_form_hint"]=food_block
             elif not missing:
                 s["_run_now"] = True
                 st.rerun()

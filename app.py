@@ -9610,6 +9610,9 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         from travel_agent import accessibility_evidence
         st.session_state["_form_hint"] = accessibility_evidence.blocker(payload)
         return False
+    from travel_agent import food_safety
+    if (food_block:=food_safety.blocker(payload)):
+        st.session_state["_form_hint"]=food_block;return False
     if not payload.get("edit_day"):
         st.session_state.pop("_comparison_archive",None)
         st.session_state.pop("_variant_report",None)

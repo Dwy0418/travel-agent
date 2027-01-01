@@ -134,7 +134,7 @@ function confirmPlan(){
  ${form.destination_note?'<p class="hint small">'+safe(form.destination_note)+'</p>':''}
  <datalist id="cities">${[...new Set([...cities.map(x=>x.name),...routes.map(r=>r.city)])].map(x=>'<option value="'+safe(x)+'"></option>').join('')}</datalist>
  <div class="between">${b('moreprefs',icon('sliders')+' '+safe([form.companion,form.pace,form.budget_style].filter(Boolean).join(' · ')||'住宿、饮食和其他偏好'),'inline linkbtn')}<small id="per"></small></div>
- <div class="matrix-review"><b>本次需求</b><span>${safe([needsBrief()||'未设置活动硬限制（可选）',form.hotel_requirements?'住宿：'+form.hotel_requirements:''].filter(Boolean).join(' · '))}</span>${form.strict_accessibility?b('accessGuide','查看官方无障碍核对表 ↗','red linkbtn'):''}</div>
+ <div class="matrix-review"><b>本次需求</b><span>${safe([needsBrief()||'未设置活动硬限制（可选）',form.hotel_requirements?'住宿：'+form.hotel_requirements:''].filter(Boolean).join(' · '))}</span>${form.strict_accessibility?b('accessGuide','查看官方无障碍核对表 ↗','red linkbtn'):''}${/过敏|乳糜泻|医学无麸质/.test([form.dietary,form.idea].filter(Boolean).join(' '))?b('foodSafetyGuide','查看饮食安全核对表 ↗','red linkbtn'):''}</div>
  <label class="check"><input type="checkbox" name="multi" ${form.multi?'checked':''}>${live?'生成多套正式方案对比':'比较三套样册'} ${live?'<small>会增加模型和地图调用</small>':''}</label>
  ${live?'<label class="field" id="variantCountField">候选方案数量<select name="variant_count">'+[2,3,4].map(n=>'<option value="'+n+'" '+(Number(form.variant_count||3)===n?'selected':'')+'>'+n+' 套</option>').join('')+'</select><small>只运行所选次数；不合格或重复候选不凑数，不自动追加调用。</small></label>':''}
  ${live?'':'<p class="hint small">离线样册提供珠海、巴黎和京都的示范路线。可改日期、天数、人数和预算，实际按偏好选店和查价需打开本机规划版。</p>'}
@@ -878,6 +878,11 @@ async function act(token){
  case 'home':home();break;
  case 'prefs':prefsPanel();break;
  case 'moreprefs':if(!$('#confirm').reportValidity())break;readFields();prefsPanel(true);break;
+ case 'foodSafetyGuide':{
+  if($('#confirm'))readFields();
+  const r=(await api('food_safety',{dietary:form.dietary,idea:form.idea})).report;
+  modal('饮食安全 · 逐店核对',`<p class="hint">${safe(r.scope)} · 资料查阅 ${safe(r.checked_at)}</p><p>${safe(r.reason)}</p>${r.rows.map(x=>'<section class="access-note"><h3>'+safe(x.title)+'</h3><p>'+safe(x.ask)+'</p></section>').join('')}<details><summary>官方资料</summary>${r.sources.map(x=>'<p>'+external(x.url,safe(x.title))+' · '+safe(x.detail)+'</p>').join('')}</details>${b('backConfirm','返回确认本次条件','cta wide')}`);break
+ }
  case 'accessGuide':{if($('#confirm'))readFields();const r=(await api('accessibility',form)).report;modal('无障碍出行 · 官方核对',`<p class="hint">${safe(r.scope||'官方资料核对')} · 不是整段路线可达承诺。资料查阅 ${safe(r.checked_at||'')}，实际出行需逐项确认；无需在随风提交病历或证件。</p>${(r.rows||[]).map(row=>'<section class="access-note"><h3>'+safe(row.chain)+' · '+safe(row.name)+'</h3><small>'+safe(row.status)+'</small>'+row.known.map(t=>'<p>'+safe(t)+'</p>').join('')+row.ask.map(t=>'<p><b>向现场确认：</b>'+safe(t)+'</p>').join('')+row.sources.map(q=>external(q.url,q.title)).join(' · ')+'</section>').join('')}${b('backConfirm','返回确认本次条件','cta wide')}`);break}
  case 'backConfirm':confirmPlan();break;
  case 'voice':voice();break;
