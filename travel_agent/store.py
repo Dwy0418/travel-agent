@@ -261,12 +261,16 @@ def add_trip(trip: dict) -> tuple[bool, str]:
 
 PREF_FIELDS = ("enabled", "walk", "food", "budget", "people", "days", "companion",
                "budget_style", "hotel_style", "food_style", "transport_priority", "pace",
-               "must_do", "hotel_requirements")
+               "must_do", "hotel_requirements", "needs_enabled", "max_walk_km",
+               "min_rest_minutes", "max_daily_hours", "strict_accessibility")
 
 
 def prefs() -> dict:
+    from . import profile
     data = _read("prefs.json")
     return {
+        "needs_enabled": data.get("needs_enabled") is True,
+        **profile.normalize_needs(data),
         "enabled": bool(data.get("enabled")),
         "walk": bool(data.get("walk")),
         "food": str(data.get("food") or ""),
@@ -285,13 +289,23 @@ def prefs() -> dict:
 
 
 def save_prefs(values: dict) -> tuple[bool, str]:
+    from . import profile
     body = {"version": VERSION, **prefs(), **{k: v for k, v in (values or {}).items() if k in PREF_FIELDS}}
+    body.update(profile.normalize_needs(body))
+    body["needs_enabled"]=body.get("needs_enabled") is True
     return _write("prefs.json", body)
+
+
+def clear_needs() -> tuple[bool, str]:
+    """Forget operational constraints only; do not change the separate style profile."""
+    from . import profile
+    return save_prefs({"needs_enabled":False,**profile.NEED_DEFAULTS})
 
 
 def clear_prefs() -> tuple[bool, str]:
     empty = {k: "" for k in PREF_FIELDS}
-    empty.update({"enabled": False, "walk": False, "budget": None})
+    from . import profile
+    empty.update({"enabled": False, "walk": False, "budget": None,"needs_enabled":False,**profile.NEED_DEFAULTS})
     return _write("prefs.json", {"version": VERSION, **empty})
 
 

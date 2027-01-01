@@ -335,7 +335,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
             raw["companions"] = [saved["companion"]]
     nat = natural.extract_all(request)
     selected = profile.normalize(raw, text=request)
-    trip_needs = profile.normalize_needs({**profile.infer_needs(request), **raw})
+    trip_needs = profile.resolve_needs(raw,request,saved)
     must_do_nat = natural.extract_all(selected["must_do"])
 
     # 冲突规则：原话写明的天数 / 人数 / 预算优先于下拉框，与前端填写口径一致。

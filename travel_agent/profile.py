@@ -65,8 +65,19 @@ def infer_needs(text: str) -> dict[str, Any]:
             if key == "min_rest_minutes" and match.group(2) == "小时":
                 number *= 60
             found[key] = number
+    # Explicitly clearing a usual requirement is different from being silent.
+    clear_patterns={
+        "max_walk_km":r"(?:不限制|不限|不设上限)[的 ]*(?:每日|每天|单日)?(?:步行|走路)|(?:步行|走路)(?:不限|不设上限)",
+        "min_rest_minutes":r"(?:不需要|不用|无需|不必)(?:午休|中午休息)|午休(?:不限|不作要求)",
+        "max_daily_hours":r"(?:不限制|不限)(?:每日|每天|单日)?(?:活动|游玩)(?:时长|时间)|(?:活动|游玩)(?:时长|时间)(?:不限|不设上限)",
+    }
+    for key,pattern in clear_patterns.items():
+        if key not in found and re.search(pattern,str(text or "")):found[key]=0
+    from . import natural
+    declared=natural.accessibility_intent(text)
+    if declared is not None:found["strict_accessibility"]=declared
     valid = normalize_needs(found)
-    return {key: value for key, value in valid.items() if key in found and value}
+    return {key: value for key, value in valid.items() if key in found}
 
 
 def normalize_needs(raw: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -82,6 +93,27 @@ def normalize_needs(raw: dict[str, Any] | None = None) -> dict[str, Any]:
             pass
     result["strict_accessibility"] = raw.get("strict_accessibility") is True
     return result
+
+
+def resolve_needs(raw=None, text="", saved=None):
+    """Explicit per-trip fields (including zero/False), then current text, then
+    opt-in habitual requirements. Older preferences are never a hidden fallback
+    when the traveler directly sets this trip's value.
+    """
+    raw=raw or {};saved=saved or {}
+    defaults=normalize_needs(saved) if saved.get("needs_enabled") else dict(NEED_DEFAULTS)
+    explicit=infer_needs(text)
+    return normalize_needs({**defaults,**explicit,**{k:raw[k] for k in NEED_DEFAULTS if k in raw}})
+
+
+def needs_summary(raw):
+    v=normalize_needs(raw)
+    parts=[]
+    if v["max_walk_km"]:parts.append(f"每日步行参考上限 {v['max_walk_km']:g} 公里")
+    if v["min_rest_minutes"]:parts.append(f"午休至少 {v['min_rest_minutes']} 分钟")
+    if v["max_daily_hours"]:parts.append(f"每日活动不超过 {v['max_daily_hours']:g} 小时")
+    if v["strict_accessibility"]:parts.append("全程无台阶 / 无障碍（硬需求）")
+    return " · ".join(parts) if parts else "未设置常用限制"
 
 
 def accessibility_blocker() -> str:

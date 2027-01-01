@@ -166,6 +166,41 @@ def apply_scenario_suggestions():
     s["_scenario_applied"] = True
 
 
+def _saved_needs_into_form(*, initial=False):
+    """Fill missing/untouched fields from the explicitly enabled local archive."""
+    s=st.session_state;saved=store.prefs()
+    current_text=profile.infer_needs(s.get("f_idea",""))
+    touched=set(s.get("_preference_touched") or [])
+    applied=[]
+    for key,value in profile.normalize_needs(saved).items():
+        widget="f_"+key
+        if widget in touched or s.get(widget,profile.NEED_DEFAULTS[key])!=profile.NEED_DEFAULTS[key]:
+            continue
+        if key in current_text:
+            if initial:s[widget]=current_text[key]
+            continue
+        if saved.get("needs_enabled") and value!=profile.NEED_DEFAULTS[key]:
+            s[widget]=value;applied.append(key)
+    return applied
+
+
+def save_common_needs():
+    s=st.session_state
+    values=profile.normalize_needs({key:s.get("f_"+key) for key in profile.NEED_DEFAULTS})
+    ok,why=store.save_prefs({"needs_enabled":True,**values})
+    s["_common_needs_notice"]="已保存本机常用限制；新行程会自动补充，当前设置始终优先。" if ok else why
+
+
+def fill_common_needs():
+    applied=_saved_needs_into_form()
+    st.session_state["_common_needs_notice"]="已补入未设置的常用限制。" if applied else "当前没有需要补入的限制；已明确填写的条件保持不变。"
+
+
+def clear_common_needs():
+    ok,why=store.clear_needs()
+    st.session_state["_common_needs_notice"]="已清除本机常用限制；本次已经填写的条件不变。" if ok else why
+
+
 def mark_preference_touched(key):
     s = st.session_state
     s["_preference_touched"] = list(set(s.get("_preference_touched") or []) | {key})
@@ -350,8 +385,11 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 restored = _revive_form_value(key, value)
                 if restored is not None:
                     s[key] = restored
-                    if key[2:] in profile.DEFAULTS or key[2:] in profile.NEED_DEFAULTS:
+                    if key[2:] in profile.DEFAULTS or (key[2:] in profile.NEED_DEFAULTS and restored!=profile.NEED_DEFAULTS[key[2:]]):
                         mark_preference_touched(key)
+    if not s.get("_common_needs_initialized"):
+        s["_common_needs_initialized"]=True
+        _saved_needs_into_form(initial=True)
     for name in ("idea", "people", "days", "budget"):
         s.setdefault("f_" + name, defaults[name])
     s.setdefault("f_start", date.today() + timedelta(days=1))
@@ -441,6 +479,14 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
         voice_panel()
         with st.expander("按我的习惯安排 · 可选", expanded=False):
             st.caption("先准备旅行需求，不必透露年龄、职业、收入或病史。场景只是建议，可组合、可跳过。")
+            saved_needs=store.prefs()
+            if saved_needs.get("needs_enabled"):
+                st.markdown("**本机常用出行限制**")
+                st.caption(profile.needs_summary(saved_needs)+"。只补未设置项，本次条件优先。")
+                common=st.columns(2)
+                common[0].button("补入常用限制",key="fill_common_needs",on_click=fill_common_needs,width="stretch")
+                common[1].button("清除常用限制",key="clear_common_needs",on_click=clear_common_needs,width="stretch")
+            if s.get("_common_needs_notice"):st.caption(s["_common_needs_notice"])
             st.multiselect("这次更在意什么？", list(profile.SCENARIOS), key="f_scenarios",
                            placeholder="可选多个场景")
             suggestions = profile.scenarios_suggestions(s.get("f_scenarios") or [])
@@ -486,7 +532,10 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                                 key="f_max_daily_hours", help="0 表示按默认时长；含游览、餐饮及市内接驳。",
                                 on_change=mark_preference_touched, args=("f_max_daily_hours",))
             st.checkbox("硬需求：全程无台阶 / 无障碍通行", key="f_strict_accessibility",
-                        help="只有真实可达性证据才能满足。目前没有完整证据时不会生成冒充可执行的行程。")
+                        help="只有真实可达性证据才能满足。目前没有完整证据时不会生成冒充可执行的行程。",
+                        on_change=mark_preference_touched,args=("f_strict_accessibility",))
+            st.button("保存以上限制为我的常用值",key="save_common_needs",on_click=save_common_needs,width="stretch",
+                      help="只在明确点击后保存四项操作性限制到本机；不保存个人身份或病史，不变更原消费偏好。")
             if s.get("f_strict_accessibility"):
                 st.warning(profile.accessibility_blocker())
             st.text_input("忌口或饮食要求", key="f_dietary", placeholder="例如：素食、不吃辣、花生过敏", max_chars=80)
@@ -503,6 +552,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             + (f" 单日步行估算 ≤{s['f_max_walk_km']:g} 公里。" if s["f_max_walk_km"] else "")
             + (f" 中午至少休息 {s['f_min_rest_minutes']} 分钟。" if s["f_min_rest_minutes"] else "")
             + (f" 单日活动 ≤{s['f_max_daily_hours']:g} 小时。" if s["f_max_daily_hours"] else "")
+            + (" 全程无台阶／无障碍硬需求已启用，证据不足不会出稿。" if s["f_strict_accessibility"] else "")
         )
         if overseas_dest:
             st.caption(
@@ -571,7 +621,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             ] + companions
             st.caption("　·　".join(parts))
     # Widget keys disappear on pages that don't render them. Retain the draft separately.
-    # 当前旅行的可达性需求与场景选择只保留在会话；不写入全局本地历史。
+    # 场景及无障碍开关不写入自动历史；仅用户主动保存常用限制时才持久化。
     s["_form_draft"] = {k: s[k] for k in list(s) if k.startswith("f_")}
     _persist_form({k:v for k,v in s["_form_draft"].items()
                    if k not in ("f_scenarios", "f_strict_accessibility")})

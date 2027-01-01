@@ -212,11 +212,29 @@ def _picked(raw: str, rules) -> list[str]:
     return out
 
 
+def accessibility_intent(text: str):
+    """Explicit operational need only; a clear negative is not a disability tag.
+
+    Prefer a positive request when mixed positive/negative clauses conflict.
+    No medical condition, age or income is inferred from unrelated words.
+    """
+    raw=str(text or "")
+    negative=False
+    for match in re.finditer(r"无障碍|无台阶|轮椅|行动不便",raw):
+        prefix=raw[max(0,match.start()-12):match.start()]
+        if re.search(r"(?:不需要|不要求|无需|不用|不必|不需|没有)(?:任何|全程)?$",prefix):
+            negative=True
+        else:
+            return True
+    return False if negative else None
+
+
 def extract_companions(text: str) -> list[str]:
     raw = _defuse(str(text or ""))
     out: list[str] = []
     for keys, label, _ in _COMPANION_RULES:
-        if any(k in raw for k in keys) and label not in out:
+        hit=accessibility_intent(raw) is True if label=="需要无障碍设施" else any(k in raw for k in keys)
+        if hit and label not in out:
             out.append(label)
     return out
 
@@ -238,7 +256,8 @@ def extract_hard(text: str) -> list[str]:
     raw = _defuse(str(text or ""))
     out: list[str] = []
     for keys, label in _HARD_RULES:
-        if any(k in raw for k in keys) and label not in out:
+        hit=accessibility_intent(raw) is True if label=="无障碍" else any(k in raw for k in keys)
+        if hit and label not in out:
             out.append(label)
     return out
 
