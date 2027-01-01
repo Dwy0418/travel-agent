@@ -201,13 +201,13 @@ def _collect_photos(days: list[dict[str, Any]]) -> dict[int, list[tuple[str, str
 # Private Travel Journal · editorial pagination
 # --------------------------------------------------------------------------- #
 # A heritage travel-house palette: warm paper, ink pine, antique brass.
-PAPER = (249,247,241)
-CREAM = (235,231,220)
-INK = (27,45,39)
-MUTED = (81,89,82)
-RUST = (128,94,57)  # accessible bronze for small-print links
+PAPER = (252,250,245)
+CREAM = (235,230,219)
+INK = (29,33,31)
+MUTED = (88,90,83)
+RUST = (141,74,46)  # accessible bronze for small-print links
 OLIVE = (48,75,63)
-RULE = (216,210,195)
+RULE = (219,214,203)
 WHITE = (255,255,255)
 PINE = (25,49,42)
 GOLD = (190,161,112)
@@ -230,40 +230,30 @@ class _ItineraryPDF(FPDF):
         self.set_title(title)
         self.set_author(journal.BRAND)
 
+
     def header(self):
-        self.set_fill_color(*(PINE if self.page_no()==1 else PAPER))
+        self.set_fill_color(*PAPER)
         self.rect(0,0,self.w,self.h,"F")
         if self.page_no()==1:
-            self.set_xy(self.l_margin,18)
+            self.set_xy(self.l_margin,16)
             return
         x=self.l_margin
-        self.set_xy(x,7)
-        self.set_font("serif",size=12);self.set_text_color(*INK)
-        self.cell(21,6,"随 风")
+        self.set_xy(x,8)
+        self.set_font("serif",size=11);self.set_text_color(*INK)
+        self.cell(30,5,"随风")
         self.set_font("Times",size=8);self.set_text_color(*RUST)
-        self.set_char_spacing(.7)
-        self.cell(80,6,"SUIFENG  /  PRIVATE COLLECTION")
-        self.set_char_spacing(0)
+        self.set_char_spacing(.8);self.cell(70,5,"SUIFENG  /  THE JOURNEY");self.set_char_spacing(0)
         self.set_font("noto",size=8);self.set_text_color(*MUTED)
-        self.cell(self.epw-101,6,_fit(self,self.doc_title,self.epw-101),align="R")
-        self.set_draw_color(*RULE);self.set_line_width(.24)
-        self.line(x,15,self.w-self.r_margin,15)
-        self.set_draw_color(*GOLD);self.set_line_width(.55)
-        self.line(x,15,x+22,15)
-        self.set_xy(x,20)
+        self.cell(self.epw-100,5,_fit(self,self.doc_title,self.epw-100),align="R")
+        self.set_xy(x,18)
 
     def footer(self):
         if self.page_no()==1:return
-        self.set_draw_color(*RULE);self.set_line_width(.22)
-        self.line(self.l_margin,self.h-15,self.w-self.r_margin,self.h-15)
-        self.set_y(-13)
-        self.set_font("Times",size=8);self.set_text_color(*RUST)
-        self.set_char_spacing(.55)
-        self.cell(self.epw*.76,6,"S U I F E N G   /   PRIVATE JOURNEY")
-        self.set_char_spacing(0)
+        self.set_y(-12)
+        self.set_font("Times",size=8);self.set_text_color(*MUTED)
+        self.set_char_spacing(.7);self.cell(self.epw*.75,5,"SUIFENG   /   FIELD NOTES");self.set_char_spacing(0)
         self.set_font("Times",size=11);self.set_text_color(*INK)
-        self.cell(self.epw*.24,6,f"{self.page_no():02d}  /  {{nb}}",align="R")
-
+        self.cell(self.epw*.25,5,f"{self.page_no():02d}  /  {{nb}}",align="R")
 
 
 def _text(pdf, value, size=10, color=INK, height=None, x=None, width=None, link=None, family="noto"):
@@ -320,55 +310,49 @@ def _section(pdf, kicker, title, subtitle="", compact=False):
     _rule(pdf)
 
 
-def _record(pdf, left, title, detail="", price=None, photo=None, compact=False, links=()):
-    """Measured, left-aligned rows. Time, content and photos share a stable grid."""
-    x=pdf.l_margin
-    right=x+32
-    width=pdf.epw-32
+
+def _record(pdf,left,title,detail="",price=None,photo=None,compact=False,links=()):
+    """Three-column editorial rhythm: chronology, copy, full-frame photo."""
+    x=pdf.l_margin; right=x+30; width=pdf.epw-30
     pw=ph=0
-    photo_w,photo_h=(57,34) if compact else (66,45)
+    photo_w, photo_h=(53,32) if compact else (62,42)
     if photo:
-        with Image.open(io.BytesIO(photo[1])) as im:
-            iw,ih=im.size
-        scale=min(photo_w/iw,photo_h/ih)
-        pw,ph=iw*scale,ih*scale
+        with Image.open(io.BytesIO(photo[1])) as im: iw,ih=im.size
+        scale=min(photo_w/iw,photo_h/ih);pw,ph=iw*scale,ih*scale
         width-=photo_w+5
-    pdf.set_font("serif",size=12)
-    title_lines=pdf.multi_cell(width,6.1,_clean(title),align="L",dry_run=True,output="LINES")
+    pdf.set_font("serif",size=13)
+    titles=pdf.multi_cell(width,6.2,_clean(title),align="L",dry_run=True,output="LINES")
     pdf.set_font("noto",size=9)
-    detail_lines=pdf.multi_cell(width,4.55,_clean(detail),align="L",dry_run=True,output="LINES") if detail else []
-    need=max(12,photo_h if photo else 0,6.1*max(1,len(title_lines))+4.55*len(detail_lines)+(5 if price else 0)+(5.2 if links else 0))+4
-    if pdf.will_page_break(min(need,pdf.h-44)):
-        pdf.add_page()
-    y=pdf.get_y()
-    # Keep the category on its own line, rather than collapsing the time and type.
-    for n,part in enumerate(str(left).splitlines()):
-        _text(pdf,part,10 if n==0 else 8,INK if n==0 else RUST,4.8,x,width=29,family="serif" if n==0 else "noto")
-    ly=pdf.get_y()
-    pdf.set_fill_color(*GOLD);pdf.ellipse(right-3.4,y+1.8,1.4,1.4,"F")
-    pdf.set_xy(right,y)
-    _text(pdf,title,12,INK,6.1,right,width,family="serif")
-    if detail:
-        _text(pdf,detail,9,MUTED,4.55,right,width)
-    if price:
-        _text(pdf,price,9,RUST if "待核实" in price else OLIVE,5,right,width)
+    lines=pdf.multi_cell(width,4.3,_clean(detail),align="L",dry_run=True,output="LINES") if detail else []
+    link_lines=1 if links else 0
     if links:
-        link_y=pdf.get_y()
-        pdf.set_font("noto",size=8); pdf.set_text_color(*RUST)
+        pdf.set_font("noto",size=8)
+        link_lines=max(1,int(sum(pdf.get_string_width(label)+5 for label,_ in links)/width)+1)
+    need=max(13,ph,6.2*max(1,len(titles))+4.3*len(lines)+(5 if price else 0)+4.7*link_lines)+4
+    if pdf.will_page_break(min(need,pdf.h-44)):pdf.add_page()
+    y=pdf.get_y()
+    for n,part in enumerate(str(left).splitlines()):
+        _text(pdf,part,10 if n==0 else 8,INK if n==0 else RUST,4.8,x,27,family="serif" if n==0 else "noto")
+    ly=pdf.get_y()
+    pdf.set_xy(right,y)
+    _text(pdf,title,13,INK,6.2,right,width,family="serif")
+    if detail:_text(pdf,detail,9,MUTED,4.3,right,width)
+    if price:_text(pdf,price,10,OLIVE if "待核实" not in price else RUST,4.8,right,width,family="serif")
+    if links:
+        link_y=pdf.get_y();pdf.set_font("noto",size=8);pdf.set_text_color(*RUST)
         pdf.set_xy(right,link_y)
         for label,url in links:
             w=pdf.get_string_width(label)+5
-            pdf.cell(w,5.2,label,link=url,new_x="RIGHT",new_y="TOP")
-        pdf.set_y(link_y+5.2)
-    text_end=pdf.get_y()
+            if pdf.get_x()+w>right+width:
+                link_y+=4.7;pdf.set_xy(right,link_y)
+            pdf.cell(w,4.7,label,link=url,new_x="RIGHT",new_y="TOP")
+        pdf.set_y(link_y+4.7)
+    end=max(ly,pdf.get_y(),y+ph)+2
     if photo:
-        # Fit the entire original; right edges align even for portrait photos.
-        # Natural image proportions, no bulky grey matte.
-        image_x=pdf.w-pdf.r_margin-pw; image_y=y+(photo_h-ph)/2
-        pdf.image(io.BytesIO(photo[1]),x=image_x,y=image_y,w=pw,h=ph)
-        pdf.set_draw_color(*RULE);pdf.set_line_width(.2);pdf.rect(image_x,image_y,pw,ph)
-    pdf.set_y(max(ly,text_end,y+(photo_h if photo else 0))+2)
-    _rule(pdf)
+        pdf.image(io.BytesIO(photo[1]),x=pdf.w-pdf.r_margin-pw,y=y,w=pw,h=ph)
+    pdf.set_draw_color(*RULE);pdf.set_line_width(.2);pdf.line(x+26,y,x+26,end)
+    pdf.set_fill_color(*RUST);pdf.ellipse(x+25.25,y+2,1.5,1.5,"F")
+    pdf.set_y(end);pdf.set_draw_color(*RULE);pdf.line(right,end,pdf.w-pdf.r_margin,end);pdf.ln(2)
 
 
 def _item_links(item, seen):
@@ -383,166 +367,242 @@ def _item_links(item, seen):
     return links
 
 
-def _day_intro(pdf, day, hero, items, height):
-    """Asymmetric full-frame photography and a pine-green concierge panel."""
-    y=pdf.get_y();x=pdf.l_margin
-    frame_w=pdf.epw*(.60 if len(items)<=3 else .54)
-    name,data=hero
-    with Image.open(io.BytesIO(data)) as im: iw,ih=im.size
-    height=min(height,frame_w*ih/iw) if len(items)<=3 else height
-    scale=min(frame_w/iw,height/ih)
-    pw,ph=iw*scale,ih*scale
-    # Make the photo itself the left column; use the remaining width purposefully.
-    pdf.image(io.BytesIO(data),x=x,y=y+(height-ph)/2,w=pw,h=ph)
-    panel_x=x+pw+3;panel_w=pdf.epw-pw-3
-    pdf.set_fill_color(*PINE);pdf.rect(panel_x,y,panel_w,height,"F")
-    pdf.set_draw_color(*GOLD);pdf.set_line_width(.35)
-    pdf.line(panel_x+6,y+5,panel_x+20,y+5)
-    tx=panel_x+5;tw=panel_w-10
-    start=next((str(i.get("start")) for i in items if i.get("start")),"")
-    end=next((str(i.get("end")) for i in reversed(items) if i.get("end")),"")
+
+def _day_metrics(items):
     mins=sum(journal.number(i.get("route_minutes")) or 0 for i in items)
-    driving_km=sum((journal.number((i.get("route") or {}).get("driving_distance_m")) or 0) if (i.get("route") or {}).get("scenic_shuttle") else (journal.number((i.get("route") or {}).get("distance_m")) or 0) if (i.get("route") or {}).get("self_drive") else 0 for i in items)/1000
-    split=bool(mins and tw>=91)
-    left_w=tw*.65 if split else tw
-    pdf.set_xy(tx,y+6)
-    _text(pdf,"今日节奏  /  AT A GLANCE",8,LIGHT_GOLD,4.5,tx,left_w)
-    if start and end:
-        size=20
-        pdf.set_font("serif",size=size)
-        while size>13 and pdf.get_string_width(f"{start}–{end}")>left_w-2:
-            size-=1;pdf.set_font("serif",size=size)
-        _text(pdf,f"{start}–{end}",size,IVORY,9,tx,left_w,family="serif")
-    categories=[]
-    for kinds,label in ((("attraction",),"景点"),(("food","meal","restaurant"),"餐饮"),(("hotel","accommodation"),"住宿"),(("transport",),"交通")):
-        n=sum(i.get("type") in kinds for i in items)
-        if n: categories.append(f"{n} {label}")
-    if categories:_text(pdf,"  ·  ".join(categories),9,IVORY,4.5,tx,left_w)
-    if mins and not split:_text(pdf,f"已规划接驳约 {int(mins)} 分钟",8.5,LIGHT_GOLD,4.3,tx,left_w)
-    if driving_km:_text(pdf,f"自驾约 {driving_km:.0f} 公里",8.5,LIGHT_GOLD,4.3,tx,left_w)
-    first_route=(items[0].get("route") or {}) if items else {}
-    if first_route.get("depart_at"):_text(pdf,"首段建议出发 "+str(first_route["depart_at"]),8.5,LIGHT_GOLD,4.3,tx,left_w)
-    left_end=pdf.get_y()
-    if split:
-        sx=tx+left_w+2;sw=tw-left_w-2
-        pdf.set_draw_color(*GOLD);pdf.set_line_width(.17);pdf.line(sx-2,y+7,sx-2,y+height-6)
-        pdf.set_xy(sx,y+7)
-        _text(pdf,"预计接驳",8,LIGHT_GOLD,4.5,sx,sw)
-        _text(pdf,str(int(mins)),23,IVORY,11,sx,sw,family="serif")
-        _text(pdf,"分钟  /  MIN",8,LIGHT_GOLD,4.5,sx,sw)
-        pdf.set_y(max(left_end,pdf.get_y()))
-    weather=journal.weather(day)
-    panel_end=pdf.get_y()
-    pdf.set_xy(x,y+height+1)
+    km=sum((journal.number((i.get("route") or {}).get("driving_distance_m")) or 0) if (i.get("route") or {}).get("scenic_shuttle") else (journal.number((i.get("route") or {}).get("distance_m")) or 0) if (i.get("route") or {}).get("self_drive") else 0 for i in items)/1000
+    start=next((str(i["start"]) for i in items if i.get("start")),"")
+    end=next((str(i["end"]) for i in reversed(items) if i.get("end")),"")
+    depart=next((str((i.get("route") or {})["depart_at"]) for i in items if (i.get("route") or {}).get("depart_at")),"")
+    return mins,km,start,end,depart
+
+def _day_intro(pdf,day,hero,items,height):
+    """Image and marginal annotations, not a dashboard panel. Preserve the frame."""
+    y=pdf.get_y();x=pdf.l_margin; name,data=hero
+    with Image.open(io.BytesIO(data)) as im: iw,ih=im.size
+    wide=len(items)<=3
+    frame=pdf.epw if wide else pdf.epw*.76
+    scale=min(frame/iw,height/ih);pw,ph=iw*scale,ih*scale
+    pdf.image(io.BytesIO(data),x=x,y=y,w=pw,h=ph)
+    if wide:
+        pdf.set_xy(x,y+ph+1)
+        _text(pdf,name,8,MUTED,4.2,x,pw)
+        mins,km,start,end,depart=_day_metrics(items)
+        row_y=pdf.get_y()+2
+        if km or mins:
+            _text(pdf,f"{km:.0f} km" if km else f"{int(mins)} min",24,INK,10,x,pdf.epw*.45,family="serif")
+            pdf.set_xy(x+pdf.epw*.49,row_y+1)
+            _text(pdf,("建议出发 "+depart+"  /  " if depart else "")+f"接驳约 {int(mins)} 分钟",10,MUTED,5,x+pdf.epw*.49,pdf.epw*.51)
+            pdf.set_y(max(pdf.get_y(),row_y+13))
+        weather=journal.weather(day)
+        if weather and weather!="天气待核实":_text(pdf,weather,8,MUTED,4.2,x)
+        return
+    sx=x+pw+5;sw=pdf.w-pdf.r_margin-sx
+    pdf.set_xy(sx,y+1)
+    _text(pdf,"今日路线",9,RUST,5,sx,sw)
+    mins,km,start,end,depart=_day_metrics(items)
+    if km:
+        _text(pdf,f"{km:.0f}",30,INK,12,sx,sw,family="serif")
+        _text(pdf,"公里  /  自驾",9,MUTED,4.5,sx,sw)
+    elif mins:
+        _text(pdf,str(int(mins)),28,INK,12,sx,sw,family="serif")
+        _text(pdf,"分钟  /  接驳",9,MUTED,4.5,sx,sw)
+    if start and end:_text(pdf,f"{start}–{end}",11,INK,6,sx,sw,family="serif")
+    if depart:_text(pdf,"建议出发 "+depart,9,MUTED,4.5,sx,sw)
+    if mins and km:_text(pdf,"接驳约 "+str(int(mins))+" 分钟",9,MUTED,4.5,sx,sw)
+    meta_end=pdf.get_y()
+    pdf.set_xy(x,y+ph+1)
     _text(pdf,name,8,MUTED,4.2,x,pw)
-    if weather and weather!="天气待核实":
-        _text(pdf,weather,8,MUTED,4.2,x,pdf.epw)
-    pdf.set_y(max(pdf.get_y(),panel_end)+2)
+    pdf.set_y(max(pdf.get_y(),meta_end)+3)
+    weather=journal.weather(day)
+    if weather and weather!="天气待核实":_text(pdf,weather,8,MUTED,4.2,x)
+
 
 
 def _cover(pdf,result,v,feature):
-    pdf.add_page()
-    x=pdf.l_margin;w=pdf.epw
-    # Individually tailored book jacket with hairline brass keyline.
-    pdf.set_draw_color(*GOLD);pdf.set_line_width(.28);pdf.rect(9,9,pdf.w-18,pdf.h-18)
-    pdf.set_xy(x,17)
-    _text(pdf,"随 风",18,IVORY,10,x,w*.48,family="serif")
-    pdf.set_xy(x+w*.54,18);pdf.set_font("Times",size=9);pdf.set_text_color(*LIGHT_GOLD)
-    pdf.set_char_spacing(.65);pdf.cell(w*.46,6,"PRIVATE COLLECTION",align="R")
-    pdf.set_char_spacing(0)
-    pdf.set_draw_color(*GOLD);pdf.line(x,30,x+w,30)
-    pdf.set_xy(x,35)
-    _text(pdf,"私人旅行档案",11,LIGHT_GOLD,6,x,w,family="serif")
-    city="北疆自驾环线" if (result.get("constraints") or {}).get("local_self_drive") and "北疆" in (result.get("constraints") or {}).get("request","") else v["city"].removesuffix("市")
-    size=42
+    """Destination-specific book jacket: image, editorial masthead, quiet colophon."""
+    pdf.add_page(); x=pdf.l_margin;w=pdf.epw
+    pdf.set_xy(x,13)
+    _text(pdf,"随风",19,INK,9,x,60,family="serif")
+    pdf.set_xy(x+w*.54,14);pdf.set_font("Times",size=10);pdf.set_text_color(*RUST)
+    pdf.set_char_spacing(.8);pdf.cell(w*.46,6,"PRIVATE TRAVEL SERIES",align="R");pdf.set_char_spacing(0)
+    pdf.set_draw_color(*INK);pdf.set_line_width(.45);pdf.line(x,27,x+w,27)
+    pdf.set_xy(x,34)
+    c=result.get("constraints") or {}
+    north=bool(c.get("local_self_drive") and "北疆" in c.get("request",""))
+    city="北疆" if north else v["city"].removesuffix("市")
+    size=64 if len(city)<=3 else 44
     pdf.set_font("serif",size=size)
     while size>24 and pdf.get_string_width(city)>w-3:
         size-=1;pdf.set_font("serif",size=size)
-    _text(pdf,city,size,IVORY,max(16,size*.46),x,w,family="serif")
-    targets=list(dict.fromkeys(t.get("name") for t in (result.get("constraints") or {}).get("visit_targets") or [] if t.get("name")))
-    route=f'{v["origin"]} → {v["city"]}' if v["origin"] else v["city"]
-    _text(pdf,route+("   /   "+" · ".join(targets) if targets else ""),10,LIGHT_GOLD,5.5,x,w)
-    pdf.ln(4)
+    _text(pdf,city,size,INK,max(18,size*.43),x,w,family="serif")
+    _text(pdf,"自驾环线  ·  私人旅行档案" if north else "私人旅行档案",19,INK,9.5,x,w,family="serif")
+    pdf.ln(3)
     if feature:
         name,data=feature
         with Image.open(io.BytesIO(data)) as im:iw,ih=im.size
-        max_h=min(130,218-pdf.get_y())
-        scale=min(w/iw,max_h/ih)
-        pw,ph=iw*scale,ih*scale
-        y=pdf.get_y();ix=x+(w-pw)/2
-        pdf.image(io.BytesIO(data),x=ix,y=y,w=pw,h=ph)
-        pdf.set_draw_color(*GOLD);pdf.set_line_width(.24);pdf.rect(ix,y,pw,ph)
-        pdf.set_y(y+ph+1)
-        _text(pdf,name,7.5,LIGHT_GOLD,4.2,x,w)
+        y=pdf.get_y();scale=min(pdf.w/iw,120/ih);pw,ph=iw*scale,ih*scale
+        # Edge-to-edge when natural landscape allows; no cropping or distortion.
+        pdf.image(io.BytesIO(data),x=(pdf.w-pw)/2,y=y,w=pw,h=ph)
+        pdf.set_y(y+ph+1);_text(pdf,name,7.5,MUTED,4.2,x,w)
     else:
-        # An honest typographic cover for destinations without separate editorial photography.
-        y=pdf.get_y();pdf.set_draw_color(*GOLD);pdf.line(x,y,x+w,y);pdf.ln(5)
-        _text(pdf,"行程一览",17,IVORY,9,x,w,family="serif")
-        for n,day in enumerate(v["days"][:6],1):
-            y=pdf.get_y()
-            _text(pdf,f"{n:02d}",11,LIGHT_GOLD,7,x,13,family="serif")
-            pdf.set_xy(x+14,y)
-            _text(pdf,journal.day_title(day),12,IVORY,7,x+14,w-14)
-        if len(v["days"])>6:_text(pdf,f"另有 {len(v['days'])-6} 天行程详见内页",9,LIGHT_GOLD,5)
-    # Practical details are a discrete colophon, not a dashboard.
-    pdf.set_y(max(pdf.get_y()+5,225))
-    y=pdf.get_y();pdf.set_draw_color(*GOLD);pdf.line(x,y,x+w,y)
-    pdf.set_y(y+3)
+        _text(pdf,"旅行，从此刻开始",27,INK,12,x,w,family="serif")
+        for day in v["days"][:6]:
+            _text(pdf,journal.day_title(day),12,MUTED,6,x,w)
+    pdf.set_y(max(pdf.get_y()+4,205))
+    y=pdf.get_y()
+    _text(pdf,"专属行程  /  TRIP EDITION",9,RUST,5,x,w)
+    route=f'{v["origin"]} → {v["city"]}' if v["origin"] else v["city"]
+    _text(pdf,route,16,INK,8,x,w,family="serif")
+    pdf.ln(2)
+    y=pdf.get_y();pdf.set_draw_color(*RULE);pdf.set_line_width(.25);pdf.line(x,y,x+w,y)
     cols=[("出发日期",v["start"]),("旅行时长",f'{v["count"] or 1} 天 · {v["people"]} 人'),("参考预算",journal.money(v["total"]))]
-    cw=w/3; y=pdf.get_y()
+    cw=w/3
     for j,(label,value) in enumerate(cols):
-        cx=x+j*cw
-        if j:pdf.set_draw_color(*GOLD);pdf.line(cx-2,y,cx-2,y+17)
-        pdf.set_xy(cx,y)
-        _text(pdf,label,8,LIGHT_GOLD,4.5,cx,cw-4)
-        _text(pdf,value,14,IVORY,7.5,cx,cw-4,family="serif")
-    pdf.set_y(y+18)
-    _text(pdf,"为本次旅程独立编制  ·  "+v["pace"],10,IVORY,5,x,w)
-    target=(result.get("constraints") or {}).get("budget_target")
-    if target and target!=v["cap"]:_text(pdf,"目标预算 "+journal.money(target)+" · 预算机动上限 "+journal.money(v["cap"]),9,LIGHT_GOLD,4.8,x,w)
+        cx=x+j*cw;pdf.set_xy(cx,y+3)
+        _text(pdf,label,8,MUTED,4.2,cx,cw-3)
+        _text(pdf,value,15,INK,7,cx,cw-3,family="serif")
+    pdf.set_y(y+16)
     if v["issues"] or v["pending"] or v["missing_stays"]:
-        _text(pdf,"内部草稿 · 非成稿  /  "+journal.budget_caption(v),9,LIGHT_GOLD,4.8,x,w)
+        _text(pdf,"内部草稿 · 非成稿  /  "+journal.budget_caption(v),9,RUST,4.5,x,w)
     elif v["cap"]:
-        _text(pdf,"预算上限 "+journal.money(v["cap"])+("  ·  预算余量 "+journal.money(v["cap"]-v["total"]) if v["total"]<=v["cap"] else "  ·  "+journal.budget_caption(v)),9,LIGHT_GOLD,4.8,x,w)
-    pdf.set_y(max(pdf.get_y()+3,270))
-    pdf.set_font("Times",size=8);pdf.set_text_color(*LIGHT_GOLD);pdf.set_char_spacing(.7)
+        _text(pdf,"预算上限 "+journal.money(v["cap"])+" · "+journal.budget_caption(v),9,MUTED,4.5,x,w)
+    pdf.set_y(max(pdf.get_y()+2,271))
     raw="|".join((v["city"],v["start"],str(v["count"]),str(v["people"]),v["pace"]))
     edition="SF-"+hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8].upper()
-    pdf.cell(w*.70,5,"SUIFENG   /   PRIVATE JOURNEY DOSSIER",align="L")
-    pdf.cell(w*.30,5,edition,align="R")
-    pdf.set_char_spacing(0)
+    pdf.set_font("Times",size=8);pdf.set_text_color(*RUST);pdf.set_char_spacing(.65)
+    pdf.cell(w*.7,5,"SUIFENG   /   PERSONAL EDITION");pdf.cell(w*.3,5,edition,align="R");pdf.set_char_spacing(0)
 
+def _day_title(day):
+    items=day.get("items") or []
+    title=journal.day_title(day)
+    if any(i.get("roadtrip_anchor") for i in items):return "归途 · 还车与返程"
+    if not any(i.get("type")=="attraction" for i in items):
+        _,km,_,_,_=_day_metrics(items)
+        if km>=200:
+            h=next((i for i in items if i.get("type")=="hotel"),{})
+            city=(h.get("query_city") or h.get("city") or "").removesuffix("市")
+            if city:return "长途转场 · "+city
+    return title.removeprefix("阿勒泰地区布尔津").replace("国家级风景名胜区","")
+
+
+
+
+def _route_atlas(pdf,v,result):
+    """Geographically scaled overview of actual overnight coordinates.
+    Straight lines are clearly labelled as schematic, not navigation.
+    """
+    import math
+    if not (result.get("constraints") or {}).get("local_self_drive") or not 3<=len(v["days"])<=10:return
+    points=[]
+    for n,day in enumerate(v["days"],1):
+        items=day.get("items") or []
+        item=next((it for it in reversed(items) if it.get("type") in ("hotel","accommodation") or it.get("roadtrip_anchor")),None)
+        if not item:continue
+        try:
+            lng,lat=float(item["lng"]),float(item["lat"])
+            if not (-180<=lng<=180 and -90<=lat<=90):continue
+        except (KeyError,TypeError,ValueError):continue
+        points.append((n,lng,lat,_day_title(day)))
+    if len(points)<3:return
+    pdf.add_page()
+    x=pdf.l_margin;w=pdf.epw
+    _kicker(pdf,"01   /   THE ROUTE ATLAS")
+    _text(pdf,"沿途一览",34,INK,14,family="serif")
+    km=sum(_day_metrics([it for it in day.get("items",[]) if not journal.accounting(it)])[1] for day in v["days"])
+    _text(pdf,f"{len(v['days'])} 天 · 规划自驾约 {km:.0f} 公里（按已记录路段）",11,MUTED,5.5)
+    pdf.ln(3)
+    y=pdf.get_y();h=112
+    lowx,highx=min(p[1] for p in points),max(p[1] for p in points)
+    lowy,highy=min(p[2] for p in points),max(p[2] for p in points)
+    lat0=(lowy+highy)/2;cos=max(.2,math.cos(math.radians(lat0)))
+    dx=max(.3,(highx-lowx)*cos);dy=max(.3,highy-lowy)
+    scale=min((w-24)/dx,(h-22)/dy)
+    mx=x+w/2;my=y+h/2
+    def xy(lon,lat):
+        return mx+(lon-(lowx+highx)/2)*cos*scale,my-(lat-lat0)*scale
+    pdf.set_fill_color(*CREAM);pdf.rect(x,y,w,h,"F")
+    pdf.set_draw_color(*RULE);pdf.set_line_width(.18)
+    for k in range(1,5):
+        pdf.line(x+k*w/5,y,x+k*w/5,y+h)
+        pdf.line(x,y+k*h/5,x+w,y+k*h/5)
+    coords=[(n,*xy(lon,lat)) for n,lon,lat,_ in points]
+    pdf.set_draw_color(*RUST);pdf.set_line_width(.65);pdf.set_dash_pattern(dash=2,gap=1.5)
+    for (_,a,b),(_,c,d) in zip(coords,coords[1:]):pdf.line(a,b,c,d)
+    pdf.set_dash_pattern()
+    marks=[]
+    for n,a,b in coords:
+        near=next((m for m in marks if math.hypot(a-m[0],b-m[1])<8),None)
+        if near:near[2].append(n)
+        else:marks.append([a,b,[n]])
+    for a,b,ns in marks:
+        pdf.set_fill_color(*PAPER);pdf.set_draw_color(*INK);pdf.set_line_width(.5);pdf.ellipse(a-3,b-3,6,6,"DF")
+        label="/".join(f"{n:02d}" for n in ns)
+        pdf.set_font("Times",size=10);pdf.set_text_color(*INK)
+        pdf.set_xy(a+4,b-2.5);pdf.cell(19,5,label)
+        # Place full names in the index below; the map remains free of crowded text.
+    pdf.set_xy(x+4,y+4);_text(pdf,"N  ↑",10,INK,5,x+4,20,family="serif")
+    pdf.set_xy(x+4,y+h-8)
+    _text(pdf,"按实际停靠点坐标绘制 · 连线仅作方位示意，不用于导航",8,MUTED,4,x+4,w-8)
+    pdf.set_y(y+h+5)
+    _kicker(pdf,"8-DAY INDEX" if len(v["days"])==8 else "JOURNEY INDEX")
+    cw=w/2
+    for row in range(0,len(v["days"]),2):
+        y=pdf.get_y()
+        ends=[]
+        for j,day in enumerate(v["days"][row:row+2]):
+            n=row+j+1;cx=x+j*cw
+            pdf.set_xy(cx,y);_text(pdf,f"{n:02d}",17,RUST,8,cx,14,family="serif")
+            pdf.set_xy(cx+15,y)
+            _text(pdf,_day_title(day),12,INK,6,cx+15,cw-18,family="serif")
+            _text(pdf,str(day.get("date",""))[5:],8,MUTED,4,cx+15,cw-18)
+            ends.append(pdf.get_y())
+        pdf.set_y(max(ends)+3)
+    pdf.set_draw_color(*RULE);pdf.line(x,pdf.get_y(),x+w,pdf.get_y())
 
 def _day_heading(pdf,day,index):
-    x=pdf.l_margin;y=pdf.get_y()+3;tx=x+31;tw=pdf.epw-31
+    x=pdf.l_margin;y=pdf.get_y()+2;tw=pdf.epw-40
     pdf.set_xy(x,y)
-    _text(pdf,"DAY",9,RUST,5,x,25,family="noto")
-    _text(pdf,f"{index:02d}",35,INK,16,x,26,family="serif")
-    pdf.set_draw_color(*GOLD);pdf.set_line_width(.4);pdf.line(x+25,y,x+25,y+27)
-    pdf.set_xy(tx,y)
-    _text(pdf,f'第 {index} 天  /  {journal.text(day.get("date"),"日期待定")}',9,RUST,5,tx,tw)
-    title=journal.day_title(day);size=27
+    _text(pdf,journal.text(day.get("date"),"日期待定")+"  /  每日行程",9,RUST,5,x,tw)
+    title=_day_title(day);size=33
     pdf.set_font("serif",size=size)
-    while size>19 and pdf.get_string_width(title)>tw-3:
+    while size>20 and pdf.get_string_width(title)>tw-3:
         size-=1;pdf.set_font("serif",size=size)
-    _text(pdf,title,size,INK,max(10,size*.46),tx,tw,family="serif")
-    pdf.set_y(max(pdf.get_y()+3,y+27))
-    _rule(pdf)
+    _text(pdf,title,size,INK,max(12,size*.44),x,tw,family="serif")
+    end=pdf.get_y()
+    pdf.set_xy(x+tw+3,y-1)
+    _text(pdf,"DAY",8,RUST,4,x+tw+3,37)
+    _text(pdf,f"{index:02d}",43,INK,16,x+tw+3,37,family="serif")
+    pdf.set_y(max(end,pdf.get_y())+3)
+    pdf.set_draw_color(*INK);pdf.set_line_width(.38);pdf.line(x,pdf.get_y(),x+pdf.epw,pdf.get_y());pdf.ln(3)
 
 
 def _chapter(pdf, day, index, photos, seen_links=None):
     items=day.get("items") or []
     timeline=[it for it in items if not journal.accounting(it)]
     choices=[(row,photos[(index-1,row)]) for row,it in enumerate(items) if (index-1,row) in photos]
-    hero=min(choices,key=lambda x:(items[x[0]].get("type")!="attraction",x[0])) if choices else None
+    hero=min(choices,key=lambda x:({"attraction":0,"hotel":1,"accommodation":1}.get(items[x[0]].get("type"),2),x[0])) if choices else None
     pdf.add_page()
     _day_heading(pdf,day,index)
     count=len(timeline)
     if hero:
-        hero_height=87 if count<=2 else 73 if count==3 else 50 if count==4 else 43
+        dense=sum(len(journal.item_notes(it,include_price=False)) for it in timeline)>420
+        hero_height=117 if count<=2 else 102 if count==3 else (60 if dense else 70) if count==4 else 48
         _day_intro(pdf,day,hero[1],timeline,hero_height)
+    else:
+        # A travel day is an intentional typographic plate, not a missing-picture placeholder.
+        mins,km,start,end,depart=_day_metrics(timeline)
+        if km or mins:
+            x=pdf.l_margin;y=pdf.get_y();pdf.set_fill_color(*CREAM);pdf.rect(x,y,pdf.epw,28,"F")
+            pdf.set_xy(x+5,y+3)
+            _text(pdf,"返程接驳" if any(i.get("roadtrip_anchor") for i in timeline) else "今日接驳",9,RUST,5,x+5,70)
+            _text(pdf,f"{km:.0f} km" if km else f"{int(mins)} min",29,INK,13,x+5,80,family="serif")
+            pdf.set_xy(x+95,y+4)
+            _text(pdf,("建议出发 "+depart) if depart else "按时间轴出发",12,INK,6,x+95,pdf.epw-100,family="serif")
+            if mins:_text(pdf,"预计接驳 "+str(int(mins))+" 分钟",10,MUTED,5,x+95,pdf.epw-100)
+            pdf.set_y(y+32)
     seen_links=seen_links if seen_links is not None else set()
-    _kicker(pdf,"THE ITINERARY   /   DAY PLAN")
+    _kicker(pdf,"FIELD NOTES  /  TIMELINE")
     for row,item in enumerate(items):
         if journal.accounting(item):continue
         kind=zh_labels.item_type(item.get("type"))
@@ -552,16 +612,29 @@ def _chapter(pdf, day, index, photos, seen_links=None):
             detail=mode+(" · "+detail if detail else "")
         photo=None if hero and row==hero[0] else photos.get((index-1,row))
         _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,
-                photo=photo,compact=count>=4,links=_item_links(item,seen_links))
+                photo=photo,compact=count>=4,links=() if item.get("type") in ("hotel","accommodation") else _item_links(item,seen_links))
 
 
-def _lodging(pdf,v):
-    _section(pdf,"02   /   STAYS","住宿","逐晚核对地址与参考房费；规划不等于完成预订。",compact=True)
+
+def _lodging(pdf,v,seen_links=None):
+    _section(pdf,"02   /   STAYS","夜宿之选","每一晚独立列出 · 参考房费与住客卫生评价，不等于完成预订。",compact=True)
     groups={};missing=[]
     for day in v["days"]:
         hotels=[it for it in day.get("items") or [] if it.get("type") in ("hotel","accommodation")]
         for it in hotels:groups.setdefault(_venue_key(it),[]).append((day,it))
         if not hotels and int(day.get("day") or 0)<len(v["days"]):missing.append(day)
+    all_stays=[it for group in groups.values() for _,it in group]
+    ratings=[float(m.group(1)) for it in all_stays if (m:=re.search(r"卫生(\d(?:\.\d)?)/5",str(it.get("hotel_quality_note") or "")))]
+    years=[int(m.group(1)) for it in all_stays if (m:=re.search(r"(20\d{2})年开业",str(it.get("hotel_quality_note") or "")))]
+    if all_stays:
+        x=pdf.l_margin;y=pdf.get_y()+2;w=pdf.epw
+        cols=[("住宿晚数",str(len(all_stays))+" 晚"),("卫生评分",f"{min(ratings):.1f}–{max(ratings):.1f} / 5" if ratings and len(ratings)==len(all_stays) else "逐店见下"),("最早开业",str(min(years))+" 年" if years and len(years)==len(all_stays) else "逐店见下")]
+        for j,(label,value) in enumerate(cols):
+            cx=x+j*w/3;pdf.set_xy(cx,y)
+            _text(pdf,label,8,RUST,4.5,cx,w/3-3)
+            _text(pdf,value,16,INK,8,cx,w/3-3,family="serif")
+        pdf.set_y(y+16);_rule(pdf)
+    seen_links=seen_links if seen_links is not None else set()
     for stays in groups.values():
         first=stays[0][1];dates="、".join(str(d.get("date") or "")[5:] for d,_ in stays)
         try:
@@ -569,17 +642,21 @@ def _lodging(pdf,v):
             if len(ds)>1 and all(b-a==timedelta(days=1) for a,b in zip(ds,ds[1:])):
                 dates=ds[0].strftime("%m-%d")+" 至 "+ds[-1].strftime("%m-%d")
         except (TypeError,ValueError):pass
-        detail=journal.text(first.get("address"))+" · "+" / ".join(f"{str(d.get('date') or '')[5:]} {journal.price(it).removesuffix(' · 估算')}" for d,it in stays)
+        detail=journal.text(first.get("address"))
+        if len(stays)>1:detail+=" · "+" / ".join(f"{str(d.get('date') or '')[5:]} {journal.price(it).removesuffix(' · 估算')}" for d,it in stays)
+        q=str(first.get("hotel_quality_note") or "")
+        if q:detail+=" · "+q
         total=sum(journal.number(it.get("cost")) or 0 for _,it in stays)
-        if first.get("hotel_quality_note"): detail+=" · "+first["hotel_quality_note"]
-        _record(pdf,f"{len(stays)} 晚\n{dates}",journal.text(first.get("name"),"住宿待定"),detail,journal.money(total))
+        price=journal.money(total)
+        _record(pdf,f"{len(stays)} 晚\n{dates}",journal.text(first.get("name"),"住宿待定"),detail,price,links=_item_links(first,seen_links))
     for day in missing:_record(pdf,journal.text(day.get("date")),"住宿待确认","该晚没有住宿条目。","房费待核实")
     if not groups and len(v["days"])<=1:_text(pdf,"当日往返，无住宿安排。",11,MUTED)
 
 
 def _ledger(pdf,v,seen_links=None):
     _section(pdf,"03   /   TRAVEL EXPENSES","费用手账","参考预算，实际消费以出票与入住价格为准。",compact=True)
-    _text(pdf,journal.money(v["total"]),27,INK,12,family="serif")
+    _text(pdf,journal.money(v["total"]),36,INK,16,family="serif")
+    if v["people"]:_text(pdf,"人均 "+journal.money(v["total"]/v["people"]),13,RUST,7,family="serif")
     _text(pdf,f'预算上限 {journal.money(v["cap"])} · {journal.budget_caption(v)}',10,RUST if v["pending"] else MUTED,5)
     if v["cap"]:
         y=pdf.get_y()+2;pdf.set_fill_color(*CREAM);pdf.rect(pdf.l_margin,y,pdf.epw,2.5,"F")
@@ -588,6 +665,13 @@ def _ledger(pdf,v,seen_links=None):
         pdf.set_y(y+6)
     # Category totals read across a single strip rather than four oversized rows.
     categories=list(v["budget"].get("breakdown",{}).items())
+    if v["total"]>0:
+        y=pdf.get_y()+1;xx=pdf.l_margin
+        colors=(RUST,INK,(116,133,120),(198,174,131))
+        for k,(_,amount) in enumerate(categories):
+            part=pdf.epw*max(0,float(amount or 0))/v["total"]
+            pdf.set_fill_color(*colors[k%len(colors)]);pdf.rect(xx,y,part,5,"F");xx+=part
+        pdf.set_y(y+8)
     ncols=min(4,max(1,len(categories)));cw=pdf.epw/ncols
     for row in range(0,len(categories),ncols):
         if pdf.will_page_break(15):pdf.add_page()
@@ -610,16 +694,16 @@ def _ledger(pdf,v,seen_links=None):
         links=[link for it in costs if journal.accounting(it) for link in _item_links(it,seen_links)]
         # A narrow daily-total column and a denser item-level breakdown.
         x=pdf.l_margin;right=x+32;width=pdf.epw-32
-        pdf.set_font("noto",size=8.5)
-        lines=pdf.multi_cell(width,4.25,_clean(notes),align="L",dry_run=True,output="LINES") if notes else []
-        required=max(10,4.25*len(lines)+4.3*len(links))+3
+        pdf.set_font("noto",size=9.3)
+        lines=pdf.multi_cell(width,4.65,_clean(notes),align="L",dry_run=True,output="LINES") if notes else []
+        required=max(10,4.65*len(lines)+4.3*len(links))+3
         if pdf.will_page_break(required):pdf.add_page();_kicker(pdf,"DAILY EXPENSES / CONT.")
         y=pdf.get_y()
         _text(pdf,f'第 {day.get("day")} 天',8,MUTED,4.2,x,29)
         _text(pdf,journal.money(day_total),11,INK,5.1,x,29,family="serif")
         left_end=pdf.get_y()
         pdf.set_xy(right,y)
-        _text(pdf,notes,8.5,MUTED,4.25,right,width)
+        _text(pdf,notes,9.3,MUTED,4.65,right,width)
         if links:
             for label,url in links:_text(pdf,label,8,RUST,4.3,right,width,link=url)
         pdf.set_y(max(pdf.get_y(),left_end)+1)
@@ -638,6 +722,9 @@ def _guide(pdf,result,v,cover=None):
             _text(pdf,"• "+str(issue),10,RUST,5.2)
     _kicker(pdf,"TRAVEL CHECKLIST")
     tips=list(dict.fromkeys(str(t).strip() for t in v["tips"] if str(t).strip()))
+    # The model's day-by-day recap predates final venue selection. It duplicates the
+    # authoritative itinerary and can refer to superseded hotels; never publish it.
+    tips=[t for t in tips if not t.startswith(("简短攻略：","简短攻略:"))]
     if not tips: tips=["保存离线手册及购票订单，出发日查看天气预报。"]
     for entry in result.get("guide_tips") or []:
         if isinstance(entry,dict):
@@ -811,11 +898,13 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
     photos={key:(name,_press_photo(data)) for key,(name,data) in photos.items()}
     if feature:feature=(feature[0],_press_photo(feature[1]))
     _cover(pdf,result,v,feature)
+    _route_atlas(pdf,v,result)
     seen_links=set()
     for n,d in enumerate(v["days"]):
         _chapter(pdf,d,n+1,photos,seen_links)
     pdf.add_page()
-    _lodging(pdf,v)
+    _lodging(pdf,v,seen_links)
+    pdf.add_page()
     _ledger(pdf,v,seen_links)
     _guide(pdf,result,v,cover if feature else None)
     return bytes(pdf.output())

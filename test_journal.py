@@ -70,6 +70,32 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(html.count("data:image/jpeg;base64,"),2)
             self.assertNotIn("https://example.test",html)
 
+    def test_roadtrip_atlas_requires_real_coordinates(self):
+        r=self.result()
+        r["constraints"]["local_self_drive"]=True
+        r["itinerary"]["days"]=[{"day":i,"date":f"2027-01-0{i}","items":[
+            {"type":"hotel","name":f"酒店{i}","lng":87-i,"lat":43+i}]} for i in (1,2,3)]
+        pdf=pdf_export._ItineraryPDF("路线测试")
+        pdf.add_page()
+        pdf_export._route_atlas(pdf,journal.overview(r),r)
+        self.assertEqual(pdf.page_no(),2)
+        self.assertTrue(bytes(pdf.output()).startswith(b"%PDF"))
+        for d in r["itinerary"]["days"]:d["items"][0].pop("lng")
+        pdf=pdf_export._ItineraryPDF("路线测试");pdf.add_page()
+        pdf_export._route_atlas(pdf,journal.overview(r),r)
+        self.assertEqual(pdf.page_no(),1)
+
+    def test_guide_drops_stale_model_recap(self):
+        r=self.result()
+        r["itinerary"]["tips"]=["简短攻略：入住已经替换的酒店。","租车：检查轮胎。"]
+        pdf=pdf_export._ItineraryPDF("攻略")
+        pdf.add_page()
+        with patch("travel_agent.pdf_export._text",wraps=pdf_export._text) as text:
+            pdf_export._guide(pdf,r,journal.overview(r))
+        strings=[str(c.args[1]) for c in text.call_args_list]
+        self.assertTrue(any("检查轮胎" in t for t in strings))
+        self.assertFalse(any("已经替换" in t for t in strings))
+
     def test_pdf_keeps_booking_and_photo_links_without_duplicate_annotations(self):
         r=self.result()
         first,second=r["itinerary"]["days"][0]["items"]
