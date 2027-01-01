@@ -53,6 +53,9 @@ def run():
      p.goto(url+'/');p.wait_for_function('live===true')
      data=p.request.post(url+'/api/poll',data=json.dumps({'job':'smoke'}),headers=h).json();initial=data['plans'][0];old=initial['edition_id'];ref=initial['source_ref']
      p.evaluate('r=>{choices=r.plans;enter(choices[0],0)}',data);p.wait_for_function('plan.visit_progress!==null')
+     # Real browser executes the same grouping helper used by the hotel panel.
+     groups=p.evaluate("""()=>{const h={name:'合成门店',type:'hotel',address:'测试门牌',lng:1,lat:2,hotel_quality:{state:'verified',url:'https://example.test/fixture'}};return hotelGroups({days:[{date:'2027-01-01',items:[h]},{date:'2027-01-02',items:[h]},{date:'2027-01-03',items:[{...h,lng:2}]}]}).map(g=>g.rows.length)}""")
+     assert groups==[2,1],groups
      p.locator('[data-a=save]').click();p.wait_for_function("document.body.innerText.includes('已保存浏览器副本及本机正式原件')")
      p.locator('[data-a="stop:3"]').click();p.locator('#sheet [data-a=close]').click()
      p.locator('[data-a=adjust]:visible').first.click();p.locator('#verifiedDelay [name=ready]').fill('14:00');p.locator('#verifiedDelay [name=from_previous]').check();p.locator('#verifiedDelay [name=prefix]').check();p.locator('#verifiedDelay [name=early]').check();assert p.locator('#verifiedDelay [name=shorten]').is_disabled()

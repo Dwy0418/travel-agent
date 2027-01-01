@@ -38,6 +38,17 @@ class HotelQuality(TestCase):
         forged=deepcopy(p);forged['hotel_quality_evidence']['cleanliness_5']=5.0
         self.assertIsNone(q.record(forged))
 
+    def test_primary_proof_cannot_be_reused_with_changed_coordinates_or_scale(self):
+        h=next(x for x in roadtrip_sources.HOTELS if '阳光恒昌' in x['name'])
+        p=hotel_fixture(h);self.assertEqual(q.record(p),h)
+        changed=dict(p,lng=p['lng']+0.1);self.assertIsNone(q.record(changed))
+        changed=deepcopy(p);changed['hotel_quality_evidence']['cleanliness_5']=5.0;self.assertIsNone(q.record(changed))
+        legacy=deepcopy(p);legacy.pop('hotel_quality_evidence');self.assertEqual(q.record(legacy),h)
+        self.assertEqual(q.requirements({'hotel_requirements':'卫生评分不能低于4.8/5'})['min_clean'],4.8)
+        r=released();r['constraints']['hotel_requirements']='卫生评分至少8.0/10';r['itinerary']['days'][0]['items'][-1].update(p)
+        self.assertTrue(any('10分制' in x for x in journal.release_problems(r)))
+        self.assertFalse(q.satisfies(h,q.requirements(r['constraints'])))
+
     def test_hard_release_gate_never_accepts_model_claim_or_overstated_score(self):
         r=released();r['constraints']['hotel_requirements']='卫生评分至少4.8分，2024年以来开业'
         generic=r['itinerary']['days'][0]['items'][-1]

@@ -25,9 +25,10 @@ def requirements(c):
                 elif any(w in clause for w in ('餐厅','餐饮','景点','景区','机票','交通','航班')):accommodation=False
                 if not accommodation:continue
             if any(word in clause for word in SOFT) or re.search(r'(?:不要|不选|拒绝)\s*(?:住|选择|安排)?\s*20\d{2}',clause):continue
-            clean=re.search(r'(?:卫生(?:口碑)?(?:评分|分数|分)?|清洁(?:评分|分数))\s*(?:必须|要)?\s*(?:(至少|不低于|不少于|≥|>=|高于|大于)\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*(?:/\s*5|分)?\s*(以上|及以上|或以上|起|\+)?',clause)
-            if clean and (clean[1] or clean[3] or '必须' in clause or '硬要求' in clause):
+            clean=re.search(r'(?:卫生(?:口碑)?(?:评分|分数|分)?|清洁(?:评分|分数))\s*(?:必须|要)?\s*(?:(至少|不低于|不少于|不能低于|不得低于|≥|>=|高于|大于)\s*)?(\d{1,2}(?:\.\d{1,2})?)\s*(?:/\s*(\d{1,2})|分)?\s*(以上|及以上|或以上|起|\+)?',clause)
+            if clean and (clean[1] or clean[4] or '必须' in clause or '硬要求' in clause):
                 score=float(clean[2])
+                if clean[3] and int(clean[3])!=5:out['unsupported_scale']=int(clean[3])
                 # Scores outside the rating scale are not silently clamped.
                 strict=clean[1] in ('高于','大于')
                 out['min_clean'],out['strict_clean']=max((out.get('min_clean',-1),out.get('strict_clean',False)),(score,strict))
@@ -66,13 +67,16 @@ def record(item):
         if not item.get('query_city') or not all(isfinite(float(item[k])) for k in ('lng','lat')):return None
     except (ValueError,TypeError,KeyError):return None
     url=str(item.get('hotel_quality_url') or '')
+    if 'hotel_quality_evidence' in item:
+        proof=item['hotel_quality_evidence']
+        if not isinstance(proof,dict) or not _same_identity(item,proof.get('map_identity')):return None
+        h=roadtrip_sources.match({**item,'tel':proof['map_identity'].get('public_business_phone')})
+        if h and h['url']==url==proof.get('catalog_url') and proof.get('opened_year')==h['year'] and proof.get('cleanliness_5')==h.get('clean') and proof.get('checked_at')==(h.get('source_checked_at') or '2026'):return h
+        return None
+    # Legacy direct-address records can still be re-identified from the exact
+    # published branch and URL; alternate addresses need retained phone proof.
     h=roadtrip_sources.match(item)
-    if h and h['url']==url:return h
-    proof=item.get('hotel_quality_evidence')
-    if not isinstance(proof,dict) or not _same_identity(item,proof.get('map_identity')):return None
-    h=roadtrip_sources.match({**item,'tel':proof['map_identity'].get('public_business_phone')})
-    if h and h['url']==url==proof.get('catalog_url') and proof.get('opened_year')==h['year'] and proof.get('cleanliness_5')==h.get('clean') and proof.get('checked_at')==(h.get('source_checked_at') or '2026'):return h
-    return None
+    return h if h and h['url']==url else None
 
 
 def public(item):
@@ -100,7 +104,7 @@ def summary(result):
 
 
 def satisfies(h,req):
-    if not h:return False
+    if not h or 'unsupported_scale' in req:return False
     if 'min_clean' in req:
         score=h.get('clean')
         if score is None or score<req['min_clean'] or req['strict_clean'] and score==req['min_clean']:return False
@@ -110,6 +114,7 @@ def satisfies(h,req):
 def audit(result):
     req=requirements(result.get('constraints') or {})
     if not req:return []
+    if 'unsupported_scale' in req and rows(result):return [f"要求卫生评分为{req['unsupported_scale']}分制；当前独立来源是5分制，不跨平台换算，请明确评分口径。"]
     faults=[]
     for day,it in rows(result):
         h=record(it);who=f"第{day}晚「{it.get('name')}」"
