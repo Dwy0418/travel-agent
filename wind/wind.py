@@ -122,7 +122,7 @@ def present(r):
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
                 preparation=preparation.build(r),
-                tips=[x for x in (it.get('tips') or []) if isinstance(x,str)][:15],
+                tips=preparation.guide_tips(r)[:15],
                 issues=[str(s) for s in r.get('issues') or []][:15],
                 source='示例' if r.get('example') or r.get('source')=='example' else
                        '草稿' if r.get('draft') or r.get('source')=='draft' else '规划结果',

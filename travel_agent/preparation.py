@@ -272,7 +272,7 @@ def build(result, *, today=None):
 
     all_identity = [(_identity(item),_due(d),_timing(item)) for _,d,item in flat]
     add("pack",STAGES[1],"随身保存行程和订单资料",
-        "下载离线手册，备好所需证件、已有订单及紧急联络方式。涉出入境国/地区按个人证件及官方规定确认。",
+        "下载离线手册、住宿地址和已有订单；备好所需证件及紧急联络方式，实名预约按场馆要求携带证件。涉出入境国/地区按个人证件及官方规定确认。",
         "出发前",_due(start,-2),(all_identity,people),(),"已准备好资料")
     add("last_check",STAGES[2],"出门前查看实际天气、路况与班次",
         "按已确认的订单、临时公告与实际交通调整出发时间，不把规划时刻当成登机或验票承诺。",
@@ -325,3 +325,57 @@ def export_text(result):
                       f"建议办理日：{task['due_label']} · {task['detail']}"]
             lines += [f"{link['label']}：{link['url']}" for link in task["links"]]
     return "\n".join(lines)
+
+
+def guide_tips(result):
+    """Preserve unique advice; do not duplicate generic worklist actions or local-trip cross-city boilerplate."""
+    it=result.get("itinerary") or {}
+    c=result.get("constraints") or {}
+    days=it.get("days") or []
+    visits=[x for d in days for x in d.get("items") or [] if x.get("type")=="attraction"]
+    local=bool(c.get("local_only") or (_city(c.get("origin")) and _city(c.get("origin"))==_city(c.get("city"))))
+    ticket_names={_s(x.get("name")) for x in visits if x.get("needs_booking") or x.get("booking_required")
+                  or (tools._to_float(x.get("cost")) or 0)>0}
+    tips=[]
+    for raw in it.get("tips") or []:
+        tip=_s(raw)
+        if not tip or tip.startswith(("简短攻略：","简短攻略:")):
+            continue
+        if days and not (result.get("example") or result.get("draft")):
+            if local and "出发前核对景区开放、区间交通和跨城返程安排" in tip:
+                continue
+            if tip=="出行：保存离线旅行手册、酒店地址与电子票；跨城接驳日提前按时间轴出发。":
+                continue
+            if tip.startswith("预约：") and "，按照行程日期在官方购票或预约渠道实名办理" in tip:
+                named=set(tip.removeprefix("预约：").split("，按照行程日期",1)[0].split("、"))
+                if named and named<=ticket_names:
+                    continue
+        tips.append(tip)
+    return list(dict.fromkeys(tips))
+
+
+def markdown_lines(result):
+    """Same dated worklist in the ordinary Markdown travel handbook."""
+    prep=build(result)
+    if prep["demo"] or not prep["tasks"]:
+        return []
+    lines=["", "## 行前准备", "", NOTICE,
+           f"已自行确认 {prep['done']} / {prep['total']} 项", ""]
+    lines += ["- 先处理："+b for b in prep["blockers"]]
+    for stage in STAGES:
+        tasks=[t for t in prep["tasks"] if t["stage"]==stage]
+        if not tasks:
+            continue
+        lines += ["", "### "+stage, ""]
+        for task in tasks:
+            tick="[x]" if task["done"] else "[ ]"
+            lines += [f"- {tick} **{task['due'] or '日期确定后'} · {task['title']}** · {task['when']}",
+                      "  "+task["detail"]]
+            if task["links"]:
+                links=[]
+                for link in task["links"]:
+                    label=link["label"].replace("[","（").replace("]","）")
+                    url=link["url"].replace(" ","%20").replace("(","%28").replace(")","%29")
+                    links.append(f"[{label}]({url})")
+                lines += ["  来源："+" / ".join(links)]
+    return lines

@@ -141,6 +141,27 @@ class Preparation(unittest.TestCase):
         self.assertTrue(any(x["url"]==museum["opening_url"] for x in next(t for t in q["tasks"] if t["category"]=="opening")["links"]))
         self.assertIsNone(place_sources.price(dict(museum,query_city="北京市"),"北京市","2027-01-06"))
 
+    def test_text_worklist_uses_same_tasks_and_omits_only_duplicate_boilerplate(self):
+        from travel_agent import agent
+        r=sample()
+        r["constraints"]["local_only"]=True
+        r["itinerary"]["tips"]=[
+            "本次根据地图候选自动排程。详情请查看每日安排。",
+            "博物馆：出发前核对景区开放、区间交通和跨城返程安排；实际车程变化时预留接驳余量。",
+            "预约：博物馆，按照行程日期在官方购票或预约渠道实名办理，入场携带身份证。",
+            "出行：保存离线旅行手册、酒店地址与电子票；跨城接驳日提前按时间轴出发。",
+            "特色：古城夜间仍请以现场管理为准。"]
+        q=preparation.build(r);t=q["tasks"][0]
+        preparation.mark(r,t["id"],True)
+        doc=agent.render_markdown(r)
+        self.assertIn("## 行前准备",doc)
+        self.assertIn("已自行确认 1 / 13 项",doc)
+        self.assertIn("https://flight.example/schedule",doc)
+        self.assertIn("本次根据地图候选自动排程",doc)
+        self.assertIn("特色：古城夜间仍请以现场管理为准",doc)
+        self.assertNotIn("跨城返程安排",doc)
+        self.assertNotIn("预约：博物馆，按照行程日期",doc)
+
     def test_storage_and_export_are_private_and_explicit(self):
         r=sample()
         t=preparation.build(r)["tasks"][0]
@@ -210,6 +231,7 @@ class PreparationInterface(unittest.TestCase):
         key="prep_"+r["_local_id"]+"_"+task["id"]
         self.click(key)
         self.assertEqual(preparation.build(self.a.session_state["result"])["done"],1)
+        self.assertIn("已自行确认 1 / 13 项",self.a.session_state["result"]["markdown"])
         self.assertEqual(preparation.build(store.history_get(r["_local_id"]))["done"],1)
         self.click(key)
         self.assertEqual(preparation.build(self.a.session_state["result"])["done"],0)

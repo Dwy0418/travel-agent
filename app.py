@@ -11174,6 +11174,7 @@ def render_preparation(result: dict[str, Any]) -> None:
                     label = "撤销完成标记" if task["done"] else task["action"]
                     if st.button(label, key="prep_"+ident+"_"+task["id"], help="仅记录你自行完成的事情，不会下单或修改行程。"):
                         if preparation.mark(result, task["id"], not task["done"]):
+                            result["markdown"] = agent.render_markdown(result)
                             ok, reason = store.update_preparation(ident, result["itinerary"][preparation.CHECKED_KEY])
                             if not ok:
                                 st.session_state["_prep_save_warning"] = reason

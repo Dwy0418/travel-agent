@@ -98,6 +98,7 @@ def price_pending(item):
     return "待核实" in price(item)
 
 def overview(result):
+    from . import preparation
     c=result.get("constraints") or {}; it=result.get("itinerary") or {}
     days=it.get("days") or []; budget=tools.summarize_cost(it) if days else dict(result.get("budget") or {})
     prior=result.get("budget") or {}
@@ -114,7 +115,7 @@ def overview(result):
         "people":c.get("people") or 1,"start":text(c.get("start_date") or (days[0].get("date") if days else None),"日期待定"),"origin":text(c.get("origin")),
         "pace":text(c.get("pace") or c.get("preferences"),"随心而行"),"budget":budget,"total":total,"cap":cap,
         "pending":missing,"missing_stays":missing_stays,"status":status,"issues":issues,"summary":text(it.get("summary")),
-        "tips":list(dict.fromkeys(text(t) for t in it.get("tips") or [] if text(t)))}
+        "tips":preparation.guide_tips(result)}
 
 def budget_caption(v):
     missing_stays=v.get("missing_stays") or 0

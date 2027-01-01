@@ -3296,7 +3296,7 @@ TRANSPORT_LABELS = zh_labels.TRANSPORT_LABELS
 
 def render_markdown(result: dict[str, Any], *, include_diagnostics: bool = False) -> str:
     """Reader-facing magazine text. Engineering traces are opt-in, not part of an export."""
-    from . import journal
+    from . import journal, preparation
     v=journal.overview(result); c=result.get("constraints") or {}
     itinerary=result.get("itinerary") or {}
     lines=[f'# {v["city"].removesuffix("市")} · 私人旅行杂志', "", "SUIFENG / PRIVATE TRAVEL JOURNAL", "",
@@ -3332,6 +3332,7 @@ def render_markdown(result: dict[str, Any], *, include_diagnostics: bool = False
     lines.extend([f'| **已计价小计** | **{journal.money(v["total"])}** |',"",journal.budget_caption(v),""])
     for _,d,it in tools.iter_cost_items(itinerary):
         if journal.price_pending(it): lines.append(f'- 第 {d.get("day")} 天 · {it.get("name")} · {journal.price(it)}')
+    lines.extend(preparation.markdown_lines(result))
     lines.extend(["","## 出发攻略",""])
     for issue in v["issues"]: lines.append("- 待确认："+issue)
     for tip in v["tips"]: lines.append("- "+tip)
