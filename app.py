@@ -7353,7 +7353,7 @@ def render_today(result):
         execution_ui.render(result, day_no, picked, _commit_revision, _undo_one)
         from travel_agent import weather_refresh_ui
         weather_refresh_ui.render(result,day_no)
-        snapshot = deepcopy(result)
+        snapshot = _export_snapshot(result)
         st.download_button("下载离线随身手册（.html）", data=lambda: nowmod.carry_on_html(snapshot, strict=not (snapshot.get("example") or snapshot.get("draft")),today=stamp.date()).encode("utf-8"),
                                file_name=f"{c.get('city') or '行程'}-随身版.html", mime="text/html",
                                key="carry_download", width="stretch", on_click="ignore",
@@ -10218,6 +10218,10 @@ def _commit_revision(new, message):
     history.append(deepcopy(s["result"]))
     del history[:-8]
     _reapply_budget(new)
+    if s["result"].get("release_checked") and new.get("release_checked"):
+        from travel_agent import preparation_progress
+        try:preparation_progress.transfer(s["result"],new)
+        except preparation_progress.ProgressError as exc:s["_prep_save_warning"]=str(exc)
     new["markdown"] = agent.render_markdown(new)
     s["result"] = new
     s["_targeted_note"] = message
@@ -11111,7 +11115,10 @@ def _render_plan_choices(choices: list[dict[str, Any]]) -> None:
 
 def render_preparation(result: dict[str, Any]) -> None:
     """Work list computed from the final plan, not from model-written tips."""
-    prep = preparation.build(result)
+    from travel_agent import preparation_progress
+    formal=bool(result.get("release_checked"))
+    try:prep=preparation_progress.read(result) if formal else preparation.build(result)
+    except preparation_progress.ProgressError as exc:st.warning(str(exc));return
     st.markdown(journal.preparation_header_html(prep), unsafe_allow_html=True)
     if prep["blockers"]:
         with st.expander(f"先处理 {len(prep['blockers'])} 项规划问题", expanded=True):
@@ -11131,13 +11138,15 @@ def render_preparation(result: dict[str, Any]) -> None:
                     ident = str(result.get("_local_id") or "current")
                     label = "撤销完成标记" if task["done"] else task["action"]
                     if st.button(label, key="prep_"+ident+"_"+task["id"], help="仅记录你自行完成的事情，不会下单或修改行程。"):
-                        if preparation.mark(result, task["id"], not task["done"]):
+                        if formal:
+                            try:preparation_progress.mark(result,task['id'],not task['done'])
+                            except preparation_progress.ProgressError as exc:st.warning(str(exc))
+                            else:st.rerun()
+                        elif preparation.mark(result, task["id"], not task["done"]):
                             result["markdown"] = agent.render_markdown(result)
                             ok, reason = store.update_preparation(ident, result["itinerary"][preparation.CHECKED_KEY], current=result)
-                            if not ok:
-                                st.session_state["_prep_save_warning"] = reason
-                            elif reason:
-                                st.session_state["_prep_save_info"] = reason
+                            if not ok:st.session_state["_prep_save_warning"] = reason
+                            elif reason:st.session_state["_prep_save_info"] = reason
                             st.rerun()
     warning = st.session_state.pop("_prep_save_warning", "")
     if warning:
@@ -11145,9 +11154,18 @@ def render_preparation(result: dict[str, Any]) -> None:
     info = st.session_state.pop("_prep_save_info", "")
     if info:
         st.info(info)
-    st.caption("此清单不会改变预约时段。已订的固定时段可在每日行程中另行锁定。")
-    st.download_button("下载随身行前清单", data=preparation.export_text(result), mime="text/plain",
+    st.caption("同一正式本机版本的自确认与伴旅同步，不改变参考行程、价格或预约。私人随身清单可含你的完成标记。")
+    st.download_button("下载私人行前清单", data=preparation.export_text(preparation_progress.snapshot(result,include_private=True) if formal else result), mime="text/plain",
                        file_name="随风-行前清单.txt", key="prep_download", on_click="ignore")
+
+
+def _export_snapshot(result):
+    from travel_agent import preparation_progress
+    key="export_private_preparation_"+str(result.get("_local_id") or "current")+"_"+journal.edition_id(result)
+    try:return preparation_progress.snapshot(result,include_private=bool(st.session_state.get(key)))
+    except preparation_progress.ProgressError:
+        st.warning("私人确认状态暂无法读取，此次仅导出不含私人状态的手册。")
+        return preparation_progress.snapshot(result)
 
 
 def show_result(result: dict[str, Any]) -> None:
@@ -11271,7 +11289,9 @@ def show_result(result: dict[str, Any]) -> None:
         st.markdown("#### 翻开你的专属旅行手册")
     with head_cols[1]:
         # 延迟生成，避免打开或修改行程时等待所有照片下载。
-        snapshot = deepcopy(result)
+        if result.get("release_checked"):
+            st.checkbox("含我的行前确认（私人使用）",key="export_private_preparation_"+str(result.get("_local_id") or "current")+"_"+journal.edition_id(result),value=False,help="默认不在分享手册透露自确认状态。")
+        snapshot = _export_snapshot(result)
         full_width_download(
             "下载杂志 PDF", data=lambda: pdf_export.build_itinerary_pdf(snapshot,strict=not (snapshot.get("example") or snapshot.get("draft"))),
             file_name=f"{c['city']}-{c['days']}天私人旅行杂志.pdf",

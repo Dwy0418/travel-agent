@@ -293,7 +293,9 @@ def preparation_header_html(prep):
     done,total=prep["done"],prep["total"]
     ratio=round(100*done/total) if total else 0
     pending=next((task for task in prep["tasks"] if not task["done"]),None)
-    if prep["blockers"]:
+    if prep.get("private_hidden"):
+        next_step="按建议办理日逐项安排，私人确认状态未随文件展示。"
+    elif prep["blockers"]:
         next_step="先完成下面的规划问题，再按清单办理。"
     elif pending:
         next_step="下一件事 · "+pending["title"]+"（建议 "+pending["due_label"]+"）"
@@ -302,8 +304,8 @@ def preparation_header_html(prep):
     return (f'<div class="journal"><section class="journal-panel journal-preparation">'
             '<div class="journal-kicker">BEFORE YOU GO / READY TO TRAVEL</div>'
             '<h2>出发之前，一件一件准备好</h2>'
-            f'<div class="journal-prep-progress"><strong>{done}<span> / {total}</span></strong><span>项已自行确认</span></div>'
-            f'<div class="journal-bar"><i style="width:{ratio}%"></i></div>'
+            +(f'<div class="journal-prep-progress"><strong>{total}</strong><span>项办理事项 · 未附私人状态</span></div>' if prep.get("private_hidden") else f'<div class="journal-prep-progress"><strong>{done}<span> / {total}</span></strong><span>项已自行确认</span></div><div class="journal-bar"><i style="width:{ratio}%"></i></div>')
+            +
             f'<div class="journal-prep-next">{escape(next_step)}</div>'
             f'<p class="journal-detail">{escape(preparation.NOTICE)}</p></section></div>')
 
@@ -317,7 +319,7 @@ def preparation_task_html(task):
             f'<div class="journal-name">{escape(task["title"])}</div>'
             f'<div class="journal-prep-when">{escape(task["when"])}</div>'
             f'<div class="journal-detail">{escape(task["detail"])}</div>'
-            f'<div class="journal-prep-state">{"已自行确认" if task["done"] else "尚未标记完成"}'
+            f'<div class="journal-prep-state">{"办理建议" if task.get("private_hidden") else "已自行确认" if task["done"] else "尚未标记完成"}'
             +("　"+links if links else "")+'</div></div></div>')
 
 

@@ -192,6 +192,10 @@ def save_revision(result: dict, name: str = "") -> tuple[bool, str]:
     if not label.endswith(" · 修订版"):label+=" · 修订版"
     ok, why = save_trip(new, label)
     if ok:
+        if result.get("release_checked"):
+            from . import preparation_progress
+            try:preparation_progress.transfer(result,new)
+            except preparation_progress.ProgressError as exc:why=str(exc)
         result["_local_id"] = new["_local_id"]
     return ok, why
 

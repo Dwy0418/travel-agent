@@ -39,20 +39,20 @@ function prepPayload(p){
 function prepTaskText(p){
  const q=p.preparation;
  if(!q)return ['行前准备：请返回本机规划版生成实际办理清单。'];
- return ['已自行确认 '+q.done+' / '+q.total+' 项（非订单确认）',
+ return [q.private_hidden?'办理事项 '+q.total+' 项 · 未附私人状态':'已自行确认 '+q.done+' / '+q.total+' 项（非订单确认）',
   '建议办理日并非官方开售或截止时间。',
   ...(q.blockers||[]).map(x=>'先处理：'+x),
   ...prepStages.flatMap(stage=>[stage,...q.tasks.filter(t=>t.stage===stage).flatMap(t=>[
-   (t.done?'[已自行确认] ':'[ ] ')+t.title+' · '+t.when,
+   (q.private_hidden?'':t.done?'[已自行确认] ':'[ ] ')+t.title+' · '+t.when,
    '建议办理日 '+t.due_label+' · '+t.detail,
    ...t.links.map(link=>link.label+'：'+link.url)])])];
 }
 function prepTaskPrintLines(p){
  const q=p.preparation;
  if(!q)return ['样册仅供体验，不含真实订单或办理安排。'];
- return ['行前清单 · 已自行确认 '+q.done+' / '+q.total+' 项。建议办理日不是官方截止时间。',
+ return [q.private_hidden?'行前清单 · '+q.total+' 项办理事项，未附私人状态。':'行前清单 · 已自行确认 '+q.done+' / '+q.total+' 项。建议办理日不是官方截止时间。',
   ...q.blockers.map(x=>'先处理：'+x),
-  ...q.tasks.map(t=>t.stage+' · '+(t.due||'日期确定后')+' · '+t.title+' · '+t.when+(t.done?' · 已自行确认':' · 未标记'))];
+  ...q.tasks.map(t=>t.stage+' · '+(t.due||'日期确定后')+' · '+t.title+' · '+t.when+(q.private_hidden?'':t.done?' · 已自行确认':' · 未标记'))];
 }
 function prepTaskRow(t){
  const links=t.links.map(link=>external(link.url,safe(link.label))).filter(Boolean).join(' · ');
@@ -79,21 +79,20 @@ function updatePrepProgress(q){
  $('#prep-progress').style.width=(q.total?Math.round(q.done/q.total*100):0)+'%';
  document.querySelectorAll('[data-stage-count]').forEach(el=>{const tasks=q.tasks.filter(t=>t.stage===prepStages[Number(el.dataset.stageCount)]);el.textContent=tasks.filter(t=>t.done).length+' / '+tasks.length+' 项'});
 }
+function applyPrepState(q){
+ plan.preparation=q;plan.prepChecked=Object.fromEntries(q.tasks.filter(t=>t.done).map(t=>[t.id,true]));if(saved.some(x=>x.id===plan.id))save(false);
+}
 async function prep(){
- if(!plan)return home();
- const current=plan;
+ if(!plan)return home();const current=plan;
  if(!plan.demo&&live){
-  view('prep','<div class="screen">'+nav('')+'<main class="wrap prep"><div class="kicker">BEFORE YOU GO</div><h1>整理你的出发清单</h1><p role="status">正在从当前行程提取酒店、票务和需要核对的条件…</p>'+b('trip','返回每天行程 →','plain')+'</main></div>');
+  view('prep','<div class="screen">'+nav('')+'<main class="wrap prep"><div class="kicker">BEFORE YOU GO</div><h1>整理你的出发清单</h1><p role="status">正在读取正式原件及本机自确认状态…</p>'+b('trip','返回每天行程 →','plain')+'</main></div>');
   try{
-   const q=await api('prepare',prepPayload(plan));
-   if(plan!==current||page!=='prep')return;
-   plan.preparation=q;
-   plan.prepChecked=Object.fromEntries(q.tasks.filter(t=>t.done).map(t=>[t.id,true]));
-   if(saved.some(x=>x.id===plan.id))save(false);
-  }catch{
-   if(plan!==current||page!=='prep')return;
-   plan.preparation=null;
-  }
+   if(!plan.source_ref||plan.localEdited||!plan.release_checked)throw Error('需要正式原件');
+   const legacy=Array.from(new Set([...(plan._legacyPrepPending||[]),...(plan._legacyPrepArchive||[]),...Object.entries(plan.prepChecked||{}).filter(([id,v])=>v===true).map(([id])=>id)]));
+   const q=await api('preparation_read',{reference:plan.source_ref});if(plan!==current||page!=='prep')return;
+   const active=new Set(q.tasks.filter(t=>!t.done).map(t=>t.id));plan._legacyPrepPending=q.initialized?[]:legacy.filter(id=>active.has(id));if(q.initialized)plan._legacyPrepArchive=legacy.filter(id=>active.has(id));
+   applyPrepState(q);
+  }catch{if(plan!==current||page!=='prep')return;plan.preparation=null;}
  }
  renderPrep();
 }
@@ -107,19 +106,19 @@ function renderPrep(){
  const mealRows=a.dining.map(v=>'<div class="prep-group"><h3>第 '+(v.day+1)+' 天 · '+safe(short(a.days[v.day].date))+'</h3>'+(v.items.length?v.items.map(x=>prepLine(x,v.day,a.days[v.day].items.indexOf(x))).join(''):'<p class="prep-gap">尚未选到具体餐厅。</p>')+'</div>').join('');
  const rideRows=a.days.map((d,di)=>(d.items||[]).map((x,i)=>({x,di,i})).filter(v=>v.x.type==='transport').map(v=>prepLine(v.x,v.di,v.i)).join('')).join('');
  view('prep','<div class="screen">'+nav('')+'<main class="wrap prep"><div class="between prep-head"><div><div class="kicker">BEFORE YOU GO &nbsp; / &nbsp; 行前总览</div><h1>'+safe(plan.city)+'，准备好了吗？</h1><p class="muted">'+safe(plan.days.length)+' 天 · '+safe(plan.people)+' 人 · '+safe(short(plan.start))+' 出发</p></div>'+b('trip','返回每天行程 →','plain')+'</div>'+sample+
- (q?readyMarkup(q):'')+'<details class="prep-resources" '+(!q?'open':'')+'><summary>参考信息 · 住宿、餐食、交通与费用</summary>'+
+ (q?readyMarkup(q)+(plan._legacyPrepPending?.length?'<div class="hint"><p>这台浏览器还有 '+plan._legacyPrepPending.length+' 项旧的自行确认尚未同步。只在本机账本尚未初始化时可明确迁移，不会覆盖其他界面的新确认。</p><button id="prepMigrate" class="plain wide">同步旧浏览器确认</button></div>':'')+(plan._legacyPrepArchive?.length?'<small>旧浏览器确认记录仍保留，但不会覆盖本机共享状态；请逐项重新确认。</small>':'')+'<div id="prepSyncStatus" aria-live="polite" class="small"></div>':'')+'<details class="prep-resources" '+(!q?'open':'')+'><summary>参考信息 · 住宿、餐食、交通与费用</summary>'+
  '<div class="prep-stats"><div><strong>'+included+' / '+a.nights+'</strong><span>晚住宿已列出</span></div><div><strong>'+eaten+' / '+a.days.length+'</strong><span>'+(plan.demo?'天用餐区域示意':'天餐食已列出')+'</span></div><div><strong>'+a.unknown.length+'</strong><span>项费用待核实</span></div></div>'+
  '<div class="prep-grid"><section class="prep-section"><div class="between"><h2>住在哪里</h2>'+b('hotel','只看住宿','prep-link')+'</div>'+hotelRows+'</section>'+
  '<section class="prep-section"><div class="between"><h2>吃什么</h2>'+b('food','只看餐食','prep-link')+'</div>'+mealRows+'</section>'+
  '<section class="prep-section"><h2>怎么走</h2>'+(!rideRows?'<p class="prep-gap">行程没有单列交通条目。步行路线或车费请在每天行程中核实。</p>':rideRows)+'</section>'+
  '<section class="prep-section"><h2>预算参考</h2><p class="red"><b>'+safe(summary.description)+'</b></p><p>'+safe(summary.amount)+'</p>'+b('cost','打开费用明细 →','prep-link')+'</section></div></details></main></div>');
- if(q)document.querySelectorAll('[data-prep-task-id]').forEach(input=>input.onchange=()=>{
-  const task=q.tasks.find(t=>t.id===input.dataset.prepTaskId);if(!task)return;
-  task.done=input.checked;plan.prepChecked ||= {};
-  if(task.done)plan.prepChecked[task.id]=true;else delete plan.prepChecked[task.id];
-  updatePrepProgress(q);
-  if(saved.some(x=>x.id===plan.id))save(false)
+ if(q)document.querySelectorAll('[data-prep-task-id]').forEach(input=>input.onchange=async()=>{
+  const task=q.tasks.find(t=>t.id===input.dataset.prepTaskId),p=plan;if(!task||!p.source_ref||p.localEdited)return;
+  input.disabled=true;try{const updated=await api('preparation_mark',{reference:p.source_ref,task:task.id,done:input.checked});if(plan!==p||page!=='prep')return;plan._legacyPrepArchive=Array.from(new Set([...(plan._legacyPrepArchive||[]),...(plan._legacyPrepPending||[])]));plan._legacyPrepPending=[];applyPrepState(updated);renderPrep()}
+  catch(err){input.checked=task.done;const status=$('#prepSyncStatus');if(status)status.textContent=err.message}finally{input.disabled=false}
  });
+ if($('#prepMigrate'))$('#prepMigrate').onclick=async e=>{const p=plan;e.target.disabled=true;try{const updated=await api('preparation_migrate',{reference:p.source_ref,tasks:p._legacyPrepPending,confirm:true});if(plan!==p||page!=='prep')return;p._legacyPrepPending=[];p._legacyPrepArchive=[];applyPrepState(updated);renderPrep()}catch(err){$('#prepSyncStatus').textContent=err.message;e.target.disabled=false}};
+
 }
 
 function food(){

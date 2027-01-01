@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -128,6 +128,12 @@ def present(r, reference=None):
             x['photos'] = [url for url in row.get('photos') or [] if isinstance(url, str) and url.startswith('https://')][:4]
             rows.append(x)
         days.append(dict(items=rows,title=journal.day_title(day),note=day.get('weather_note') or '',date=day.get('date')))
+    prep_warning=str(r.get('_prep_warning') or '')
+    if reference and r.get('release_checked'):
+        try:prep=preparation_progress.read({**r,'_local_id':reference['id']})
+        except preparation_progress.ProgressError as exc:
+            prep=preparation.build(preparation_progress.snapshot(r));prep_warning=str(exc)
+    else:prep=preparation.build(r)
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
@@ -136,7 +142,7 @@ def present(r, reference=None):
                 comparison=comparison.profile(r),
                 formal_budget={'total':overview['total'],'cap':overview['cap'],'pending':overview['pending'],'missing_stays':overview['missing_stays'],'caption':journal.budget_caption(overview)} if r.get('release_checked') else None,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
-                preparation=preparation.build(r),
+                preparation=prep,prep_warning=prep_warning,
                 tips=preparation.guide_tips(r)[:15],
                 issues=[str(s) for s in r.get('issues') or []][:15],
                 source='示例' if r.get('example') or r.get('source')=='example' else
@@ -206,6 +212,13 @@ def handle(op,p):
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
         context['request']=str(p.get('idea') or '')[:500]
         return {'report':accessibility_evidence.checklist(context)}
+    if op in ('preparation_read','preparation_mark','preparation_migrate'):
+        try:
+            result=wind_execution.source(p.get('reference'))
+            if op=='preparation_read':return preparation_progress.read(result)
+            if op=='preparation_mark':return preparation_progress.mark(result,p.get('task'),p.get('done'))
+            return preparation_progress.migrate(result,p.get('tasks'),confirm=p.get('confirm') is True)
+        except (revisions.Conflict,preparation_progress.ProgressError) as exc:return {'error':str(exc)}
     if op=='weather_refresh':
         try:return weather_refresh.refresh(wind_execution.source(p.get('reference')),p.get('day'))
         except (weather_refresh.WeatherIssue,revisions.Conflict) as exc:return {'error':str(exc)}
@@ -378,13 +391,13 @@ class Handler(BaseHTTPRequestHandler):
         try:
             res=wind_execution.source({'id':(qs.get('reference') or [''])[0],'fingerprint':(qs.get('fingerprint') or [''])[0]})
             if kind=='html':
-                if qs.get('prep')==['1']:
-                    allowed={t['id'] for t in preparation.build(res)['tasks']}
-                    res['itinerary'][preparation.CHECKED_KEY]={k:True for k in qs.get('checked',[])[:64] if k in allowed}
+                private=qs.get('private')==['1'] or qs.get('prep')==['1']
+                legacy=qs.get('checked',[])[:64] if qs.get('prep')==['1'] else None
+                res=preparation_progress.snapshot(res,include_private=private,legacy_ids=legacy)
                 data=now.carry_on_html(res,strict=True,today=date.today()).encode('utf8');mime='text/html; charset=utf-8';suffix='-离线旅行手册.html'
             else:
                 data=calendar_export.build(res);mime='text/calendar; charset=utf-8';suffix='-暂定行程.ics'
-        except (revisions.Conflict,journal.ReleaseError,calendar_export.CalendarError) as exc:
+        except (revisions.Conflict,journal.ReleaseError,calendar_export.CalendarError,preparation_progress.ProgressError) as exc:
             data=json.dumps({'error':str(exc)},ensure_ascii=False).encode('utf8')
             self.send_response(409);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.end_headers();return self.wfile.write(data)
         except Exception as exc:
@@ -410,9 +423,9 @@ class Handler(BaseHTTPRequestHandler):
             res=(jr.results[vi] if jr.results and 0<=vi<len(jr.results) else jr.result)
         if not res or not res.get('release_checked'): return self.send_error(409, '暂无通过验收的行程。')
         try:
-            if reference and qs.get('prep')==['1']:
-                allowed={t['id'] for t in preparation.build(res)['tasks']}
-                res['itinerary'][preparation.CHECKED_KEY]={k:True for k in qs.get('checked',[])[:64] if k in allowed}
+            private=bool(reference and (qs.get('private')==['1'] or qs.get('prep')==['1']))
+            legacy=qs.get('checked',[])[:64] if qs.get('prep')==['1'] else None
+            res=preparation_progress.snapshot(res,include_private=private,legacy_ids=legacy)
             data=pdf_export.build_itinerary_pdf(res,strict=True)
         except journal.ReleaseError:
             return self.send_error(409, '行程未通过成稿校验，请重新规划。')

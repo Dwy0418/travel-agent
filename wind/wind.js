@@ -337,7 +337,11 @@ function journalPhoto(d){
  return '<div class="journal-day-photo journal-empty"><span>DAY / FIELD NOTES</span><small>本日暂无地点实拍</small></div>'
 }
 function usablePhoto(v){return typeof v==='string'&&(/^(?:https:\/\/|data:image\/jpeg;base64,|\/api\/photo\?reference=)/i.test(v))}
-function journalMarkup(){
+function exportPrepPlan(includePrivate=false){
+ if(includePrivate||!plan.preparation)return plan;
+ const q={...plan.preparation,private_hidden:true,done:0,tasks:plan.preparation.tasks.map(t=>({...t,done:false}))};return {...plan,prepChecked:{},preparation:q};
+}
+function journalMarkup(includePrivate=false){
  const seen=new Set();
  function placePhoto(x){
   const u=(x.photo_checked?[x.journal_photo]:(x.photos||[])).find(v=>usablePhoto(v)&&!seen.has(x.photo_key||v));
@@ -345,17 +349,17 @@ function journalMarkup(){
   return '<figure class="pj-place-photo"><img src="'+safe(u)+'" alt="'+safe(x.name)+'" referrerpolicy="no-referrer">'+(x.photo_credit?'<figcaption>'+safe(x.photo_credit)+(x.photo_source?' · '+external(x.photo_source,'图片来源'):'')+'</figcaption>':'')+'</figure>';
  }
  const t=total(plan),a=tripAudit(plan),sum=budgetSummary(plan,t),cover=plan.days[0],headline=plan.route_title||plan.city;
- const rows=xs=>xs.filter(x=>!accountingOnly(x)).map(x=>'<div class="pj-row"><time>'+safe((x.start||'时间待定')+(x.end?'–'+x.end:''))+'</time><div><small>'+safe(kinds[x.type]||'行程')+'</small><h3>'+safe(x.name)+'</h3><p>'+safe([x.address,routeText(x),x.open_time?'开放 '+x.open_time:'',x.note,x.reserved?'已自行标记预约':x.needs_booking?'按计划日期查看预约条件':''].filter(Boolean).join(' · '))+'</p>'+placePhoto(x)+'</div><span>'+safe(priceText(x))+'</span></div>').join('');
+ const rows=xs=>xs.filter(x=>!accountingOnly(x)).map(x=>'<div class="pj-row"><time>'+safe((x.start||'时间待定')+(x.end?'–'+x.end:''))+'</time><div><small>'+safe(kinds[x.type]||'行程')+'</small><h3>'+safe(x.name)+'</h3><p>'+safe([x.address,routeText(x),x.open_time?'开放 '+x.open_time:'',x.note,includePrivate&&x.reserved?'已自行标记预约':x.needs_booking?'按计划日期查看预约条件':''].filter(Boolean).join(' · '))+'</p>'+placePhoto(x)+'</div><span>'+safe(priceText(x))+'</span></div>').join('');
  const days=plan.days.map((d,i)=>'<section class="pj-page"><div class="pj-kicker">DAY '+pad(i+1)+' / THE ROUTE</div><h2>'+safe(d.title||('第 '+(i+1)+' 天 · '+plan.city))+'</h2><p>'+safe(d.date)+(d.note?' · '+safe(d.note):'')+'</p>'+(plan.demo?journalPhoto(d):'')+rows(d.items)+'</section>').join('');
  const stays=a.lodging.flatMap(d=>d.items).length?a.lodging.map(({day,items})=>items.length?'<h3>'+safe(plan.days[day].date)+' · 入住</h3>'+rows(items):'<p class="pj-note">该晚住宿缺少具体门店</p>').join(''):'';
  const costs=plan.days.map((d,i)=>'<h3>DAY '+pad(i+1)+' · '+safe(d.date)+'</h3><div class="pj-cost-list">'+[...d.items,...(d.extra||[])].map(x=>'<div><span>'+safe(x.name)+'</span><strong>'+safe(priceText(x))+'</strong></div>').join('')+'</div>').join('');
  const pending=t.unknown?' · '+t.unknown+' 项价格待核实':'';
  const lodgingSection=(stays||a.nights)?'<section class="pj-page"><p class="pj-kicker">02 / STAYS</p><h2>住宿</h2><p>每晚单独查看 · 不代表已完成预订</p>'+stays+'</section>':'';
  const caption=plan.release_checked&&!plan.localEdited&&plan.formal_budget?plan.formal_budget.caption:'参考金额，实际消费以预订及现场价格为准';
- return '<article class="pj-cover"><p class="pj-kicker">SUIFENG / PRIVATE TRAVEL JOURNAL'+(plan.edition_id?' &nbsp; / &nbsp; '+safe(plan.edition_id):'')+'</p><h1>'+safe(headline)+'</h1><p>'+safe(headline!==plan.city?plan.city+' · ':'')+'你的私人旅行杂志</p><p>'+safe(plan.date_label||'计划出发日期')+' '+safe(plan.start)+' · '+plan.days.length+' 天 / '+safe(plan.people)+' 人</p>'+(plan.demo?journalPhoto(cover):'')+'<p>'+safe(plan.demo?'城市样册 · 地点与费用为示意':'参考行程 · 非已预订订单')+'</p><h2>'+safe(sum.amount)+'</h2><p>'+safe(sum.description+pending)+' · '+safe(caption)+'</p></article>'+days+lodgingSection+'<section class="pj-page"><p class="pj-kicker">03 / EXPENSES</p><h2>费用手账</h2><h3>'+safe(sum.amount)+'</h3><p>'+safe(sum.description+pending)+'</p>'+costs+'</section><section class="pj-page"><p class="pj-kicker">04 / FIELD GUIDE</p><h2>出发前的攻略</h2>'+[...(plan.tips||[]),...prepTaskPrintLines(plan)].map(s=>'<p class="pj-note">'+safe(s)+'</p>').join('')+'<p class="pj-note">按实际公告、订单和出行日期确认交通、天气与营业条件。</p></section>';
+ return '<article class="pj-cover"><p class="pj-kicker">SUIFENG / PRIVATE TRAVEL JOURNAL'+(plan.edition_id?' &nbsp; / &nbsp; '+safe(plan.edition_id):'')+'</p><h1>'+safe(headline)+'</h1><p>'+safe(headline!==plan.city?plan.city+' · ':'')+'你的私人旅行杂志</p><p>'+safe(plan.date_label||'计划出发日期')+' '+safe(plan.start)+' · '+plan.days.length+' 天 / '+safe(plan.people)+' 人</p>'+(plan.demo?journalPhoto(cover):'')+'<p>'+safe(plan.demo?'城市样册 · 地点与费用为示意':'参考行程 · 非已预订订单')+'</p><h2>'+safe(sum.amount)+'</h2><p>'+safe(sum.description+pending)+' · '+safe(caption)+'</p></article>'+days+lodgingSection+'<section class="pj-page"><p class="pj-kicker">03 / EXPENSES</p><h2>费用手账</h2><h3>'+safe(sum.amount)+'</h3><p>'+safe(sum.description+pending)+'</p>'+costs+'</section><section class="pj-page"><p class="pj-kicker">04 / FIELD GUIDE</p><h2>出发前的攻略</h2>'+[...(plan.tips||[]),...prepTaskPrintLines(exportPrepPlan(includePrivate))].map(s=>'<p class="pj-note">'+safe(s)+'</p>').join('')+'<p class="pj-note">按实际公告、订单和出行日期确认交通、天气与营业条件。</p></section>';
 }
-async function printJournal(){
- sheet.close();const el=document.createElement('div');el.className='printout private-journal';el.innerHTML=journalMarkup();document.body.append(el);
+async function printJournal(includePrivate=false){
+ sheet.close();const el=document.createElement('div');el.className='printout private-journal';el.innerHTML=journalMarkup(includePrivate);document.body.append(el);
  const loaded=await Promise.race([Promise.all([...el.querySelectorAll('img')].map(async img=>{try{await img.decode();return Math.max(img.naturalWidth,img.naturalHeight)>=900&&Math.min(img.naturalWidth,img.naturalHeight)>=360}catch{return false}})),new Promise(r=>setTimeout(()=>r(null),12000))]);
  if(!plan.demo&&(!loaded||loaded.some(ok=>!ok))){el.remove();say('照片未完整加载，暂不出稿。请联网后重试。');return}
  window.addEventListener('afterprint',()=>el.remove(),{once:true});window.print()
@@ -546,9 +550,10 @@ function verifiedAdjust(){
 function adoptFormal(revised,kind,oldDay,oldActive){
  const prior=copy(plan);revised.id=crypto.randomUUID?.()||String(Date.now());revised.label=(prior.label||'我的路线')+' · '+kind;
  revised.days.forEach((d,di)=>d.items.forEach(it=>{const old=prior.days[di]?.items.find(v=>v.source_index===it.source_index&&v.name===it.name);if(old){if(old.done)it.done=true;if(old.locked)it.locked=true;if(old.reserved)it.reserved=true}}));
- const valid=new Set((revised.preparation?.tasks||[]).map(t=>t.id));
- revised.prepChecked=Object.fromEntries(Object.entries(prior.prepChecked||{}).filter(([id,v])=>v===true&&valid.has(id)));
- if(revised.preparation){revised.preparation.tasks.forEach(t=>{if(revised.prepChecked[t.id])t.done=true});revised.preparation.done=revised.preparation.tasks.filter(t=>t.done).length}
+ const tasks=revised.preparation?.tasks||[],priorTasks=prior.preparation?.tasks||[];const meaning=t=>JSON.stringify([t.category,t.stage,t.title,t.when,t.due,t.detail,t.action,t.source_note,t.links]);const valid=new Set(tasks.filter(t=>priorTasks.some(o=>o.id===t.id&&meaning(o)===meaning(t))).map(t=>t.id));
+ revised.prepChecked=Object.fromEntries(tasks.filter(t=>t.done).map(t=>[t.id,true]));
+ if(!revised.preparation?.initialized)revised._legacyPrepPending=Array.from(new Set([...(prior._legacyPrepPending||[]),...Object.keys(prior.prepChecked||{})])).filter(id=>valid.has(id)&&!revised.prepChecked[id]);
+
  if(!saved.some(p=>p.id===prior.id))save(false);past=prior;plan=revised;day=oldDay;active=oldActive;const savedOK=save(false);trip();say(savedOK?'已采用修订，原手册仍在旅行书架，可撤销。':'新版本已通过并保存至本机历史，但浏览器空间不足，未保存浏览器副本。');
 }
 function verifiedSwap(){
@@ -643,22 +648,23 @@ function exportView(){
  const t=total(plan),a=tripAudit(plan),summary=budgetSummary(plan,t);
  const header=[plan.city+' · '+plan.days.length+' 天 · '+plan.people+' 人',plan.start+' 出发'+(plan.origin?' · '+plan.origin+'出发':''),plan.demo?'城市样册 · 地点、时间、费用为示意':'规划结果 · 出发前核实营业、预约和班次',summary.description,summary.amount+'（来源价格与手动填写 '+money(t.known)+'，估算 '+money(t.estimate)+'）',...(t.unknown?[t.unknown+' 项费用待核实']:[])];
  const days=plan.days.map((d,i)=>'\n第 '+(i+1)+' 天 '+d.date+(d.note?' · '+d.note:'')+'\n'+[...d.items,...(d.extra||[])].map(x=>[(x.start||'时间待定')+(x.end?'–'+x.end:''),x.name+'（'+(kinds[x.type]||x.type||'行程')+'）',priceText(x),x.note||'',x.price_source||'',x.address?'地址 '+x.address:'',routeText(x)?'路程 '+routeText(x):'',[...new Set([x.price_url,x.venue_url,x.menu_url,x.website,x.menu].filter(Boolean))].join('  ')].filter(Boolean).join('  ')).join('\n'));
- const closing=['\n出发前还要确认',...prepTaskText(plan),...(a.unknown.length?['\n费用待核实项',...a.unknown.map(v=>'第 '+(v.di+1)+' 天 · '+v.x.name)]:[])];
- const text=[...header,...days,...closing].join('\n');
- modal('带上你的私人旅行杂志','<p>每一天独立成章，'+(a.nights?'住宿、':'')+'费用与出发攻略分别查看。修改后导出当前版本。</p><div class="actions">'+b('copy','复制文字','plain')+b('print','打印随身阅读版','plain')+b('download','下载杂志 PDF','cta')+'</div>'+(!plan.demo&&live&&plan.source_ref?'<div class="portable-actions">'+b('offlineFile','下载离线 HTML','plain')+b('calendarFile','下载暂定日历','plain')+'<small>离线HTML内嵌明确许可照片、行程、坐标；商家照片保留来源链接，地图链接需联网。日历须自行导入，未确认的参考出发日期不生成日历。</small><div id="portableStatus" aria-live="polite"></div></div>':'')+'<div class="private-journal pj-preview">'+journalMarkup()+'</div><details><summary>查看可复制文字版</summary><div class="result-text">'+safe(text)+'</div></details>');
+ let privateMode=false;const bodyText=()=>[...header,...days,'\n出发前还要确认',...prepTaskText(exportPrepPlan(privateMode)),...(a.unknown.length?['\n费用待核实项',...a.unknown.map(v=>'第 '+(v.di+1)+' 天 · '+v.x.name)]:[])].join('\n');
+ modal('带上你的私人旅行杂志','<p>每一天独立成章，'+(a.nights?'住宿、':'')+'费用与出发攻略分别查看。修改后导出当前版本。</p><div class="actions">'+b('copy','复制文字','plain')+b('print','打印随身阅读版','plain')+b('download','下载杂志 PDF','cta')+'</div><label class="check"><input type="checkbox" id="includePrivatePrep">含我的行前确认（仅私人使用）</label><p class="small" id="exportPrepStatus">默认分享手册不含私人完成或预约标记。</p>'+(!plan.demo&&live&&plan.source_ref?'<div class="portable-actions">'+b('offlineFile','下载离线 HTML','plain')+b('calendarFile','下载暂定日历','plain')+'<small>离线HTML内嵌明确许可照片、行程、坐标；商家照片保留来源链接，地图链接需联网。日历须自行导入，未确认的参考出发日期不生成日历。</small><div id="portableStatus" aria-live="polite"></div></div>':'')+'<div class="private-journal pj-preview">'+journalMarkup()+'</div><details><summary>查看可复制文字版</summary><div class="result-text">'+safe(bodyText())+'</div></details>');
  const get=a=>sheet.querySelector('[data-a='+a+']');
- get('copy').onclick=async()=>{try{await navigator.clipboard.writeText(text);sheet.close();say('行程已复制')}catch{get('copy').textContent='请选中下方文字复制'}};
- get('print').onclick=printJournal;
+ const privateBox=$('#includePrivatePrep');
+ privateBox.onchange=async()=>{const picked=privateBox.checked;privateMode=false;const controls=['copy','print','download','offlineFile','calendarFile'].map(get).filter(Boolean);controls.forEach(b=>b.disabled=true);privateBox.disabled=true;try{if(picked&&live&&plan.source_ref&&!plan.demo){const q=await api('preparation_read',{reference:plan.source_ref});if(!privateBox.isConnected)return;if(!q.initialized&&([...Object.keys(plan.prepChecked||{}),...(plan._legacyPrepPending||[])].some(id=>q.tasks.some(t=>t.id===id&&!t.done))))throw Error('旧浏览器确认尚未同步，请先打开行前清单。');applyPrepState(q)}privateMode=picked;$('#exportPrepStatus').textContent=picked?'此次私人文件将包含当前本机自确认。':'默认分享手册不含私人状态。';}catch(err){privateBox.checked=false;$('#exportPrepStatus').textContent=err.message+' 已保留不含状态的分享版。'}finally{if(privateBox.isConnected){privateBox.disabled=false;controls.forEach(b=>b.disabled=false);sheet.querySelector('.pj-preview').innerHTML=journalMarkup(privateMode);sheet.querySelector('.result-text').textContent=bodyText()}}};
+ get('copy').onclick=async()=>{try{await navigator.clipboard.writeText(bodyText());sheet.close();say('行程已复制')}catch{get('copy').textContent='请选中下方文字复制'}};
+ get('print').onclick=()=>printJournal(privateMode);
  const portable=async(kind)=>{
   const status=$('#portableStatus'),ref=plan.source_ref,bt=get(kind==='html'?'offlineFile':'calendarFile');bt.disabled=true;status.textContent=kind==='html'?'正在整理可离线打开的高清手册…':'正在检查当地日期、时区和行程时刻…';
-  try{const url='/api/'+kind+'?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint)+(kind==='html'&&plan.prepChecked?'&prep=1':'')+(kind==='html'?Object.entries(plan.prepChecked||{}).filter(([id,v])=>v===true&&id.length===24).slice(0,64).map(([id])=>'&checked='+encodeURIComponent(id)).join(''):'');const response=await fetch(url);if(!response.ok){let detail='本机文件无法导出，请保留当前手册。';try{detail=(await response.json()).error||detail}catch{}throw Error(detail)}const a=document.createElement('a');a.href=URL.createObjectURL(await response.blob());a.download=plan.city+(kind==='html'?'-离线旅行手册.html':'-暂定行程.ics');document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);status.textContent=kind==='html'?'离线旅行手册已下载，可不联网打开。':'暂定日历已下载，请核对日期后自行导入。'}catch(err){status.textContent=err.message}finally{bt.disabled=false}
+  try{const url='/api/'+kind+'?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint)+(kind==='html'&&privateMode?'&private=1':'');const response=await fetch(url);if(!response.ok){let detail='本机文件无法导出，请保留当前手册。';try{detail=(await response.json()).error||detail}catch{}throw Error(detail)}const a=document.createElement('a');a.href=URL.createObjectURL(await response.blob());a.download=plan.city+(kind==='html'?'-离线旅行手册.html':'-暂定行程.ics');document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);status.textContent=kind==='html'?'离线旅行手册已下载，可不联网打开。':'暂定日历已下载，请核对日期后自行导入。'}catch(err){status.textContent=err.message}finally{bt.disabled=false}
  };
  if(get('offlineFile'))get('offlineFile').onclick=()=>portable('html');if(get('calendarFile'))get('calendarFile').onclick=()=>portable('ics');
  get('download').onclick=async()=>{
   if(live&&plan.source_ref&&!plan.localEdited){
-   try{const ref=plan.source_ref,url='/api/pdf?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint)+(plan.prepChecked?'&prep=1':'')+Object.entries(plan.prepChecked||{}).filter(([id,v])=>v===true&&id.length===24).slice(0,64).map(([id])=>'&checked='+encodeURIComponent(id)).join('');const res=await fetch(url);if(!res.ok)throw Error('本机原件无法导出，请重新打开正式行程。');const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}catch(err){say(err.message)}return
+   try{const ref=plan.source_ref,url='/api/pdf?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint)+(privateMode?'&private=1':'');const res=await fetch(url);if(!res.ok)throw Error('本机原件无法导出，请重新打开正式行程。');const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}catch(err){say(err.message)}return
   }
-  if(typeof pdfJob==='undefined'||!pdfJob||variant<0||choices[variant]?.id!==plan.id||plan.localEdited||Object.keys(plan.prepChecked||{}).length){printJournal();return}
+  if(typeof pdfJob==='undefined'||!pdfJob||variant<0||choices[variant]?.id!==plan.id||plan.localEdited||privateMode){printJournal(privateMode);return}
   const a=document.createElement('a');a.href='/api/pdf?job='+encodeURIComponent(pdfJob)+'&variant='+variant;
   a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();a.remove();
  }

@@ -6,7 +6,7 @@ import secrets
 import threading
 import time
 
-from . import active_schedule, execution, journal, revisions, store
+from . import active_schedule, execution, journal, revisions, store, preparation_progress
 
 
 class SourceUnavailable(revisions.Conflict):
@@ -110,6 +110,8 @@ def apply(reference,token):
     if journal.release_problems(result):raise revisions.Conflict('调整未通过正式校验，保留原计划。')
     new_reference=archive(result,parent=reference)
     result['_local_id']=new_reference['id']
+    try:preparation_progress.transfer(original,result)
+    except preparation_progress.ProgressError as exc:result['_prep_warning']=str(exc)
     return result,new_reference
 
 def keep(reference):
@@ -211,4 +213,6 @@ def swap_apply(reference,token,index,*,confirm_progress=False):
     result=verified_swap.apply(original,preview,int(index),confirm_progress=True)
     if journal.release_problems(result):raise revisions.Conflict('换站未通过正式校验，保留原计划。')
     new_reference=archive(result,parent=reference);result['_local_id']=new_reference['id']
+    try:preparation_progress.transfer(original,result)
+    except preparation_progress.ProgressError as exc:result['_prep_warning']=str(exc)
     return result,new_reference

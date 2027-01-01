@@ -127,7 +127,8 @@ def build(result, *, today=None):
     it = result.get("itinerary") or {}
     days = it.get("days") or []
     demo = bool(result.get("example") or result.get("draft"))
-    checked = it.get(CHECKED_KEY) or {}
+    hidden=bool(it.get("_preparation_hidden"))
+    checked = {} if hidden else (it.get(CHECKED_KEY) or {})
     checked = checked if isinstance(checked, dict) else {}
     start = _date(c.get("start_date")) or (_date(days[0].get("date")) if days else None)
     people, rooms = c.get("people") or 1, c.get("rooms") or None
@@ -143,10 +144,10 @@ def build(result, *, today=None):
             due_label += "（建议日已过，请尽快办理）"
         tasks.append(dict(id=task_id, category=category, stage=stage, title=title,
                           detail=detail, when=when, due=due, due_label=due_label, action=action,
-                          links=_links(items,category), source_note=source_note, done=done))
+                          links=_links(items,category), source_note=source_note, done=done, private_hidden=hidden))
 
     if not days:
-        return dict(tasks=[], blockers=["行程暂无完整日程"], demo=demo, done=0, total=0)
+        return dict(tasks=[], blockers=["行程暂无完整日程"], demo=demo, done=0, total=0, private_hidden=hidden)
     day_dates = [_date(d.get("date")) or (start + timedelta(days=i) if start else None)
                  for i, d in enumerate(days)]
     if not start:
@@ -306,7 +307,7 @@ def build(result, *, today=None):
         blockers.append("当前行程超出已设总预算")
     tasks = sorted({task["id"]:task for task in tasks}.values(),
                    key=lambda task: (STAGES.index(task["stage"]), task["due"]))
-    return dict(tasks=tasks, blockers=list(dict.fromkeys(blockers)), demo=demo,
+    return dict(tasks=tasks, blockers=list(dict.fromkeys(blockers)), demo=demo, private_hidden=hidden,
                 done=sum(task["done"] for task in tasks), total=len(tasks))
 
 
@@ -331,7 +332,7 @@ def export_text(result):
     prep = build(result)
     c = result.get("constraints") or {}
     lines = [_s(c.get("city"))+" · 随风行前清单", NOTICE,
-             f"已自行确认 {prep['done']} / {prep['total']} 项"]
+             (f"办理事项 {prep['total']} 项 · 私人确认状态未随文件展示" if prep.get("private_hidden") else f"已自行确认 {prep['done']} / {prep['total']} 项")]
     if prep["blockers"]:
         lines += ["需要先处理的规划问题", *("- "+b for b in prep["blockers"])]
     for stage in STAGES:
@@ -339,7 +340,7 @@ def export_text(result):
         for task in prep["tasks"]:
             if task["stage"] != stage:
                 continue
-            lines += [f"{'[已自行确认]' if task['done'] else '[ ]'} {task['title']} | {task['when']}",
+            lines += [f"{'' if prep.get('private_hidden') else '[已自行确认]' if task['done'] else '[ ]'} {task['title']} | {task['when']}",
                       f"建议办理日：{task['due_label']} · {task['detail']}"]
             lines += [f"{link['label']}：{link['url']}" for link in task["links"]]
     return "\n".join(lines)
