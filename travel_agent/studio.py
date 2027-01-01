@@ -581,7 +581,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 )
             if has_return:
                 with rows[1]:
-                    st.time_input("返程时刻", value=clock(17, 0), step=300, key="f_return_time")
+                    st.time_input("返程时刻", step=300, key="f_return_time")
                 with rows[2]:
                     st.number_input("提前到站", min_value=0, max_value=180, step=5, key="f_station_buffer")
                 with rows[3]:

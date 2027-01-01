@@ -5300,6 +5300,14 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
         st.session_state["f_transport_mode"] = long_haul.MODE_LABELS[_transport_mode_code(payload["transport_mode"])]
     if payload.get("local_only"):
         st.session_state["f_origin"] = studio.LOCAL
+    known_return=validator.parse_hm(str(payload.get("return_time") or "")[:5])
+    st.session_state["f_has_return"]=known_return is not None and known_return<1440
+    st.session_state["f_return_time"]=clock(known_return//60,known_return%60) if known_return is not None and known_return<1440 else clock(17,0)
+    for name,default in (("station_buffer",60),("transfer_minutes",40)):
+        value=payload.get(name)
+        try:value=max(0,min(180,int(value))) if value is not None else default
+        except (TypeError,ValueError):value=default
+        st.session_state["f_"+name]=value
 
 
 def apply_pending_constraints() -> None:
@@ -7270,8 +7278,28 @@ def _dz_social_dialog() -> None:
 
 
 
+def _reset_trip_controls(*, new_trip=True):
+    """No progress confirmation, reservation input or preview may leak to another version."""
+    s=st.session_state
+    for key in list(s.keys()):
+        if not isinstance(key,str):continue
+        sensitive=key.startswith(("execution_prefix_","execution_location_","execution_trim_","resv_","swap_progress_"))
+        trip_control=(key in ("today_day","today_clock","adjust_day","adjust_phrase","save_name","_changes_id","_saved_name","_targeted_note","_outline_diff_note","_prep_save_warning","_prep_save_info","_history_save_error","_history_failed_sig","_auto_preview","_time_error")
+                      or key.startswith(("execution_first_","execution_ready_","item_","mins_")))
+        if sensitive or (new_trip and trip_control):
+            s.pop(key,None)
+    for key in ("_execution_preview","_time_preview","_swap_preview"):
+        s.pop(key,None)
+    if new_trip:
+        s.pop("_undo",None)
+        s["_open_detail"]=""
+        s["page"]=""
+        s["_view"]=""
+
+
 def _open_example(preset):
     s = st.session_state
+    _reset_trip_controls()
     s["result"] = studio.sample(preset, s["f_start"])
     s["_last_payload"] = {**s["result"]["constraints"], "idea":s["f_idea"], "local_only":True}
     s.pop("_undo", None)
@@ -7393,13 +7421,10 @@ def _open_saved(row):
         st.warning("这份存档已经找不到了。")
         return
     result = store.restore_result(trip)
+    _reset_trip_controls()
     s["result"] = result
     s["_last_payload"] = dict(trip["constraints"])
     s["_saved_name"] = trip.get("name", "")
-    s.pop("_undo", None)
-    s.pop("_execution_preview", None)
-    s.pop("_time_preview", None)
-    s.pop("_swap_preview", None)
     st.rerun()
 
 
@@ -7411,13 +7436,10 @@ def _open_history(row):
         st.warning("这条历史已经找不到了。")
         return
     result = store.restore_result(trip)
+    _reset_trip_controls()
     s["result"] = result
     s["_last_payload"] = dict(trip.get("params") or trip.get("constraints") or {})
-    s["_saved_name"] = trip.get("name", "")
-    s.pop("_undo", None)
-    s.pop("_execution_preview", None)
-    s.pop("_time_preview", None)
-    s.pop("_swap_preview", None)
+    s["_saved_name"] = (store.get_trip(str(trip.get("id") or "")) or {}).get("name") or trip.get("name", "")
     st.rerun()
 
 
@@ -7433,6 +7455,8 @@ def _recent_trips():
     st.caption("已保存的行程放在这台电脑的用户目录，不在项目源码里；换电脑请导出副本。"
                "撤销只在本次会话内；把修订另存为独立版本，即可重启后再打开原方案。")
     s = st.session_state
+    notice=s.pop("_save_notice","")
+    if notice:st.success(notice)
     cur = s.get("result") or {}
     if cur.get("itinerary"):
         cols = st.columns([3, 1.1, 1.1, 1], vertical_alignment="bottom")
@@ -7443,8 +7467,9 @@ def _recent_trips():
                           help="覆盖当前版本。要保留旧方案，请选另存修订版。" if existing else "保存为本机独立行程。"):
             ok, why = store.save_trip(cur, name)
             if ok:
-                s["_saved_name"] = name
-                st.success(why)
+                s["_saved_name"] = (store.get_trip(cur["_local_id"]) or {}).get("name",name)
+                s.pop("save_name",None)
+                s["_save_notice"]="已保存「"+s["_saved_name"]+"」；本机存档可随时打开。"
                 st.rerun()
             else:
                 st.warning(why)
@@ -7454,11 +7479,10 @@ def _recent_trips():
             ok, why = store.save_revision(cur, name)
             (st.success if ok else st.warning)(why)
             if ok:
+                _reset_trip_controls()
+                s["page"]="recent"
                 s["_saved_name"] = (store.get_trip(cur["_local_id"]) or {}).get("name", "")
-                s.pop("_undo", None)
-                s.pop("_execution_preview", None)
-                s.pop("_swap_preview", None)
-                s.pop("_time_preview", None)
+                s["_save_notice"]="已另存「"+s["_saved_name"]+"」；原方案完整保留。"
                 st.rerun()
         if cols[3].button("回到行程", key="back_trip", width="stretch"):
             s["page"] = ""
@@ -7469,7 +7493,7 @@ def _recent_trips():
     _prefs_panel()
 
     # 最近生成（历史记录）：存在本机，刷新、重启后都还在；与「已保存」分开，自动留痕
-    st.caption("最近生成（刷新、重启后都在）")
+    st.caption("最近生成（本机自动保留，最多20份；空间不足会先整理最早记录）")
     history_rows = store.history()
     if not history_rows:
         st.caption("还没有历史记录；完成一次规划后这里会自动留一份。")
@@ -7500,7 +7524,7 @@ def _recent_trips():
         with st.container(border=True):
             info, acts = st.columns([3, 2], vertical_alignment="center")
             money = f"¥{row['total']:,.0f}" if row["total"] is not None else "费用待核"
-            info.markdown(f"**{row['name']}**")
+            info.markdown(f"**{row['name']}**"+(" · 正式校验存档" if row.get("recorded_release") else " · 离线示例" if row.get("source")=="example" else " · 草稿或旧档"))
             info.caption(f"{row['city']} · {row['days']} 天 · {row['start_date']} 出发 · "
                          f"{row['people']} 人 · {money} · 锁定 {row['locked']} 处 · 预约 {row['reserved']} 处"
                          f" · 保存于 {row['saved_at']}"+(" · 独立修订版" if row.get("version_of") else ""))
@@ -7563,21 +7587,19 @@ def _recent_trips():
 def _remember_trip(result):
     s = st.session_state
     ident = result.setdefault("_local_id", uuid.uuid4().hex)
-    others = [(r,p) for r,p in s.get("_recents",[]) if r.get("_local_id") != ident]
-    s["_recents"] = [(deepcopy(result), deepcopy(s.get("_last_payload",{})))] + others[:4]
-    # 历史记录落盘：内容真变了才写，避免每次 rerun 都碰磁盘。
-    # 时间也要算进签名，否则「顺延 30 分钟」这种改动不会更新历史里的那份。
-    days = (result.get("itinerary") or {}).get("days") or []
-    checked = (result.get("itinerary") or {}).get(preparation.CHECKED_KEY)
-    checked = checked if isinstance(checked,dict) else {}
-    signature = (ident, len(days), sum(len(day.get("items") or []) for day in days),
-                 round(float((result.get("budget") or {}).get("total") or 0)),
-                 tuple(str(item.get("start") or "") for day in days for item in day.get("items") or []),
-                 tuple(sorted(k for k,v in checked.items() if isinstance(k,str) and v is True)))
-    if s.get("_history_sig") != signature:
-        ok, _ = store.push_history(result, s.get("_last_payload"))
+    params=s.get("_last_payload",{})
+    signature=(ident,store.snapshot_fingerprint(result,params))
+    if s.get("_history_sig") != signature and s.get("_history_failed_sig") != signature:
+        others=[(r,p) for r,p in s.get("_recents",[]) if r.get("_local_id")!=ident]
+        s["_recents"]=[(deepcopy(result),deepcopy(params))]+others[:4]
+        ok,reason=store.push_history(result,params)
         if ok:
-            s["_history_sig"] = signature
+            s["_history_sig"]=signature
+            s.pop("_history_save_error",None);s.pop("_history_failed_sig",None)
+        else:
+            s["_history_failed_sig"]=signature
+            s["_history_save_error"]="最近生成记录未能自动保存。可在我的行程主动保存，或立即导出手册。"+str(reason or "")
+    if s.get("_history_save_error"):st.caption(s["_history_save_error"])
 
 
 def _render_guide_page():
@@ -9519,6 +9541,7 @@ def _finish_plan_job(job: _PlanJob) -> None:
         st.session_state["_plan_error"] = "没有收到完整的行程，请保留条件重试。"
         return
     result.setdefault("guide_tips", tips.collect_from_text(str(job.payload.get("idea") or "")))
+    _reset_trip_controls()
     st.session_state["result"] = result
     if job.outline:
         note = _outline_diff_note(job.outline, result)
@@ -10153,18 +10176,14 @@ def _undo_one():
     if not history:
         s["_targeted_note"] = "现在没有可撤销的修改。"
         return
-    s.pop("_execution_preview", None)
-    s.pop("_time_preview", None)
-    s.pop("_swap_preview", None)
+    _reset_trip_controls(new_trip=False)
     s["result"] = history.pop()
     s["_targeted_note"] = "已撤销刚才那一步，更早的修改保留。"
 
 
 def _commit_revision(new, message):
     s = st.session_state
-    s.pop("_execution_preview",None)
-    s.pop("_time_preview",None)
-    s.pop("_swap_preview",None)
+    _reset_trip_controls(new_trip=False)
     history = s.setdefault("_undo", [])
     history.append(deepcopy(s["result"]))
     del history[:-8]
@@ -11108,8 +11127,8 @@ def _pick_plan_choice(index: int) -> None:
         return
     chosen = choices[index]
     st.session_state.pop("_plan_choices", None)
+    _reset_trip_controls()
     st.session_state["result"] = chosen
-    st.session_state.pop("_undo", None)
     st.session_state["_variant_note"] = (chosen.get("variant") or {}).get("label") or ""
 
 
@@ -11209,6 +11228,9 @@ def show_result(result: dict[str, Any]) -> None:
     nav = st.container(horizontal=True,key="back_actions")
     if nav.button("返回首页", key="result_home"):
         _go_home()
+    if nav.button("保存 / 我的行程", key="result_save", help="保留当前行程，可保存或另存修订版。"):
+        studio.go("recent")
+        st.rerun()
     if st.session_state.get("_undo") and nav.button("撤销修改",key="undo_trip"):
         _undo_one()
         st.rerun()
@@ -11228,17 +11250,18 @@ def show_result(result: dict[str, Any]) -> None:
     if result.get("draft"):
         st.caption(draft.NOTICE + " 请按实际到站时间调整。")
     if not result.get("example") and not result.get("draft"):
+        stay_planned=bool(len(days)>1 or any(True for _ in journal.stays(days)))
+        lodging_preference=f" · {c.get('hotel_style', '交通方便')}住宿" if stay_planned else ""
         st.caption(
-            f"本次按 {c.get('budget_style', '均衡性价比')} · {c.get('hotel_style', '交通方便')}住宿 · "
+            f"本次按 {c.get('budget_style', '均衡性价比')}{lodging_preference} · "
             f"{c.get('food_style', '本地特色')}餐饮 · {c.get('transport_priority', '少折腾')}交通 · "
             f"{c.get('pace', '适中')}节奏安排。"
         )
         if c.get("dietary"):
             st.caption(f"饮食要求：{c['dietary']}。餐厅菜单未取得可靠信息时，请出发前与店家确认。")
-        if c.get("hotel_requirements"):
+        if stay_planned and c.get("hotel_requirements"):
             st.caption(f"住宿要求：{c['hotel_requirements']}。设施与房型未取得可靠信息时，请预订前向酒店确认。")
-    overseas_src = config.is_overseas(str(c.get("city") or "")) or config.is_overseas(str(c.get("origin") or ""))
-    sources = result.get("map_sources") or (["osm"] if overseas_src else [config.map_provider()])
+    sources = result.get("map_sources") or []
     if ("osm" in sources or "geoapify" in sources) and not result.get("example") and not result.get("draft"):
         source = "Geoapify + © OpenStreetMap contributors" if "geoapify" in sources else "© OpenStreetMap contributors"
         st.caption(f"地点数据 {source}；打车费为估算，公交路线与票价需另行核实。")
@@ -11311,7 +11334,10 @@ def show_result(result: dict[str, Any]) -> None:
             mime="application/pdf", on_click="ignore", disabled=bool(journal.release_problems(snapshot)) and not (snapshot.get("example") or snapshot.get("draft")),
         )
 
-    daily_tab, prep_tab, stays_tab, costs_tab, guide_tab = st.tabs(["每日行程", "行前准备", "住宿", "费用", "攻略"])
+    has_stay=bool(len(days)>1 or any(True for _ in journal.stays(days)))
+    labels=["每日行程","行前准备"]+(["住宿"] if has_stay else [])+["费用","攻略"]
+    tabs=dict(zip(labels,st.tabs(labels)))
+    daily_tab,prep_tab,costs_tab,guide_tab=(tabs[x] for x in ("每日行程","行前准备","费用","攻略"))
     with daily_tab:
         st.markdown("#### 旅途中，随手调整")
         render_today(result)
@@ -11330,8 +11356,9 @@ def show_result(result: dict[str, Any]) -> None:
                 st.info("这次没有生成可展示的行程，请调整需求后重试。")
     with prep_tab:
         render_preparation(result)
-    with stays_tab:
-        st.markdown(journal.lodging_html(result),unsafe_allow_html=True)
+    if has_stay:
+        with tabs["住宿"]:
+            st.markdown(journal.lodging_html(result),unsafe_allow_html=True)
     with costs_tab:
         st.markdown(journal.expense_html(result),unsafe_allow_html=True)
         _econ_notice = st.session_state.pop("_econ_notice", None)

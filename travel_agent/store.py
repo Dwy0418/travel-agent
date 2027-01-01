@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import os
 import time
 import uuid
@@ -89,6 +90,7 @@ def list_trips() -> list[dict]:
     rows = []
     for trip in _trips()["trips"]:
         c = trip.get("constraints") or {}
+        state=trip.get("result_state") or {}
         rows.append({
             "id": trip.get("id"),
             "name": trip.get("name") or f"{c.get('city','行程')} {c.get('days','')} 天",
@@ -99,6 +101,8 @@ def list_trips() -> list[dict]:
             "total": (trip.get("budget") or {}).get("total"),
             "saved_at": trip.get("saved_at", ""),
             "version_of": trip.get("version_of"),
+            "source": trip.get("source"),
+            "recorded_release": isinstance(state,dict) and state.get("release_checked") is True,
             "locked": sum(1 for d in (trip.get("itinerary") or {}).get("days") or []
                           for it in d.get("items") or [] if it.get("locked")),
             "reserved": sum(1 for d in (trip.get("itinerary") or {}).get("days") or []
@@ -114,13 +118,35 @@ def get_trip(trip_id: str) -> dict | None:
     return None
 
 
+def _recorded_map_sources(result):
+    """Use actual recorded providers only; never infer a source from today's configuration."""
+    raw=result.get("map_sources") or []
+    if isinstance(raw,str):raw=[raw]
+    sources=[x for x in raw if isinstance(x,str) and x.strip()] if isinstance(raw,(tuple,list)) else []
+    for day in (result.get("itinerary") or {}).get("days") or []:
+        for item in day.get("items") or []:
+            provider=(item.get("route") or {}).get("provider") or item.get("map_provider")
+            if isinstance(provider,str) and provider.strip() and provider not in ("mapped_same_site","estimated","fallback"):
+                sources.append(provider)
+    return list(dict.fromkeys(sources))
+
+
+def snapshot_fingerprint(result, params=None):
+    """Precise history identity, excluding transient UI traces and rendered prose."""
+    fields=("constraints","itinerary","budget","status","release_checked","example","draft","guide_tips","map_sources","map_notice","issues")
+    payload=[result.get(key) for key in fields]+[params or {}]
+    return hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True,default=str,separators=(",",":")).encode("utf8")).hexdigest()
+
+
 def _result_state(result: dict) -> dict:
     """Local provenance only; a foreign shared file cannot set this metadata."""
     from . import journal
     released = result.get("release_checked") is True and not journal.release_problems(result)
     return {"status": str(result.get("status") or "needs_adjustment"),
             "issues": deepcopy(result.get("issues") or []), "release_checked": released,
-            "guide_tips": deepcopy(result.get("guide_tips") or [])}
+            "guide_tips": deepcopy(result.get("guide_tips") or []),
+            "map_sources": _recorded_map_sources(result),
+            "map_notice": str(result.get("map_notice") or "")}
 
 
 def restore_result(trip: dict) -> dict:
@@ -136,7 +162,10 @@ def restore_result(trip: dict) -> dict:
               "issues": deepcopy(state.get("issues") or []), "_local_id": trip.get("id"),
               "example": trip.get("source") == "example",
               "draft": trip.get("source") == "draft",
-              "guide_tips": deepcopy(state.get("guide_tips") or [])}
+              "guide_tips": deepcopy(state.get("guide_tips") or []),
+              "map_sources": deepcopy(state.get("map_sources") or []),
+              "map_notice": str(state.get("map_notice") or "")}
+    result["map_sources"]=_recorded_map_sources(result)
     if state.get("release_checked") is True and not journal.release_problems(result):
         result["release_checked"] = True
     elif not result["example"]:
@@ -159,7 +188,9 @@ def save_revision(result: dict, name: str = "") -> tuple[bool, str]:
     new = deepcopy(result)
     new.pop("_local_id", None)
     new["_version_of"] = parent["id"]
-    ok, why = save_trip(new, (name or parent.get("name") or "行程") + " · 修订版")
+    label=(name or parent.get("name") or "行程").strip()
+    if not label.endswith(" · 修订版"):label+=" · 修订版"
+    ok, why = save_trip(new, label)
     if ok:
         result["_local_id"] = new["_local_id"]
     return ok, why
@@ -419,8 +450,17 @@ def push_history(result: dict, params: dict | None = None) -> tuple[bool, str]:
         "source": "example" if result.get("example") else ("draft" if result.get("draft") else "model"),
         "result_state": _result_state(result),
     }
-    rows = [row] + [r for r in history() if r.get("id") != trip_id]
-    return _write("history.json", {"version": VERSION, "trips": rows[:HISTORY_LIMIT]})
+    rows = ([row] + [r for r in history() if r.get("id") != trip_id])[:HISTORY_LIMIT]
+    # Automatic history is bounded independently of explicit saved trips.
+    # Retain the latest actual guide when older image-rich entries fill space.
+    retained=[];size=64
+    for entry in rows:
+        serialized=json.dumps(entry,ensure_ascii=False,indent=1)
+        # Embedding in the root list adds two indentation spaces per line.
+        addition=len(serialized.encode("utf8"))+2*(serialized.count("\n")+1)+4
+        if retained and size+addition>MAX_FILE_BYTES:break
+        retained.append(entry);size+=addition
+    return _write("history.json", {"version": VERSION, "trips": retained})
 
 
 def delete_history(trip_id: str) -> tuple[bool, str]:
