@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -205,6 +205,13 @@ def handle(op,p):
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
         context['request']=str(p.get('idea') or '')[:500]
         return {'report':accessibility_evidence.checklist(context)}
+    if op in ('ledger_read','ledger_add','ledger_delete'):
+        try:
+            result=wind_execution.source(p.get('reference'))
+            if op=='ledger_read':return expenses.read(result)
+            if op=='ledger_add':return expenses.add(result,record_id=p.get('record_id'),label=p.get('label'),amount=p.get('amount'),day=p.get('date'),category=p.get('category'))
+            return expenses.delete(result,p.get('record_id'),confirm=p.get('confirm') is True)
+        except (expenses.ExpenseError,revisions.Conflict) as exc:return {'error':str(exc)}
     if op in ('swap_preview','swap_apply'):
         try:
             if op=='swap_preview':return wind_execution.swap_preview(p.get('reference'),p.get('request') or {})

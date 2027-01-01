@@ -11374,6 +11374,8 @@ def show_result(result: dict[str, Any]) -> None:
             st.markdown(journal.lodging_html(result),unsafe_allow_html=True)
     with costs_tab:
         st.markdown(journal.expense_html(result),unsafe_allow_html=True)
+        from travel_agent import expenses_ui
+        expenses_ui.render(result)
         _econ_notice = st.session_state.pop("_econ_notice", None)
         if _econ_notice is not None:
             if _econ_notice:

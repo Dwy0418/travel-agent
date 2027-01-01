@@ -380,7 +380,33 @@ function snapshot(){past=copy(plan)}
 function updateCurrent(msg){plan.preparation=null;const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);const savedOK=!saved.some(p=>p.id===plan.id)||save(false);trip();say(savedOK?msg:'当前改动已显示，但浏览器空间不足，尚未保存。')}
 function commit(msg){plan.localEdited=true;updateCurrent(msg)}
 function progressOnly(msg){updateCurrent(msg)}
+function ledgerAvailable(){return live&&plan?.source_ref&&!plan.localEdited&&plan.release_checked}
+function expenseCategory(x){return ({food:'餐饮',meal:'餐饮',restaurant:'餐饮',transport:'交通',hotel:'住宿',accommodation:'住宿',attraction:'景点',shopping:'购物'})[x?.type]||'其他'}
+async function formalCosts(){
+ const p=plan,t=total(p),summary=budgetSummary(p,t);
+ modal('费用手册',`<div class="ledger-reference"><div class="kicker">REFERENCE / 规划费用</div><div class="between"><h3>${safe(summary.amount)}</h3><small>${p.budget?'总预算上限 '+money(p.budget):'未设总预算'}</small></div><p class="small">以下是正式手册参考费用，不代表已付款。实际消费独立记录，默认不写入分享或下载的手册。</p></div><div id="actualLedger" aria-live="polite"><p class="small">正在读取本机私人消费账本…</p></div><details><summary>查看原计划费用（不修改）</summary>${p.days.map((d,n)=>'<h3>第 '+(n+1)+' 天</h3>'+d.items.map((x,i)=>`<div class="between rule"><span>${safe(x.name)}</span><span>${priceText(x)}</span></div>`).join('')).join('')}</details>`);
+ const target=$('#actualLedger');
+ if(!ledgerAvailable()){target.innerHTML='<div class="hint">本机正式原件不可用，无法记录实际消费。请从旅行书架打开正式原件；不会改写参考价。</div>';return}
+ try{const q=await api('ledger_read',{reference:p.source_ref});if(!target.isConnected||plan!==p)return;target.innerHTML=ledgerMarkup(q);target.querySelectorAll('[data-expense-delete]').forEach(bt=>bt.onclick=()=>expenseDelete(q.entries.find(r=>r.id===bt.dataset.expenseDelete),p));target.querySelector('#expenseAdd').onclick=()=>expenseForm();}
+ catch(err){if(target.isConnected)target.innerHTML='<div class="hint">'+safe(err.message)+'</div>'}
+}
+function ledgerMarkup(q){
+ return `<section class="ledger-actual"><div class="kicker">ACTUAL / 我的实际消费 · ${safe(q.edition)}</div><div class="between"><h3>${money(q.recorded_total)}</h3><small>${q.entries.length} 笔自行录入</small></div><p class="small">此版本私人消费，不读取账户、不支付，不自动合并其他修订版。</p>${q.budget_cap?'<p class="small">预算上限减已记录支出 '+money(q.unrecorded_cap)+'；未记录消费不在其中，不代表实际余额。</p>':''}${q.unrecorded_cap!==null&&q.unrecorded_cap<0?'<p class="hint">已记录的支出超过预算上限，原计划未修改。</p>':''}<button class="cta wide" id="expenseAdd">＋ 记入实际消费</button>${q.entries.length?q.entries.map(r=>`<article class="ledger-entry"><div><b>${safe(r.label)}</b><small>${safe(r.date)} · ${safe(r.category)}</small></div><strong>${money(r.amount)}</strong><button type="button" class="plain" data-expense-delete="${safe(r.id)}" aria-label="移除 ${safe(r.label)}">移除</button></article>`).join(''):'<p class="small">尚未自行记录消费，不等于尚未付款。</p>'}</section>`;
+}
+function expenseForm(x){
+ if(!ledgerAvailable()){modal('需要正式原件','<p>实际消费记录须绑定本机正式版本，不会修改手册参考费用。</p>'+b('close','保留原手册','cta wide'));return}
+ const p=plan,ref=p.source_ref,category=expenseCategory(x),today=new Date();const localDay=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
+ modal('记入实际消费',`<p>仅记录你自己确认的实际人民币支出，不修改正式参考预算，也不会触发支付。不要填卡号、支付凭据或订单号。</p><form id="expenseForm">${field('label','消费用途',x?.name||'','text','maxlength="60" required placeholder="例如：午餐、油费"')}<label class="field">消费分类<select name="category">${['餐饮','交通','住宿','景点','购物','其他'].map(c=>`<option ${c===category?'selected':''}>${c}</option>`).join('')}</select></label>${field('date','消费日期',localDay,'date','required min="2000-01-01" max="2100-12-31"')}${field('amount','实际金额（人民币）','','number','required min=".01" max="1000000" step=".01" placeholder="请输入实际支付金额"')}<p class="small">未自动填入原参考价；全组实际支出由你填写。</p><button type="submit" class="cta wide">保存实际消费</button></form><div id="expenseStatus" aria-live="polite"></div>`);
+ const f=$('#expenseForm'),status=$('#expenseStatus');let id=crypto.randomUUID();
+ f.onsubmit=async e=>{e.preventDefault();const bt=f.querySelector('button');bt.disabled=true;try{await api('ledger_add',{reference:ref,record_id:id,label:f.elements.label.value,category:f.elements.category.value,date:f.elements.date.value,amount:f.elements.amount.value});if(plan!==p||!f.isConnected)return;formalCosts()}catch(err){status.textContent=err.message}finally{bt.disabled=false}};
+}
+function expenseDelete(row,p){
+ if(!row)return;
+ modal('移除这笔实际消费？',`<p>${safe(row.label)} · ${money(row.amount)}</p><p>仅删除此版本的本机记录，不退款、不改原行程。</p><button type="button" class="cta wide" id="expenseConfirmDelete">确认移除</button><button type="button" class="plain wide" id="expenseCancelDelete">保留记录</button><div id="expenseStatus" aria-live="polite"></div>`);
+ $('#expenseCancelDelete').onclick=()=>formalCosts();$('#expenseConfirmDelete').onclick=async e=>{e.target.disabled=true;try{await api('ledger_delete',{reference:p.source_ref,record_id:row.id,confirm:true});if(plan===p)formalCosts()}catch(err){$('#expenseStatus').textContent=err.message;e.target.disabled=false}};
+}
 function costs(){
+ if(!plan.demo){formalCosts();return}
  const t=total(plan),limit=plan.budget,summary=budgetSummary(plan,t);
  modal('费用手册',`<small>${safe(plan.people)} 人 · 人民币</small><h3>${safe(summary.description)}</h3><div class="between"><span class="cost">${safe(summary.amount)}</span><span>${limit?'预算 '+money(limit):'未设预算'}</span></div>
  ${limit&&!summary.partial?'<div class="meter"><span style="width:'+Math.min(t.sum/limit*100,100)+'%"></span></div>':''}
@@ -391,6 +417,7 @@ function costs(){
 }
 function amount(key){
  let [n,i]=key?key.split(',').map(Number):[day,active],x=[...plan.days[n].items,...(plan.days[n].extra||[])][i];
+ if(!plan.demo){expenseForm(x);return}
  modal(x.name+' · 整组费用',`<form id="price">${field('value','人民币金额，留空恢复原值',x.manualCost?x.cost:'','number','step=".01" min="0" max="10000000" placeholder="0 表示免费"')}<button class="cta wide">保存</button></form>${i>=plan.days[n].items.length?b('deleteCost:'+n+','+(i-plan.days[n].items.length),'移除此笔开支','plain wide'):''}`);
  $('#price').onsubmit=e=>{e.preventDefault();let v=e.target.elements.value.value;snapshot();
  if(v!==''){if(!x.manualCost)x.manualCost={cost:x.cost??null,cost_basis:x.cost_basis||'',price_pending:!!x.price_pending,price_source:x.price_source||''};Object.assign(x,{cost:+v,cost_basis:+v?'confirmed':'free',price_pending:false,price_source:'手动填写'})}
@@ -567,6 +594,7 @@ function tips(){
  sheet.querySelectorAll('[data-task]').forEach(input=>input.onchange=()=>{plan.checked ||= {};plan.checked[list[input.dataset.task]]=input.checked;if(saved.some(x=>x.id===plan.id))save(false)})
 }
 function addCost(){
+ if(!plan.demo){expenseForm();return}
  modal('添加开支',`<form id="costform">${field('note','开支名称','','text','required maxlength="60"')}${field('amount','合计金额（元）','','number','min=".01" max="10000000" step=".01" required')}<p class="small">记入第 ${day+1} 天。如果是已有站点，请直接在对应条目填写。</p><button class="cta wide">记入费用</button></form>`);
  $('#costform').onsubmit=e=>{e.preventDefault();snapshot();D().extra ||= [];D().extra.push({name:e.target.note.value,type:'other',cost:+e.target.amount.value,cost_basis:'confirmed',price_source:'手动填写'});commit('已添加，可撤销');costs()}
 }
@@ -695,7 +723,7 @@ async function act(token){
  case 'copyPrep':await copyPrep();break;
  case 'cost':costs();break;
  case 'amount':amount(val);break;
- case 'deleteCost':{const [di,ei]=val.split(',').map(Number);snapshot();plan.days[di].extra.splice(ei,1);commit('已移除开支');costs();break}
+ case 'deleteCost':{if(!plan.demo)break;const [di,ei]=val.split(',').map(Number);snapshot();plan.days[di].extra.splice(ei,1);commit('已移除开支');costs();break}
  case 'add':addCost();break;
  case 'tips':tips();break;
  case 'export':exportView();break;
