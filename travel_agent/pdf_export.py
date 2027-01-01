@@ -40,7 +40,10 @@ FONT_PATH = ASSET_DIR / "NotoSansSC-Regular.otf"
 SERIF_PATH = ASSET_DIR / "NotoSerifSC-Medium.ttf"
 APP_NAME = "TRAVEL AGENT · AI 旅行规划师"
 
-PHOTO_TIMEOUT = (5, 10)          # 连接 3s / 读取 8s：慢图不拖死整份 PDF
+PHOTO_TIMEOUT = (5, 10)          # 连接与单次读取超时
+PHOTO_STREAM_LIMIT = 20.0         # 连续流下载也受总时间预算检查
+PHOTO_NEGATIVE_TTL = 75.0        # 仅本次进程短期失败冷却，不宣称图片不存在
+PHOTO_JOIN_LIMIT = 35.0           # 同 URL 的其他线程不再发重复请求
 PHOTO_MAX_BYTES = 12 * 1024 * 1024
 PHOTO_MAX_WIDTH = 2400
 PHOTOS_PER_DAY = 3
@@ -86,6 +89,41 @@ def _fit(pdf: FPDF, text: str, width: float) -> str:
 
 
 _PHOTO_CACHE={}
+from threading import Lock,Event
+import time as _photo_time
+_PHOTO_LOCK=Lock()
+_PHOTO_PENDING={}
+_PHOTO_NEGATIVE={}
+
+
+def _remember_photo(url,data):
+    with _PHOTO_LOCK:
+        if len(_PHOTO_CACHE)>=96 and url not in _PHOTO_CACHE:_PHOTO_CACHE.pop(next(iter(_PHOTO_CACHE)),None)
+        _PHOTO_CACHE[url]=data;_PHOTO_NEGATIVE.pop(url,None)
+
+
+def _cooldown(url):
+    now=_photo_time.monotonic()
+    with _PHOTO_LOCK:
+        for key,until in list(_PHOTO_NEGATIVE.items()):
+            if until<=now:_PHOTO_NEGATIVE.pop(key,None)
+        if len(_PHOTO_NEGATIVE)>=256 and url not in _PHOTO_NEGATIVE:_PHOTO_NEGATIVE.pop(next(iter(_PHOTO_NEGATIVE)),None)
+        _PHOTO_NEGATIVE[url]=now+PHOTO_NEGATIVE_TTL
+
+
+def prefer_cached_photos(urls):
+    """Exact URLs only, inline and recent cached bytes first; stable source order."""
+    def rank(u):
+        if str(u).startswith('data:image/jpeg;base64,'):return 0
+        with _PHOTO_LOCK:
+            if u in _PHOTO_CACHE:return 1
+            failed=_PHOTO_NEGATIVE.get(u,0)>_photo_time.monotonic()
+        try:
+            path=_photo_cache_file(u)
+            if path.is_file() and _photo_time.time()-path.stat().st_mtime<=7*86400:return 1
+        except (OSError,ValueError):pass
+        return 3 if failed else 2
+    return sorted(dict.fromkeys(urls),key=rank)
 
 
 def _photo_cache_file(url):
@@ -109,12 +147,17 @@ def _read_cached_photo(url):
 
 def _save_cached_photo(url,data):
     import tempfile,os
+    name=None
     try:
         path=_photo_cache_file(url);path.parent.mkdir(parents=True,exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=path.parent,delete=False,suffix=".tmp") as handle:
-            handle.write(data);name=handle.name
-        os.replace(name,path)
+            name=handle.name;handle.write(data)
+        os.replace(name,path);name=None
     except OSError:pass
+    finally:
+        if name:
+            try:os.unlink(name) # own temporary file only
+            except OSError:pass
 
 
 def _fetch_photo(url: str, aspect: float = 1.5) -> bytes | None:
@@ -132,47 +175,70 @@ def _fetch_photo(url: str, aspect: float = 1.5) -> bytes | None:
         return None
     if not url.lower().startswith(("http://", "https://")):
         return None
-    if url in _PHOTO_CACHE: return _PHOTO_CACHE[url]
-    cached=_read_cached_photo(url)
-    if cached:
-        _PHOTO_CACHE[url]=cached
-        return cached
+    # One leader per exact URL; concurrent candidates and simultaneous exports
+    # share a validated result instead of opening duplicate remote responses.
+    with _PHOTO_LOCK:
+        if url in _PHOTO_CACHE:return _PHOTO_CACHE[url]
+        pending=_PHOTO_PENDING.get(url)
+        if pending is None:
+            pending={"ready":Event(),"data":None};_PHOTO_PENDING[url]=pending;leader=True
+        else:leader=False
+    if not leader:
+        return pending["data"] if pending["ready"].wait(PHOTO_JOIN_LIMIT) else None
+    answer=None
     try:
-        resp = http_clients.get(
-            url,
-            timeout=PHOTO_TIMEOUT,
-            headers={"User-Agent": "Mozilla/5.0 (TravelAgent PDF)"},
-            stream=True,
-        )
-        if resp.status_code != 200:
-            return None
-        chunks: list[bytes] = []
-        size = 0
-        for chunk in resp.iter_content(64 * 1024):
-            size += len(chunk)
-            if size > PHOTO_MAX_BYTES:
-                return None
+        cached=_read_cached_photo(url)
+        if cached:answer=cached;_remember_photo(url,cached);return cached
+        with _PHOTO_LOCK:
+            if _PHOTO_NEGATIVE.get(url,0)>_photo_time.monotonic():return None
+        data=_download_photo(url)
+        if data is None:_cooldown(url);return None
+        answer=data;_remember_photo(url,data);_save_cached_photo(url,data);return data
+    finally:
+        with _PHOTO_LOCK:
+            pending["data"]=answer;_PHOTO_PENDING.pop(url,None);pending["ready"].set()
+
+
+def _download_photo(url):
+    """Bound HTTP stream work; always release response, even on early refusal."""
+    from urllib3.exceptions import HTTPError as StreamError
+    response=None;started=_photo_time.monotonic()
+    try:
+        response=http_clients.get(url,timeout=PHOTO_TIMEOUT,headers={"User-Agent":"Mozilla/5.0 (TravelAgent PDF)"},stream=True)
+        if response.status_code!=200 or _photo_time.monotonic()-started>PHOTO_STREAM_LIMIT:return None
+        chunks=[];size=0
+        from urllib3.response import HTTPResponse
+        def stream():
+            # read1 does not wait to accumulate a full 64K chunk. This lets
+            # slow-drip public sources hit the total deadline promptly.
+            raw=getattr(response,"raw",None)
+            encoding=str(getattr(response,"headers",{}).get("Content-Encoding","") or "").lower()
+            if isinstance(raw,HTTPResponse) and hasattr(raw,"read1") and encoding in ("","identity"):
+                while _photo_time.monotonic()-started<=PHOTO_STREAM_LIMIT:
+                    data=raw.read1(64*1024,decode_content=True)
+                    if not data:break
+                    yield data
+            else:yield from response.iter_content(16*1024)
+        for chunk in stream():
+            if _photo_time.monotonic()-started>PHOTO_STREAM_LIMIT:return None
+            size+=len(chunk)
+            if size>PHOTO_MAX_BYTES:return None
             chunks.append(chunk)
-    except requests.RequestException as exc:
-        _logger.info("pdf_photo_failed %s %s", url, exc)
-        return None
+        if _photo_time.monotonic()-started>PHOTO_STREAM_LIMIT:return None
+    except (requests.RequestException,StreamError,OSError,ValueError) as exc:
+        # Never log private query strings or tokens embedded in source URLs.
+        _logger.info("pdf_photo_failed %s",type(exc).__name__);return None
+    finally:
+        if response is not None:
+            try:response.close()
+            except (AttributeError,requests.RequestException,OSError):pass
     try:
-        image = Image.open(io.BytesIO(b"".join(chunks)))
-        image.load()
-        image = ImageOps.exif_transpose(image).convert("RGB")
-    except Exception:  # noqa: BLE001 - 坏图直接占位
-        return None
-    # No crop, no upscaling; tiny thumbnails cannot pass the publication gate.
-    if max(image.size) < 900 or min(image.size) < 360:
-        return None
-    image.thumbnail((PHOTO_MAX_WIDTH, PHOTO_MAX_WIDTH), Image.Resampling.LANCZOS)
-    buffer = io.BytesIO()
-    image.save(buffer, format="JPEG", quality=93, optimize=True)
-    data=buffer.getvalue()
-    if len(_PHOTO_CACHE)>=96: _PHOTO_CACHE.pop(next(iter(_PHOTO_CACHE)),None)
-    _PHOTO_CACHE[url]=data
-    _save_cached_photo(url,data)
-    return data
+        image=Image.open(io.BytesIO(b"".join(chunks)));image.load();image=ImageOps.exif_transpose(image).convert("RGB")
+    except Exception:return None
+    # No crop, no upscaling; tiny thumbnails cannot pass publication.
+    if max(image.size)<900 or min(image.size)<360:return None
+    image.thumbnail((PHOTO_MAX_WIDTH,PHOTO_MAX_WIDTH),Image.Resampling.LANCZOS)
+    buffer=io.BytesIO();image.save(buffer,format="JPEG",quality=93,optimize=True);return buffer.getvalue()
 
 
 def _collect_photos(days: list[dict[str, Any]]) -> dict[int, list[tuple[str, str]]]:

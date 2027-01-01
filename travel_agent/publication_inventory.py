@@ -106,9 +106,9 @@ def venue_inventory(engine,c,rates):
         urls.sort(key=lambda u:urlsplit(u).hostname!="aos-comment.amap.com")
         # Source landscape photos are primary; for commercial hotels use exact map gallery first.
         if known:
-            if known[0].startswith("data:"):urls.insert(0,known[0])
+            if known[0].startswith("data:") or k in attractions:urls.insert(0,known[0])
             else:urls.append(known[0])
-        for u in list(dict.fromkeys(urls))[:4]:
+        for u in pdf_export.prefer_cached_photos(urls)[:4]:
             data=pdf_export._fetch_photo(u)
             if data:return k,u,pdf_export._photo_signature(data)
         return k,"",None
