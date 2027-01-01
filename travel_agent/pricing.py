@@ -258,10 +258,14 @@ def apply(itinerary, constraints, candidates, cache=None):
     for item, key, qty in pending:
         (value, label), links = cache[key]
         item.pop("reference_budget_cap",None)
-        poi=next((p for _,p in candidates if p.get("name")==item.get("name") and p.get("lng")==item.get("lng") and p.get("lat")==item.get("lat")), {})
+        matched=[p for _,p in candidates if p.get("name")==item.get("name") and p.get("lng")==item.get("lng") and p.get("lat")==item.get("lat")]
+        poi=next((p for p in matched if p.get("hotel_quality_evidence")),matched[0] if matched else {})
+        if key[1]=="hotel":
+            for field in ("hotel_quality_note","hotel_quality_url","hotel_quality_evidence"):item.pop(field,None)
         if key[1]=="hotel" and poi.get("hotel_quality_note"):
             item["hotel_quality_note"]=poi["hotel_quality_note"]
             item["hotel_quality_url"]=poi.get("hotel_quality_url")
+            if poi.get("hotel_quality_evidence"):item["hotel_quality_evidence"]=dict(poi["hotel_quality_evidence"])
             when=key[-3]
             if value is None and constraints.get("local_self_drive") and when and (when-date.today()).days>120 and poi.get("reference_hotel_cap"):
                 value=float(poi["reference_hotel_cap"])

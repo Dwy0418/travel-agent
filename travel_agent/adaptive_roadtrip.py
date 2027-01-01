@@ -34,10 +34,12 @@ def synthesize(engine,c,plan):
     photos=engine.state.get("publication_photos") or {}
     all_places={inv.key(p):p for _,p in engine._poi_candidates()}
     region_set={str(x).removesuffix("市").removesuffix("县") for x in [c["city"],*c["route_regions"],*[t.get("city","") for t in c["visit_targets"]]]}
+    from . import hotel_quality
+    quality_req=hotel_quality.requirements(c)
     hotel_rows=[]
     for k,p in all_places.items():
         h=road.match(p)
-        if h and h["city"].removesuffix("市").removesuffix("县") in region_set and k in photos and k in rates:
+        if h and hotel_quality.satisfies(h,quality_req) and h["city"].removesuffix("市").removesuffix("县") in region_set and k in photos and k in rates:
             hotel_rows.append((p,h,rates[k]))
     # Exact same branch may occur in map and catalog. Preserve one reliable POI.
     hotels=list({h["name"]:(p,h,rate) for p,h,rate in hotel_rows}.values())

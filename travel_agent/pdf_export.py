@@ -741,11 +741,13 @@ def _lodging(pdf,v,seen_links=None, *, compact=False):
         for it in hotels:groups.setdefault(_venue_key(it),[]).append((day,it))
         if not hotels and int(day.get("day") or 0)<len(v["days"]):missing.append(day)
     all_stays=[it for group in groups.values() for _,it in group]
-    ratings=[float(m.group(1)) for it in all_stays if (m:=re.search(r"卫生(\d(?:\.\d)?)/5",str(it.get("hotel_quality_note") or "")))]
-    years=[int(m.group(1)) for it in all_stays if (m:=re.search(r"(20\d{2})年开业",str(it.get("hotel_quality_note") or "")))]
+    from . import hotel_quality
+    quality=[hotel_quality.public(it) for it in all_stays]
+    ratings=[q["cleanliness"] for q in quality if q["state"]=="verified" and q["cleanliness"] is not None]
+    years=[q["year"] for q in quality if q["state"]=="verified" and q["year"] is not None]
     if all_stays and not compact:
         x=pdf.l_margin;y=pdf.get_y()+2;w=pdf.epw
-        cols=[("住宿晚数",str(len(all_stays))+" 晚"),("卫生评分",f"{min(ratings):.1f}–{max(ratings):.1f} / 5" if ratings and len(ratings)==len(all_stays) else "逐店见下"),("最早开业",str(min(years))+" 年" if years and len(years)==len(all_stays) else "逐店见下")]
+        cols=[("住宿晚数",str(len(all_stays))+" 晚"),("卫生评分",f"{min(ratings):.1f}–{max(ratings):.1f} / 5" if ratings and len(ratings)==len(all_stays) else f"{len(ratings)}/{len(all_stays)} 晚可复核"),("最早开业",str(min(years))+" 年" if years and len(years)==len(all_stays) else f"{len(years)}/{len(all_stays)} 晚可复核")]
         for j,(label,value) in enumerate(cols):
             cx=x+j*w/3;pdf.set_xy(cx,y)
             _text(pdf,label,8,RUST,4.5,cx,w/3-3)
@@ -761,13 +763,16 @@ def _lodging(pdf,v,seen_links=None, *, compact=False):
         except (TypeError,ValueError):pass
         detail=journal.text(first.get("address"))
         if len(stays)>1:detail+=" · "+" / ".join(f"{str(d.get('date') or '')[5:]} {journal.price(it).removesuffix(' · 估算')}" for d,it in stays)
-        q=str(first.get("hotel_quality_note") or "")
-        if q:detail+=" · "+q
+        q=hotel_quality.public(first)
+        if q["state"]!="unavailable":detail+=" · "+q["note"]
         total=sum(journal.number(it.get("cost")) or 0 for _,it in stays)
         price=journal.money(total)
         if any(it.get("reference_budget_cap") for _,it in stays):
             detail+=" · 含远期订房预算上限，非实时房价或房态"
-        _record(pdf,f"{len(stays)} 晚\n{dates}",journal.text(first.get("name"),"住宿待定"),detail,price,links=_item_links(first,seen_links))
+        links=_item_links(first,seen_links)
+        if q["url"] and q["url"] not in seen_links:
+            seen_links.add(q["url"]);links.append(("住宿公开资料",q["url"]))
+        _record(pdf,f"{len(stays)} 晚\n{dates}",journal.text(first.get("name"),"住宿待定"),detail,price,links=links)
     for day in missing:_record(pdf,journal.text(day.get("date")),"住宿待确认","该晚没有住宿条目。","房费待核实")
     if not groups and len(v["days"])<=1:_text(pdf,"当日往返，无住宿安排。",11,MUTED)
 

@@ -355,9 +355,9 @@ function journalMarkup(includePrivate=false){
   return '<figure class="pj-place-photo"><img src="'+safe(u)+'" alt="'+safe(x.name)+'" referrerpolicy="no-referrer">'+(x.photo_credit?'<figcaption>'+safe(x.photo_credit)+(x.photo_source?' · '+external(x.photo_source,'图片来源'):'')+'</figcaption>':'')+'</figure>';
  }
  const t=total(plan),a=tripAudit(plan),sum=budgetSummary(plan,t),cover=plan.days[0],headline=plan.route_title||plan.city;
- const rows=xs=>xs.filter(x=>!accountingOnly(x)).map(x=>'<div class="pj-row"><time>'+safe((x.start||'时间待定')+(x.end?'–'+x.end:''))+'</time><div><small>'+safe(kinds[x.type]||'行程')+'</small><h3>'+safe(x.name)+'</h3><p>'+safe([x.address,officialAddressText(x),routeText(x),x.open_time?'开放 '+x.open_time:'',x.note,includePrivate&&x.reserved?'已自行标记预约':x.needs_booking?'按计划日期查看预约条件':''].filter(Boolean).join(' · '))+'</p>'+placePhoto(x)+'</div><span>'+safe(priceText(x))+'</span></div>').join('');
+ const rows=(xs,quality=false)=>xs.filter(x=>!accountingOnly(x)).map(x=>'<div class="pj-row"><time>'+safe((x.start||'时间待定')+(x.end?'–'+x.end:''))+'</time><div><small>'+safe(kinds[x.type]||'行程')+'</small><h3>'+safe(x.name)+'</h3><p>'+safe([x.address,officialAddressText(x),routeText(x),x.open_time?'开放 '+x.open_time:'',x.note,includePrivate&&x.reserved?'已自行标记预约':x.needs_booking?'按计划日期查看预约条件':''].filter(Boolean).join(' · '))+'</p>'+(quality?hotelQualityText(x):'')+placePhoto(x)+'</div><span>'+safe(priceText(x))+'</span></div>').join('');
  const days=plan.days.map((d,i)=>'<section class="pj-page"><div class="pj-kicker">DAY '+pad(i+1)+' / THE ROUTE</div><h2>'+safe(d.title||('第 '+(i+1)+' 天 · '+plan.city))+'</h2><p>'+safe(d.date)+(d.note?' · '+safe(d.note):'')+'</p>'+(plan.demo?journalPhoto(d):'')+rows(d.items)+'</section>').join('');
- const stays=a.lodging.flatMap(d=>d.items).length?a.lodging.map(({day,items})=>items.length?'<h3>'+safe(plan.days[day].date)+' · 入住</h3>'+rows(items):'<p class="pj-note">该晚住宿缺少具体门店</p>').join(''):'';
+ const stays=a.lodging.flatMap(d=>d.items).length?a.lodging.map(({day,items})=>items.length?'<h3>'+safe(plan.days[day].date)+' · 入住</h3>'+rows(items,true):'<p class="pj-note">该晚住宿缺少具体门店</p>').join(''):'';
  const costs=plan.days.map((d,i)=>'<h3>DAY '+pad(i+1)+' · '+safe(d.date)+'</h3><div class="pj-cost-list">'+[...d.items,...(d.extra||[])].map(x=>'<div><span>'+safe(x.name)+'</span><strong>'+safe(priceText(x))+'</strong></div>').join('')+'</div>').join('');
  const pending=t.unknown?' · '+t.unknown+' 项价格待核实':'';
  const lodgingSection=(stays||a.nights)?'<section class="pj-page"><p class="pj-kicker">02 / STAYS</p><h2>住宿</h2><p>每晚单独查看 · 不代表已完成预订</p>'+stays+'</section>':'';
@@ -435,8 +435,8 @@ function priceText(x){let [label,v]=price(x);return (v!=null&&v>0?money(v)+' · 
 function external(s,label){try{let u=new URL(s);return ['http:','https:'].includes(u.protocol)?`<a target="_blank" rel="noopener noreferrer" href="${safe(u.href)}">${label} ↗</a>`:''}catch{return ''}}
 function stop(i){
  active=i;let x=selected();trip();modal(x.name,`<div class="between"><b>${safe(x.start)}${x.end?' – '+safe(x.end):''} · ${kinds[x.type]||'行程'}</b><span>${priceText(x)}</span></div>
- ${[x.address,officialAddressText(x),x.open_time,routeText(x),x.note,x.price_source].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
- <div class="actions">${!plan.demo&&plan.release_checked&&!plan.localEdited&&x.type==='attraction'?b('openingRefresh','刷新公开营业时段','plain'):''}${external(x.schedule_url,'班次参考')} ${external(x.booking_url,'办理入口')} ${external(x.opening_url,'开放信息')} ${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
+ ${[x.address,officialAddressText(x),x.open_time,routeText(x),x.note,x.price_source,x.hotel_quality?.state!=='unavailable'?x.hotel_quality?.note:''].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
+ <div class="actions">${!plan.demo&&plan.release_checked&&!plan.localEdited&&x.type==='attraction'?b('openingRefresh','刷新公开营业时段','plain'):''} ${external(x.hotel_quality?.url===x.price_url?'':x.hotel_quality?.url,'住宿公开资料')} ${external(x.schedule_url,'班次参考')} ${external(x.booking_url,'办理入口')} ${external(x.opening_url,'开放信息')} ${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
  <div class="actions rule">${b('done',icon('check')+(x.done?'撤销完成':'标记完成'),'inline')}${x.type==='transport'||x.long_haul||x.gateway_action?'<small>固定交通安排</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
  <div class="actions" style="margin-top:20px">${isFixed(x)?'':b('swap','换一站','plain')}${!plan.demo&&plan.release_checked&&x.type==='attraction'&&!isFixed(x)&&!x.done&&x.cost_basis==='free'&&!x.needs_booking?b('skip','取消这站','plain'):''}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
 }
@@ -702,10 +702,26 @@ function swap(){
  snapshot();items()[active]={name,type:x.type,start:x.start,end:x.end,route:{},note:'手动替换，位置和价格待核实。',cost_basis:'unknown'};const after=items()[active+1];forgetRoute(after);
  plan.issues=Array.from(new Set([...(plan.issues||[]),'第 '+(day+1)+' 天有手动换站，前后交通、餐饮和票价需复核。']));commit('已换站，可用撤销恢复')}
 }
+function hotelQualityText(x,withLink=true){const q=x.hotel_quality;return q&&q.state!=='unavailable'?'<p class="small">'+safe(q.note)+(withLink?' '+external(q.url,'公开门店资料'):'')+'</p>':''}
+function hotelGroups(p){
+ const groups=[];
+ p.days.forEach((d,di)=>d.items.filter(x=>['hotel','accommodation'].includes(x.type)).forEach(x=>{
+  const last=groups.at(-1),same=last&&last.rows.at(-1).di===di-1&&!!(x.address||hasCoord(x))&&[x.name,x.address,x.lng,x.lat,x.hotel_quality?.state,x.hotel_quality?.url].every((v,i)=>v===[last.x.name,last.x.address,last.x.lng,last.x.lat,last.x.hotel_quality?.state,last.x.hotel_quality?.url][i]);
+  const row={x,di,date:d.date};if(same)last.rows.push(row);else groups.push({x,rows:[row]});
+ }));
+ return groups;
+}
 function hotel(){
- const list=total(plan).all.filter(x=>x.type==='hotel'||x.type==='accommodation'),c=cities[idx()];
- modal('住在哪里',`<p>${plan.days.length} 天 · ${Math.max(0,plan.days.length-1)} 晚</p>${list.map(x=>`<div class="rule"><h3>${safe(x.name)}</h3><p>${safe(x.address||x.note)}</p><p>${priceText(x)}　${external(x.price_url||x.venue_url||x.website,'酒店与价格来源')}</p>${external(mapURL(x),'地图位置')}</div>`).join('')}
- ${list.length?'':plan.days.length===1?'<div class="hint">当天往返，无过夜安排。</div>':`<div class="hint">${c?'建议区域 · '+c.area+'<br>'+c.stay:''}<p>这份行程没有可核实的酒店房价，住宿未计入预算。</p></div>${external(mapURL({name:(c?.area||'')+' 酒店'}),'在地图上看附近酒店')}`}
+ const groups=hotelGroups(plan),c=cities[idx()],q=plan.hotel_quality;
+ const card=g=>{
+  const x=g.x,n=g.rows.length,first=g.rows[0].date,last=g.rows.at(-1).date;
+  const amounts=g.rows.map(r=>price(r.x)[1]),all=amounts.every(v=>v!=null),same=g.rows.every(r=>priceText(r.x)===priceText(x));
+  const source=x.price_url||x.venue_url||x.website,qualityUrl=x.hotel_quality?.url,sameSource=!!qualityUrl&&qualityUrl===source;
+  const prices=n===1?safe(priceText(x)):same?'每晚全团 '+safe(priceText(x)):g.rows.map(r=>safe(short(r.date))+' '+safe(priceText(r.x))).join(' · ');
+  return `<div class="rule hotel-group"><div class="kicker">入住夜 ${safe(short(first))}${n>1?' 至 '+safe(short(last)):''} · ${n} 晚</div><h3>${safe(x.name)}</h3><p>${safe(x.address||x.note)}</p><p>${prices}${n>1&&all?' · 共 '+money(amounts.reduce((a,b)=>a+b,0)):''}</p>${hotelQualityText(x,!sameSource)}<div class="actions">${external(source,sameSource?'门店品质与房价参考':'酒店与价格来源')}${external(mapURL(x),'地图位置')}</div></div>`;
+ };
+ modal('住在哪里',`<p>${plan.days.length} 天 · ${Math.max(0,plan.days.length-1)} 晚</p>${q?.total?'<p class="small">公开门店资料可复核 '+safe(q.verified)+' / '+safe(q.total)+' 晚'+(q.recorded?' · '+safe(q.recorded)+' 晚保留原稿资料':'')+'。'+safe(q.notice)+'</p>':''}${groups.map(card).join('')}
+ ${groups.length?'':plan.days.length===1?'<div class="hint">当天往返，无过夜安排。</div>':`<div class="hint">${c?'建议区域 · '+c.area+'<br>'+c.stay:''}<p>这份行程没有可核实的酒店房价，住宿未计入预算。</p></div>${external(mapURL({name:(c?.area||'')+' 酒店'}),'在地图上看附近酒店')}`}
  ${b('cost','查看整趟费用','cta wide')}`)
 }
 function tips(){

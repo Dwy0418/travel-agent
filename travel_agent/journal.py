@@ -146,7 +146,7 @@ def item_mode(item):
     return "" if mode=="无需移动" else mode
 
 
-def item_notes(item, *, include_price=True):
+def item_notes(item, *, include_price=True, include_hotel_quality=False):
     note=[]
     if item.get("route_minutes"):
         route=item.get("route") or {}
@@ -164,6 +164,10 @@ def item_notes(item, *, include_price=True):
     if item.get("reserved"): note.append("预约 "+text(item["reserved"]))
     if item.get("booking_required"):note.append("需按官方渠道预约（未查余票）")
     elif item.get("needs_booking"): note.append("可能需要预约（未查余票）")
+    if include_hotel_quality and item.get("type") in ("hotel","accommodation"):
+        from . import hotel_quality
+        q=hotel_quality.public(item)
+        if q["state"]!="unavailable":note.append(q["note"])
     if item.get("locked"): note.append("时间已锁定")
     if item.get("note"):
         description=text(item["note"])
@@ -300,10 +304,21 @@ def lodging_html(result):
         hotels=[i for i in d.get("items") or [] if i.get("type") in ("hotel","accommodation")]
         if hotels:
             for item in hotels:
-                rows.append((text(d.get("date")),text(item.get("name"),"住宿安排"),item_notes(item),price(item)))
+                rows.append((text(d.get("date")),text(item.get("name"),"住宿安排"),item_notes(item,include_hotel_quality=True),price(item)))
         elif int(d.get("day") or 0)<v["count"]:
             rows.append((text(d.get("date")),"住宿待确认","该晚尚无住宿安排，房费和入住条件待核对。","待核实"))
-    return panel_html("02 / STAYS","住宿","每晚单独查看 · 不代表已完成预订",rows)
+    from . import hotel_quality
+    summary=hotel_quality.summary(result);links={}
+    for _,it in hotel_quality.rows(result):
+        q=hotel_quality.public(it)
+        if q["url"]:links.setdefault(q["url"],text(it.get("name")))
+    source_links=" · ".join(f'<a href="{escape(url,quote=True)}" target="_blank" rel="noopener noreferrer">{escape(name)} 来源 ↗</a>' for url,name in links.items())
+    sub="每晚单独查看 · 不代表已完成预订"
+    if summary["total"]:
+        sub+=f" · 门店公开资料可复核 {summary['verified']}/{summary['total']} 晚"
+        if summary["recorded"]:sub+=f" · {summary['recorded']} 晚保存原稿来源记录"
+    footer=(f'<p class="journal-detail">{escape(summary["notice"])}</p>'+(f'<p class="journal-detail">{source_links}</p>' if source_links else '')) if summary["total"] else ""
+    return panel_html("02 / STAYS","住宿",sub,rows,footer=footer)
 
 def expense_html(result):
     v=overview(result); rows=[]
@@ -369,11 +384,11 @@ def guide_html(result):
     if not rows: rows.append(("01","行前确认","核对开放时间、预约条件、实际天气及交通。",""))
     return panel_html("04 / BEFORE YOU GO","出发攻略","核实天气、预约与交通后再安心出发",rows)
 
-def panel_html(kicker,title,sub,rows):
+def panel_html(kicker,title,sub,rows,*,footer=""):
     entries=[]
     for left,name,detail,value in rows:
         entries.append(f'<div class="journal-entry"><span class="journal-label">{escape(left)}</span><div><div class="journal-name">{escape(name)}</div><div class="journal-detail">{escape(detail)}</div><div class="journal-price">{escape(value)}</div></div></div>')
-    return f'<div class="journal"><div class="journal-panel"><div class="journal-kicker">{escape(kicker)}</div><h2>{escape(title)}</h2><p class="journal-sub">{escape(sub)}</p>{"".join(entries)}</div></div>'
+    return f'<div class="journal"><div class="journal-panel"><div class="journal-kicker">{escape(kicker)}</div><h2>{escape(title)}</h2><p class="journal-sub">{escape(sub)}</p>{"".join(entries)}{footer}</div></div>'
 
 class ReleaseError(ValueError):
     """A failed quality gate is not a publishable itinerary."""
@@ -393,6 +408,8 @@ def release_problems(result):
     if c.get("days") and len(v["days"])!=int(c["days"]): problems.append("日程天数不完整")
     if v["pending"]: problems.append(f"还有 {v['pending']} 项费用没有可靠金额")
     if v["missing_stays"]: problems.append(f"住宿缺少 {v['missing_stays']} 晚")
+    from . import hotel_quality
+    problems.extend(hotel_quality.audit(result))
     if v["cap"] and v["total"]>v["cap"]: problems.append("总预算超出上限")
     origin=text(c.get("origin")).removesuffix("市")
     city=text(c.get("city")).removesuffix("市")

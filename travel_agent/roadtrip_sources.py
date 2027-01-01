@@ -49,10 +49,14 @@ def label(h):
     return f"{h['year']}年开业；"+(f"携程卫生{h['clean']:.1f}/5；" if h.get("clean") else "")+h["note"]+f"（{h.get('source_checked_at') or '2026'}公开住客评价，非现场承诺）"
 
 def requested(cities):
-    return [h for h in HOTELS if h["city"] in cities]
+    regions={str(x).removesuffix("市").removesuffix("县") for x in cities}
+    return [h for h in HOTELS if h["city"].removesuffix("市").removesuffix("县") in regions]
 
 def enrich(p,h):
-    p.update(hotel_quality_note=label(h),hotel_quality_url=h["url"],reference_hotel_cap=h["cap"],website=p.get("website") or h["url"])
+    from . import hotel_quality
+    evidence=hotel_quality.evidence_for(p,h)
+    if evidence is None:return p
+    p.update(hotel_quality_note=label(h),hotel_quality_url=h["url"],hotel_quality_evidence=evidence,reference_hotel_cap=h["cap"],website=p.get("website") or h["url"])
     return p
 
 # Summer park private-car restriction: 2026 operating guide, not a future reservation.

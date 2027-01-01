@@ -26,7 +26,7 @@ function prepLine(x,di,i){
  const [state,value]=price(x);
  const amount=plan.demo&&['food','meal','restaurant'].includes(x.type)?'用餐区域示意 · 未选店':value===null?'费用待核实':value===0?state:money(value)+' · '+state;
  const link=x.price_url||x.venue_url||x.menu_url||x.website||x.menu;
- return '<div class="prep-row"><div class="prep-row-main">'+b('jump:'+di+','+i,'<b>'+safe(x.name)+'</b><small>'+safe(x.start||'时间待定')+' · '+safe(amount)+'</small>'+(x.price_source?'<small>'+safe(x.price_source)+'</small>':''),'prep-place')+'</div><div class="prep-row-links">'+external(link,'查看来源')+(x.price_url&&x.venue_url?external(x.venue_url,x.long_haul?'班次与订票':'查看官网'):'')+' '+(['food','meal','restaurant','hotel','accommodation','attraction'].includes(x.type)?b('mapAt:'+di+','+i,'地图 ↗','prep-link'):'')+'</div></div>'
+ return '<div class="prep-row"><div class="prep-row-main">'+b('jump:'+di+','+i,'<b>'+safe(x.name)+'</b><small>'+safe(x.start||'时间待定')+' · '+safe(amount)+'</small>'+(x.price_source?'<small>'+safe(x.price_source)+'</small>':'')+(x.hotel_quality?.state!=='unavailable'&&x.hotel_quality?.note?'<small>'+safe(x.hotel_quality.note)+'</small>':''),'prep-place')+'</div><div class="prep-row-links">'+external(link,'查看来源')+(x.hotel_quality?.url&&x.hotel_quality.url!==link?external(x.hotel_quality.url,'住宿公开资料'):'')+(x.price_url&&x.venue_url?external(x.venue_url,x.long_haul?'班次与订票':'查看官网'):'')+' '+(['food','meal','restaurant','hotel','accommodation','attraction'].includes(x.type)?b('mapAt:'+di+','+i,'地图 ↗','prep-link'):'')+'</div></div>'
 }
 const prepStages=['尽早办理','出发前两天','出发当天'];
 function prepPayload(p){

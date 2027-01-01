@@ -10,7 +10,7 @@ import time
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from . import config, destinations, dining, geo_map, hotels, llm, long_haul, natural, pricing, profile, recovery, schemas, tools, validator, zh_labels
+from . import config, destinations, dining, geo_map, hotel_quality, hotels, llm, long_haul, natural, pricing, profile, recovery, schemas, tools, validator, zh_labels
 from .store import prefs as _prefs
 
 #: 技术明细（原始参数、坐标、耗时）只进后台日志文件，不上屏。
@@ -1197,6 +1197,9 @@ class TravelAgent:
                     continue
                 name = str(item.get("name") or "").strip()
                 pool = pools[kind]
+                if self.publication and kind=="hotel" and not validator.required_place(item,c) and (quality_req:=hotel_quality.requirements(c)):
+                    from . import roadtrip_sources
+                    pool=[p for p in pool if hotel_quality.satisfies(roadtrip_sources.match(p),quality_req)]
                 if kind in ("food","hotel") and self.publication and day.get("_publication_region") and not itinerary.get("_roadtrip_compiled"):
                     region=day.get("_publication_stay_region") if kind=="hotel" else day.get("_publication_region")
                     same=[p for p in pool if _same_city_name(p.get("query_city") or c["city"], region)]
@@ -2395,9 +2398,11 @@ class TravelAgent:
                     self.state["tool_results_cache"][f'search_poi:{{"keyword":"酒店","city":"{city}","source":"Xotelo"}}'] = catalog
                     self._remember_places(catalog)
                     pois[hotel_label] = sorted(existing + extra, key=lambda p: not p.get("hotel_key"))
-        if requires_stays and c.get("local_self_drive") and c.get("hotel_requirements"):
+        if requires_stays and (c.get("local_self_drive") and c.get("hotel_requirements") or hotel_quality.requirements(c)):
             from . import roadtrip_sources
             quality_rows=roadtrip_sources.requested([c["city"],*extra_cities])
+            quality_req=hotel_quality.requirements(c)
+            if quality_req:quality_rows=[h for h in quality_rows if hotel_quality.satisfies(h,quality_req)]
             def quality_lookup(h):
                 try:
                     q=None
@@ -3477,7 +3482,7 @@ def render_markdown(result: dict[str, Any], *, include_diagnostics: bool = False
         if not hotels and int(d.get("day") or 0)<v["count"]:
             lines.append(f'- {d.get("date") or "日期待定"}：住宿待确认，房费未知。')
         for it in hotels:
-            lines.append(f'- {d.get("date") or "日期待定"} · {journal.text(it.get("name"))} · {journal.price(it)} · {journal.item_notes(it)}')
+            lines.append(f'- {d.get("date") or "日期待定"} · {journal.text(it.get("name"))} · {journal.price(it)} · {journal.item_notes(it,include_hotel_quality=True)}')
     lines.extend(["","## 预算明细","", "| 项目 | 金额 |", "| --- | --- |"])
     for key,val in v["budget"].get("breakdown",{}).items():
         lines.append(f'| {zh_labels.budget_item(key)} | {journal.money(val)} |')
