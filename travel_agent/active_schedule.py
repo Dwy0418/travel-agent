@@ -211,7 +211,7 @@ def _route_capacity(slots):
     return dwell+transfer+config.LUNCH_MINUTES if any(s.item.get("type")=="attraction" for s in slots) else 0
 
 
-def _fit(slots, cap):
+def _fit(slots, cap, prefer_early=False):
     """Find a minimum-change feasible schedule with the first activity start as a search axis.
 
     For each possible first active minute, propagate suffix latest starts backwards.
@@ -259,18 +259,20 @@ def _fit(slots, cap):
             continue
         starts=[];tail=0
         for i,s in enumerate(slots):
-            chosen=_closest(domains[i],s.original,tail+s.gap if i else 0,latest[i])
+            bound=tail+s.gap if i else 0
+            chosen=(_earliest(domains[i],bound,latest[i]) if prefer_early else
+                    _closest(domains[i],s.original,bound,latest[i]))
             if chosen is None:
                 break
             starts.append(chosen);tail=chosen+s.duration
         if len(starts)!=len(slots):
             continue
-        score=(sum(abs(t-s.original) for t,s in zip(starts,slots)),
+        score=(sum(starts),tuple(starts)) if prefer_early else (sum(abs(t-s.original) for t,s in zip(starts,slots)),
                max((abs(t-s.original) for t,s in zip(starts,slots)),default=0),
                anchor,tuple(starts))
         if best is None or score<best[0]:
             best=(score,starts)
-            if score[0]==0:
+            if not prefer_early and score[0]==0:
                 break
     return None if best is None else best[1]
 

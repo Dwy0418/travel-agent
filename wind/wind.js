@@ -391,7 +391,7 @@ function trip(){
  <h2 class="next-headline">${safe(x.name)}</h2>${rt.minutes?'<span class="duration">'+safe(rt.minutes)+'<span>分钟</span></span> ':''}
  <div class="guide">${safe(guide)}</div></div>
  ${sample&&x.art===1?'<div class="mapart"><small>路线示意</small></div>':'<div class="onroute"><small>'+safe(x.type==='rest'&&!physical?'独立休息':x.long_haul?'跨城交通':rt.from||'目的地')+'</small><b>'+safe(x.type==='rest'&&!physical?x.start+' – '+x.end:x.address||(x.long_haul?'班次与参考价格见详情':plan.city+' · '+x.name))+'</b><small>'+safe(x.type==='rest'&&!physical?'无需新增接驳':rt.summary||({amap:'高德地图参考',tencent:'腾讯地图参考',geoapify:'Geoapify 地图参考',osm:'OSM 地图参考'})[rt.provider]||rt.provider||(sample?'样册示意':x.long_haul?'按参考班次安排':'按当前位置前往'))+'</small></div>'}
- <div class="nextactions">${x.long_haul?b('stop:'+active,'查看班次参考','cta wide'):physical?b('map','打开地图 '+icon('arrow'),'cta wide'):b('stop:'+active,'查看安排','cta wide')}${doneAll?'':b('adjust','晚点了','mobile plain')}</div>`:'<p>当天暂无站点，试试其他日期。</p>';
+ <div class="nextactions">${x.long_haul?b('stop:'+active,'查看班次参考','cta wide'):physical?b('map','打开地图 '+icon('arrow'),'cta wide'):b('stop:'+active,'查看安排','cta wide')}${doneAll?'':b('adjust',plan.demo?'晚点了':'调整时间','mobile plain')}</div>`:'<p>当天暂无站点，试试其他日期。</p>';
  view('trip',`<section class="journey screen c${k}">${sample?poster(k,plan.city,c.title):formalPoster()}
  <section class="agenda"><div class="bar between">${b(choices.length>1?'compare':'mine',icon('back')+(choices.length>1?'方案对比':'我的行程'),'inline')}<div class="row">${ib('save','save','存到我的行程')}${ib('export','print','导出与分享')}</div></div>
  <div class="days">${plan.days.map((z,i)=>b('day:'+i,safe(short(z.date)),day===i?'on':'')).join('')}</div>
@@ -570,27 +570,27 @@ function verifiedAdjust(){
  const oldId=plan.id,oldDay=day,oldActive=active,sourceIndex=x.source_index;
  const earlier=items().slice(0,active).filter(it=>it.start&&it.end),fromPossible=!!(x.route?.from&&x.route?.provider&&x.route?.minutes);
  const defaultTime=clock(Math.min(1439,(isFinite(tm(x.start))?tm(x.start):720)+30));
- const portrait=portraitMarkup(items(),'execution-portrait');
- view('delay',`<div class="detail screen execution-page c${k}">${poster(k,plan.city,'').replace('</aside>',portrait+'</aside>')}<div class="paper">
+ view('delay',`<div class="detail screen execution-page c${k}">${formalPoster()}<div class="paper">
  <div class="bar between">${b('trip',icon('back')+'返回行程','inline')}${ib('trip','close','关闭')}</div>
  <div class="head"><div class="kicker">${safe(D().date)} / 第 ${day+1} 天 · 实际执行</div><h1>按实际时间继续旅程</h1><p>从「${safe(x.name)}」起重新检查真实接驳、开放、固定安排、午休和全天限制。原手册不改动，预览通过才可采用。</p></div>
  <form id="verifiedDelay" class="execution-form">
  <label class="field">实际可开始时间<input type="time" name="ready" value="${safe(defaultTime)}" required></label>
  ${fromPossible?'<label class="check"><input type="checkbox" name="from_previous">我还没从上一站出发 · 按原实测接驳时长</label>':'<p class="small">填到达所选地点、能够开始的时间；不猜测实时路况。</p>'}
  ${earlier.length?'<label class="check"><input type="checkbox" name="prefix" required>确认前面的 '+earlier.length+' 项已完成或按原时刻保持固定</label>':''}
+ <label class="check"><input type="checkbox" name="early">有空档时尽量提前后续活动（不缩短、不延后）</label>
  <label class="check"><input type="checkbox" name="shorten">如必要，允许缩短非必去景点的停留（不删除地点）</label>
  <p class="small">仅依据已测路线和已获营业参考，不是实时路况、余票或预约保证；如果不能满足限制会拒绝变更。</p>
  <button class="cta wide" type="submit">预览符合条件的新时间</button></form>
  <div id="verifiedPreview" role="status" aria-live="polite"></div></div></div>`);
  const f=$('#verifiedDelay'),out=$('#verifiedPreview');let token=null;
- f.oninput=()=>{token=null;out.innerHTML=''};
+ f.oninput=()=>{token=null;out.innerHTML='';f.elements.shorten.disabled=f.elements.early.checked;if(f.elements.early.checked)f.elements.shorten.checked=false};
  f.onsubmit=async e=>{
   e.preventDefault();token=null;const btn=f.querySelector('button');btn.disabled=true;out.textContent='正在复核原行程和新时间…';
   const marks=items().map(it=>({index:it.source_index,done:it.done===true,locked:it.locked===true,reserved:it.reserved===true})).filter(it=>it.done||it.locked||it.reserved);
-  const req={day:oldDay+1,index:sourceIndex,ready_at:f.elements.ready.value,from_previous:!!f.elements.from_previous?.checked,prefix_confirmed:!earlier.length||!!f.elements.prefix?.checked,allow_shorten:!!f.elements.shorten.checked,marks};
+  const req={day:oldDay+1,index:sourceIndex,ready_at:f.elements.ready.value,from_previous:!!f.elements.from_previous?.checked,prefix_confirmed:!earlier.length||!!f.elements.prefix?.checked,allow_shorten:!!f.elements.shorten.checked,prefer_early:!!f.elements.early.checked,marks};
   try{
    const res=await api('execution_preview',{reference:ref,request:req});if(!f.isConnected||plan.id!==oldId)return;
-   token=res.token;out.innerHTML=res.changes.length?'<h3>已通过 · '+res.changes.length+' 项时间变化</h3>'+res.changes.map(c=>'<div class="delayrow changed"><b>'+safe(c.name)+'</b><span>'+safe(c.old||'')+'</span><mark>'+safe(c.new)+'</mark><span>'+ (c.shortened?'缩短 '+c.shortened+' 分钟':'时刻更新')+'</span></div>').join('')+'<p class="small">已保留前序安排、固定预约、其他日程与费用。采用后生成独立修订版本。</p><button class="cta wide" id="adoptVerified">采用并保留原件</button>':'<p class="hint">原安排已经满足实际可开始时间，无需修改。</p>';
+   token=res.token;out.innerHTML=res.changes.length?'<h3>已通过 · '+res.changes.length+' 项时间变化</h3>'+res.changes.map(c=>'<div class="delayrow changed"><b>'+safe(c.name)+'</b><span>'+safe(c.old||'')+'</span><mark>'+safe(c.new)+'</mark><span>'+ (c.shortened?'缩短 '+c.shortened+' 分钟':'时刻更新')+'</span></div>').join('')+'<p class="small">已保留前序安排、固定预约、其他日程与费用。采用后生成独立修订版本。</p><button class="cta wide" id="adoptVerified">采用并保留原件</button>':(f.elements.early.checked?'<p class="hint">没有可安全提前的事项，保留原时间轴。</p>':'<p class="hint">原安排已经满足实际可开始时间，无需修改。</p>');
    if(token)$('#adoptVerified').onclick=async()=>{
     if(plan.id!==oldId||day!==oldDay||active!==oldActive||!token)return;
     const accept=$('#adoptVerified');accept.disabled=true;

@@ -88,7 +88,8 @@ def preview(reference,request):
     original,day_no,index=_prepared(reference,request)
     p=execution.preview(original,day_no,index,str(request['ready_at']),
                          from_previous=request.get('from_previous') is True,
-                         allow_shorten=request.get('allow_shorten') is True)
+                         allow_shorten=request.get('allow_shorten') is True,
+                         prefer_early=request.get('prefer_early') is True)
     if not p['changes']:
         return {'changes':[],'preserved':p['preserved']}
     token=secrets.token_urlsafe(24)

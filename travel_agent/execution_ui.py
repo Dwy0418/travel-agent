@@ -18,7 +18,7 @@ def render(result, day_no, picked, commit, undo):
         st.caption("当前日期的所有安排已自行标记完成。")
         return
     s=st.session_state
-    with st.expander("行中调整 · 晚出发或延误",expanded=True):
+    with st.expander("行中调整 · 提前或延误",expanded=True):
         st.caption("告诉随风你实际到哪了。保留已完成、原路线、必去地点、入住与固定班次，先预览后采用。原地图接驳和公开营业时段是参考，不是实时路况或预约确认。")
         selected_date=revisions.day_of(result["itinerary"],day_no).get("date")
         if selected_date!=date.today().isoformat():
@@ -38,9 +38,10 @@ def render(result, day_no, picked, commit, undo):
         if route.get("from") and route.get("provider"):
             depart=st.radio("你现在的位置",["已到达所选地点",f"仍在原接驳起点：{route['from']}"],
                              horizontal=True,key=f"execution_location_{day_no}_{idx}").startswith("仍在")
-        trim=st.checkbox("必要时允许缩短非必去景点（不少于 60 分钟）",key=f"execution_trim_{day_no}",value=False)
+        early=st.checkbox("有空档时尽量提前后续活动（不缩短游览，不延后任何事项）",key=f"execution_early_{day_no}",value=False)
+        trim=st.checkbox("必要时允许缩短非必去景点（不少于 60 分钟）",key=f"execution_trim_{day_no}",value=False,disabled=early) and not early
         ready_text=ready.strftime("%H:%M")
-        ident=(day_no,idx,ready_text,depart,trim)
+        ident=(day_no,idx,ready_text,depart,trim,early)
         proposed=s.get("_execution_preview")
         if proposed and (proposed["fingerprint"]!=execution.fingerprint(result) or proposed.get("inputs")!=ident or not confirmed):
             s.pop("_execution_preview",None);proposed=None
@@ -48,7 +49,7 @@ def render(result, day_no, picked, commit, undo):
         if primary.button("预览剩余行程",key=f"execution_preview_{day_no}",disabled=not confirmed,width="stretch",type="primary"):
             s.pop("_execution_preview",None);proposed=None
             try:
-                proposed=execution.preview(result,day_no,idx,ready_text,from_previous=depart,allow_shorten=trim)
+                proposed=execution.preview(result,day_no,idx,ready_text,from_previous=depart,allow_shorten=trim,prefer_early=early)
                 proposed.pop("result",None)
                 proposed["inputs"]=ident;s["_execution_preview"]=proposed
             except revisions.Conflict as exc:st.warning(str(exc))
@@ -57,7 +58,7 @@ def render(result, day_no, picked, commit, undo):
         if proposed:
             changes=proposed["changes"]
             if not changes:
-                st.success("原来的空档足够，时间轴无需修改。")
+                st.success("没有可安全提前的事项，保留原时间轴。" if early else "原来的空档足够，时间轴无需修改。")
             else:
                 st.success(f"可行方案 · {len(changes)} 项时间变化 · 费用不变")
                 st.caption(f"前序 {proposed['preserved']} 项保持；所有必去地点及固定入住/预约/返程不变。")

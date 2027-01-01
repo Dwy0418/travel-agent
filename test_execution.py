@@ -67,6 +67,33 @@ class Execution(TestCase):
         with self.assertRaises(revisions.Conflict):
             execution.preview(r,2,0,"16:30",from_previous=True)
 
+    def test_explicit_early_advances_only_feasible_suffix_without_shortening(self):
+        r=released();before=deepcopy(r);rows=r["itinerary"]["days"][0]["items"]
+        p=execution.preview(r,1,3,"14:00",from_previous=True,prefer_early=True)
+        self.assertTrue(p["changes"])
+        n=execution.apply(r,p);new=n["itinerary"]["days"][0]["items"]
+        self.assertEqual(r,before);self.assertEqual(new[:3],rows[:3]);self.assertEqual(new[-1],rows[-1])
+        self.assertEqual(new[3]["start"],"14:15");self.assertEqual(new[3]["end"],"15:15")
+        self.assertEqual(new[4]["start"],"16:00");self.assertEqual(n["budget"],r["budget"])
+        self.assertEqual(n["itinerary"]["days"][1],r["itinerary"]["days"][1])
+        self.assertFalse(journal.release_problems(n))
+        for old,changed in zip(rows,new):
+            self.assertLessEqual(validator.parse_hm(changed["start"]),validator.parse_hm(old["start"]))
+            self.assertEqual(active_schedule._duration(old),active_schedule._duration(changed))
+        self.assertFalse(execution.preview(r,1,3,"14:00",from_previous=False)["changes"])
+        for kwargs in ({"ready_at":"14:31"},{"ready_at":"14:00","allow_shorten":True},{"ready_at":"13:59","from_previous":True}):
+            with self.assertRaises(revisions.Conflict):execution.preview(r,1,3,prefer_early=True,**kwargs)
+
+    def test_early_cross_city_keeps_measured_departure_and_locked_return(self):
+        r=cross_city();row=r["itinerary"]["days"][1]["items"]
+        p=execution.preview(r,2,0,"08:00",from_previous=True,prefer_early=True)
+        n=execution.apply(r,p);new=n["itinerary"]["days"][1]["items"]
+        self.assertEqual(new[0],row[0]);self.assertEqual(new[-1],row[-1])
+        self.assertEqual(n["itinerary"]["days"][0],r["itinerary"]["days"][0]);self.assertFalse(journal.release_problems(n))
+        r=released();r["itinerary"]["days"][0]["items"][3]["open_time"]=""
+        p=execution.preview(r,1,3,"14:00",from_previous=True,prefer_early=True)
+        self.assertFalse(p["changes"])
+
     def test_stale_or_unknown_route_refuses(self):
         r=cross_city();p=execution.preview(r,2,0,"09:00",from_previous=True)
         r["itinerary"]["days"][0]["items"][0]["note"]="changed"

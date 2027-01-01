@@ -47,13 +47,15 @@ def _verified_legs(items, previous_day):
         previous=it
 
 
-def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=False):
+def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=False,prefer_early=False):
     """Re-time only the explicitly selected remaining suffix, preserving every stop.
 
     ready_at is the time at the selected venue, or departure from its *recorded*
     preceding location if from_previous=True. Earlier rows are user-confirmed
     complete or fixed; itinerary timestamps never imply real completion.
     """
+    if prefer_early and allow_shorten:
+        _fail("提前安排不缩短游览时长；请取消允许缩短选项")
     if not result.get("release_checked") or journal.release_problems(result):
         _fail("仅能重排已经正式通过校验的行程")
     day_no=int(day_no); index=int(index);ready=v.parse_hm(ready_at)
@@ -66,6 +68,9 @@ def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=Fal
         _fail("请选择第一个实际尚未完成的安排")
     visit_progress.require_uncompleted(result,day_no,index)
     target=items[index]
+    if prefer_early and ready>schedule._interval(target)[0]:
+        _fail("实际可开始时间晚于原时刻，请使用普通行中调整")
+    finished_indices={mark["index"] for mark in visit_progress.active(result) if mark["day"]==day_no}
     prefix=[it for it in items[:index] if not schedule._accounting(it)]
     if prefix and ready<max(schedule._interval(it)[1] for it in prefix):
         _fail("可开始时间早于前面已完成/固定安排的结束时刻")
@@ -98,24 +103,25 @@ def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=Fal
                 slots=schedule._slots(items,day,c,pos,len(days),rest_id,need,reduced)
                 for slot in slots:
                     seq=by_id[id(slot.item)]
-                    if seq<index:
+                    if seq<index or seq in finished_indices:
                         slot.domain=schedule._clamp(slot.domain,slot.original,slot.original)
                     else:
-                        earliest=slot.original
+                        earliest=0 if prefer_early else slot.original
                         if seq==index:
                             extra=schedule._route_minutes(target,None) if from_previous else 0
                             earliest=max(earliest,ready+extra)
-                        slot.domain=schedule._clamp(slot.domain,earliest,1440-slot.duration)
+                        latest=slot.original if prefer_early else 1440-slot.duration
+                        slot.domain=schedule._clamp(slot.domain,earliest,latest)
                     if not slot.domain:raise schedule.ScheduleConflict(f"「{slot.item.get('name')}」受营业、预约、返程或入住时间限制")
-                starts=schedule._fit(slots,cap)
+                starts=schedule._fit(slots,cap,prefer_early=prefer_early)
                 if starts is not None:
-                    score=sum(abs(start-slot.original) for slot,start in zip(slots,starts))
+                    score=(sum(starts),tuple(starts)) if prefer_early else sum(abs(start-slot.original) for slot,start in zip(slots,starts))
                     if best is None or score<best[0]:best=(score,slots,starts)
             except schedule.ScheduleConflict as exc:reason=str(exc)
         if best is not None:break
     if best is None:
         _fail((reason or "现有真实接驳、休息、营业和固定安排无法同时满足当日活动时长及此次延误")+
-              "；可尝试较早可开始时间，或先主动调整非必去项目")
+              ("；无法安全提前，保留原时间轴" if prefer_early else "；可尝试较早可开始时间，或先主动调整非必去项目"))
     _,slots,starts=best
     changes=[]
     for slot,start in zip(slots,starts):
@@ -145,7 +151,7 @@ def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=Fal
     if tools.summarize_cost(candidate["itinerary"])["total"]!=tools.summarize_cost(result["itinerary"])["total"]:
         _fail("时间调整不应改变费用")
     return {"fingerprint":fingerprint(result),"day":day_no,"index":index,"ready_at":ready_at,
-            "from_previous":bool(from_previous),"allow_shorten":bool(allow_shorten),
+            "from_previous":bool(from_previous),"allow_shorten":bool(allow_shorten),"prefer_early":bool(prefer_early),
             "changes":changes,"result":candidate,"preserved":len(prefix)}
 
 
@@ -154,5 +160,5 @@ def apply(result,proposal):
         _fail("行程已经更新，请重新预览")
     # Recompute from the original, rather than trusting a mutable stored copy.
     verified=preview(result,proposal["day"],proposal["index"],proposal["ready_at"],
-                     from_previous=proposal["from_previous"],allow_shorten=proposal["allow_shorten"])
+                     from_previous=proposal["from_previous"],allow_shorten=proposal["allow_shorten"],prefer_early=proposal.get("prefer_early") is True)
     return verified["result"]
