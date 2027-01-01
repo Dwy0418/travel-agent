@@ -268,7 +268,7 @@ function enter(p,n=0){
  if(!p?.days?.length){say('这份行程里还没有日程。');return}
  plan=copy(p);day=n;past=null;variant=choices.indexOf(p);plan.id ||= crypto.randomUUID?.()||String(Date.now());plan.days.forEach((d,i)=>{if(!d.date)d.date=dateAt(plan.start,i);d.items.forEach(x=>{x.route ||= {}})});
  if(choices.includes(p))p.id=plan.id;
- active=firstStop();if(!plan.demo&&!plan.fromArchive)save(false);trip()
+ active=firstStop();if(!plan.demo&&!plan.fromArchive)save(false);trip();if(!plan.demo&&plan.source_ref&&!plan.localEdited&&plan.release_checked)refreshVisits()
 }
 function accountingOnly(x){return x.accounting_only===true||(!x.start&&!x.end&&['transport','other'].includes(x.type))}
 function firstStop(){let i=items().findIndex(x=>!x.done&&!accountingOnly(x));return i<0?Math.max(0,items().findLastIndex(x=>!accountingOnly(x))):i}
@@ -392,7 +392,7 @@ function trip(){
  <div class="days">${plan.days.map((z,i)=>b('day:'+i,safe(short(z.date)),day===i?'on':'')).join('')}</div>
  <div class="summary">${plan.route_title?'<p class="route-edition">'+safe(plan.route_title)+'</p>':''}<span class="reading-day">DAY ${pad(day+1)} / 第 ${day+1} 天</span><h1>${safe(d.title||plan.city)}</h1>
  <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${scheduled.length} 项安排 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${plan.edition_id?'<small class="edition-chip">'+safe(plan.edition_id)+'</small>':''} ${b('prep','查看行前总览 →','red')} ${!sample&&plan.release_checked?b('weather','刷新当天预报','red'):''} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
- ${plan.variant_report?.accepted===1?variantNotice(plan.variant_report):''}${plan.demo?journalPhoto(d):''}<div class="stops">${items().map((it,i)=>accountingOnly(it)?'':b('stop:'+i,`<time>${safe(it.start||'—')}</time><span class="dot"><i>${it.done?icon('check',14):''}</i></span>${imageOf(it)}<span class="legend"><b>${safe(it.name)} ${isFixed(it)?icon('lock',14):''}</b><small>${it.done?'已完成':i===active?'查看详情 ↗':safe(kinds[it.type]||'行程')}</small></span>`,'stop '+(i===active?'active ':'')+(it.done?'done ':'')+(!it.journal_photo&&(it.photo_checked||!(it.photos||[]).length)&&(!sample||it.art==null)?'no-place-photo':''))).join('')}</div>
+ ${plan.variant_report?.accepted===1?variantNotice(plan.variant_report):''}${!plan.demo&&plan.release_checked?'<div class="visit-status">'+(plan.visit_progress?'本机自行完成 '+plan.visit_progress.completed+' / '+plan.visit_progress.total+' 项':plan.visit_warning?safe(plan.visit_warning):'自行完成进度 · 待本机同步')+(plan.legacy_visits?.length?'<small>旧浏览器完成标记未自动写入；请逐站重新确认。</small>':'')+'</div>':''}${plan.demo?journalPhoto(d):''}<div class="stops">${items().map((it,i)=>accountingOnly(it)?'':b('stop:'+i,`<time>${safe(it.start||'—')}</time><span class="dot"><i>${it.done?icon('check',14):''}</i></span>${imageOf(it)}<span class="legend"><b>${safe(it.name)} ${isFixed(it)?icon('lock',14):''}</b><small>${it.done?'已完成':i===active?'查看详情 ↗':safe(kinds[it.type]||'行程')}</small></span>`,'stop '+(i===active?'active ':'')+(it.done?'done ':'')+(!it.journal_photo&&(it.photo_checked||!(it.photos||[]).length)&&(!sample||it.art==null)?'no-place-photo':''))).join('')}</div>
  <div class="bottom">${doneAll?'':b('adjust',icon('clock')+'调整时间','inline')}${x&&!isFixed(x)?b('swap',icon('swap')+'换一站','inline'):''}${past?ib('undo','undo','撤销上次修改'):''}</div></section>
  <aside class="next">${navbox}<div class="tools">${b('trip',icon('clock',27)+'行程','mobile')}${[['hotel','hotel','住宿'],['food','food','餐食'],['cost','cost','费用'],['prep','book','准备']].filter(([a])=>a!=='hotel'||plan.days.length>1).map(([a,ic,label])=>b(a,icon(ic,27)+label)).join('')}</div></aside></section>`);
  const tabs=$('.days');if(tabs.querySelector('.on'))tabs.scrollLeft=Math.max(0,tabs.querySelector('.on').offsetLeft-tabs.offsetLeft-tabs.clientWidth/2+38)
@@ -417,7 +417,7 @@ function stop(i){
  active=i;let x=selected();trip();modal(x.name,`<div class="between"><b>${safe(x.start)}${x.end?' – '+safe(x.end):''} · ${kinds[x.type]||'行程'}</b><span>${priceText(x)}</span></div>
  ${[x.address,x.open_time,routeText(x),x.note,x.price_source].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
  <div class="actions">${external(x.schedule_url,'班次参考')} ${external(x.booking_url,'办理入口')} ${external(x.opening_url,'开放信息')} ${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
- <div class="actions rule">${b('done',icon('check')+(x.done?'标为未去':'标为已去'),'inline')}${x.type==='transport'||x.long_haul||x.gateway_action?'<small>固定交通安排</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
+ <div class="actions rule">${b('done',icon('check')+(x.done?'撤销完成':'标记完成'),'inline')}${x.type==='transport'||x.long_haul||x.gateway_action?'<small>固定交通安排</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
  <div class="actions" style="margin-top:20px">${isFixed(x)?'':b('swap','换一站','plain')}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
 }
 function sameRef(a,b){return !!a&&!!b&&a.id===b.id&&a.fingerprint===b.fingerprint}
@@ -429,6 +429,27 @@ function snapshot(){past=copy(plan)}
 function updateCurrent(msg){plan.preparation=null;const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);const savedOK=!saved.some(p=>p.id===plan.id)||save(false);trip();say(savedOK?msg:'当前改动已显示，但浏览器空间不足，尚未保存。')}
 function commit(msg){plan.localEdited=true;updateCurrent(msg)}
 function progressOnly(msg){updateCurrent(msg)}
+function visitAvailable(){return live&&!plan?.demo&&!!plan?.source_ref&&!plan.localEdited&&plan.release_checked}
+function overlayVisits(q){
+ plan.visit_progress=q;plan.visit_warning='';for(const d of plan.days)for(const x of d.items){delete x.done;delete x.visit_id}
+ for(const r of q.stops||[]){const x=plan.days[r.day-1]?.items[r.index];if(x&&x.name===r.name&&x.start===r.start&&x.end===r.end){x.visit_id=r.id;x.done=r.done===true}}
+}
+async function refreshVisits(){
+ if(!visitAvailable())return;const p=plan,ref=p.source_ref;
+ const legacy=p.days.flatMap((d,di)=>d.items.filter(x=>x.done&&!x.visit_id).map(x=>({day:di+1,name:x.name,start:x.start,end:x.end})));
+ if(legacy.length)p.legacy_visits=legacy;
+ // A cached browser snapshot cannot prove today's cross-interface state.
+ p.visit_progress=null;for(const d of p.days)for(const x of d.items){delete x.done;delete x.visit_id}
+ try{const q=await api('visit_read',{reference:ref});if(plan!==p)return;overlayVisits(q);active=firstStop();if(page==='trip'&&!sheet.open)trip();if(saved.some(x=>x.id===p.id))save(false)}
+ catch(err){if(plan===p){p.visit_warning=err.message;if(page==='trip'&&!sheet.open)trip()}}
+}
+async function markVisit(){
+ const p=plan,x=selected(),ref=p.source_ref,stop=x?.visit_id,markedDay=day+1;
+ if(!visitAvailable()||!stop){say('本机正式进度尚未核对，不能把浏览器缓存当成已完成。请重新打开正式原件。');return}
+ try{const q=await api('visit_mark',{reference:ref,stop,done:!x.done});if(plan!==p)return;overlayVisits(q);if(p.legacy_visits)p.legacy_visits=p.legacy_visits.filter(r=>!(r.day===markedDay&&r.name===x.name&&r.start===x.start&&r.end===x.end));active=firstStop();sheet.close();progressOnly(x.done?'已记录自行完成':'已撤销完成标记')}
+ catch(err){say(err.message)}
+}
+
 function ledgerAvailable(){return live&&plan?.source_ref&&!plan.localEdited&&plan.release_checked}
 function expenseCategory(x){return ({food:'餐饮',meal:'餐饮',restaurant:'餐饮',transport:'交通',hotel:'住宿',accommodation:'住宿',attraction:'景点',shopping:'购物'})[x?.type]||'其他'}
 async function formalCosts(){
@@ -556,7 +577,7 @@ function verifiedAdjust(){
 
 function adoptFormal(revised,kind,oldDay,oldActive){
  const prior=copy(plan);revised.id=crypto.randomUUID?.()||String(Date.now());revised.label=(prior.label||'我的路线')+' · '+kind;
- revised.days.forEach((d,di)=>d.items.forEach(it=>{const old=prior.days[di]?.items.find(v=>v.source_index===it.source_index&&v.name===it.name);if(old){if(old.done)it.done=true;if(old.locked)it.locked=true;if(old.reserved)it.reserved=true}}));
+ revised.days.forEach((d,di)=>d.items.forEach(it=>{const old=prior.days[di]?.items.find(v=>v.source_index===it.source_index&&v.name===it.name);if(old){if(old.locked)it.locked=true;if(old.reserved)it.reserved=true}}));
  const tasks=revised.preparation?.tasks||[],priorTasks=prior.preparation?.tasks||[];const meaning=t=>JSON.stringify([t.category,t.stage,t.title,t.when,t.due,t.detail,t.action,t.source_note,t.links]);const valid=new Set(tasks.filter(t=>priorTasks.some(o=>o.id===t.id&&meaning(o)===meaning(t))).map(t=>t.id));
  revised.prepChecked=Object.fromEntries(tasks.filter(t=>t.done).map(t=>[t.id,true]));
  if(!revised.preparation?.initialized)revised._legacyPrepPending=Array.from(new Set([...(prior._legacyPrepPending||[]),...Object.keys(prior.prepChecked||{})])).filter(id=>valid.has(id)&&!revised.prepChecked[id]);
@@ -787,7 +808,7 @@ async function act(token){
  case 'trip':trip();break;
  case 'day':day=n;active=firstStop();trip();break;
  case 'stop':stop(n);break;
- case 'done':snapshot();selected().done=!selected().done;active=firstStop();progressOnly('进度已更新');break;
+ case 'done':if(!plan.demo&&plan.release_checked){await markVisit();break}snapshot();selected().done=!selected().done;active=firstStop();progressOnly('样册进度已更新');break;
  case 'lock':snapshot();selected().locked=!selected().locked;progressOnly(selected().locked?'已锁定时间':'已解除锁定');break;
  case 'booking':snapshot();selected().reserved=!selected().reserved;progressOnly(selected().reserved?'已标记预订完成':'已取消预订标记');break;
  case 'swap':if(selected()&&!isFixed(selected()))swap();else say('固定交通、预约或住宿不能随意换站。');break;
@@ -799,7 +820,7 @@ async function act(token){
  case 'adjust':if(!selected())return say('当天没有可调整的站点');delay=30;adjust();break;
  case 'delay':delay=n;adjust();break;
  case 'apply':{if(!plan.demo)return;const p=projection();if(!p.failure){snapshot();D().items=p.rows;commit('时间已更新，可撤销')}break}
- case 'undo':if(past){plan=past;past=null;day=Math.min(day,plan.days.length-1);active=firstStop();updateCurrent('已撤销上次修改，保留原版本')}break;
+ case 'undo':if(past){plan=past;past=null;day=Math.min(day,plan.days.length-1);active=firstStop();updateCurrent('已打开上次版本，独立完成状态不覆盖');if(visitAvailable())refreshVisits()}break;
  case 'hotel':hotel();break;
  case 'food':food();break;
  case 'weather':await refreshWeather();break;

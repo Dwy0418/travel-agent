@@ -7350,6 +7350,8 @@ def render_today(result):
         head[2].markdown("　·　".join(lines) if lines else state.get("note", ""))
         if state.get("note"):
             st.caption(state["note"])
+        from travel_agent import visit_ui
+        visit_ui.render(result,day_no)
         execution_ui.render(result, day_no, picked, _commit_revision, _undo_one)
         from travel_agent import weather_refresh_ui
         weather_refresh_ui.render(result,day_no)
@@ -10235,6 +10237,10 @@ def _undo_one():
 
 def _commit_revision(new, message):
     s = st.session_state
+    from travel_agent import visit_progress
+    try:visit_progress.preserve(s["result"],new)
+    except revisions.Conflict as exc:
+        s["_targeted_note"]=str(exc);st.warning(str(exc));return False
     _reset_trip_controls(new_trip=False)
     history = s.setdefault("_undo", [])
     history.append(deepcopy(s["result"]))
@@ -10244,10 +10250,13 @@ def _commit_revision(new, message):
         from travel_agent import preparation_progress
         try:preparation_progress.transfer(s["result"],new)
         except preparation_progress.ProgressError as exc:s["_prep_save_warning"]=str(exc)
+        try:visit_progress.transfer(s["result"],new)
+        except visit_progress.VisitError as exc:s["_visit_save_warning"]=str(exc)
     new["markdown"] = agent.render_markdown(new)
     s["result"] = new
     s["_targeted_note"] = message
     s.pop("_outline_diff_note", None)
+    return True
 
 
 def _render_day_edit(day):
@@ -10268,7 +10277,11 @@ def _render_day_edit(day):
                     str(items[i].get("start",""))+"　"+str(items[i]["name"]),key=f"item_{n}")
         mins = st.selectbox("推迟多久",[15,30,45,60,90,120],index=1,format_func=lambda x:f"{x} 分钟", key=f"mins_{n}")
         row = st.columns(2)
-        locked = bool(items[idx].get("locked"))
+        from travel_agent import visit_progress
+        try:done=visit_progress.completed(result,n,idx)
+        except revisions.Conflict as exc:st.warning(str(exc));return
+        locked = bool(items[idx].get("locked")) or done
+        if done:st.caption("该项已自行标记完成；请在行中进度撤销后再修改。")
         if row[0].button("顺延安排",key=f"delay_{n}", disabled=locked or bool(result.get("release_checked")), width="stretch", help="正式行程请使用上方行中调整，先预览后采用。"):
             try:
                 new = revisions.delay(result,n,idx,mins)
@@ -10277,7 +10290,7 @@ def _render_day_edit(day):
             else:
                 _commit_revision(new,f"第 {n} 天从「{items[idx]['name']}」起顺延 {mins} 分钟。请留意现场路况。")
                 st.rerun()
-        if row[1].button("解除锁定" if locked else "锁定时间",key=f"pin_{n}",width="stretch"):
+        if row[1].button("解除锁定" if locked else "锁定时间",key=f"pin_{n}",width="stretch",disabled=done):
             new = deepcopy(result)
             revisions.day_of(new["itinerary"],n)["items"][idx]["locked"] = not locked
             _commit_revision(new, ("已解锁" if locked else "已锁定")+"「"+items[idx]["name"]+"」。")
@@ -10308,10 +10321,10 @@ def _render_day_edit(day):
             value=str(items[idx].get("reserved") or ""),
             placeholder="例如 10:00-10:30",
             key=f"resv_{n}_{idx}",
-            disabled=bool(items[idx].get("gateway_action")),
+            disabled=done or bool(items[idx].get("gateway_action")),
             help="机场取还车与候机是规划参考；实际订单请在行前准备核对。" if items[idx].get("gateway_action") else "填写后用这个时段替换这一站的起止时间，并锁定它；留空保存表示清除预约",
         )
-        if res_cols[1].button("保存预约", key=f"resv_save_{n}_{idx}", width="stretch",disabled=bool(items[idx].get("gateway_action"))):
+        if res_cols[1].button("保存预约", key=f"resv_save_{n}_{idx}", width="stretch",disabled=done or bool(items[idx].get("gateway_action"))):
             text = entered.strip().replace("：", ":").replace("~", "-").replace("—", "-")
             if not text:
                 new = deepcopy(result)

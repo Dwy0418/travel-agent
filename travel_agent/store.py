@@ -20,7 +20,7 @@ MAX_PAYLOAD_BYTES = 20 * 1024 * 1024
 
 #: 分享副本里一律抹掉的字段：私人备注、住址、票务与实时位置
 PRIVATE_KEYS = ("note", "notes", "remark", "address", "home", "hotel_address",
-                "ticket_no", "order_no", "phone", "lng", "lat", "loc", "_preparation_checked")
+                "ticket_no", "order_no", "phone", "lng", "lat", "loc", "_preparation_checked", "done", "visit_id", "visit_progress", "legacy_visits")
 #: 行程里必须保留的可核对信息，导入时缺了就拒收
 REQUIRED_DAY_KEYS = ("day", "items")
 

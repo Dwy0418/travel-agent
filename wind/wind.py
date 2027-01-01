@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -135,6 +135,14 @@ def present(r, reference=None):
         except preparation_progress.ProgressError as exc:
             prep=preparation.build(preparation_progress.snapshot(r));prep_warning=str(exc)
     else:prep=preparation.build(r)
+    visit_warning=str(r.get('_visit_warning') or '');visit=None
+    if reference and r.get('release_checked'):
+        try:visit=visit_progress.read({**r,'_local_id':reference['id']})
+        except visit_progress.VisitError as exc:visit_warning=str(exc)
+        for d in days:
+            for x in d['items']:x.pop('done',None)
+        for mark in (visit or {}).get('stops',[]):
+            row=days[mark['day']-1]['items'][mark['index']];row.update(visit_id=mark['id'],done=mark['done'])
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
@@ -143,7 +151,7 @@ def present(r, reference=None):
                 comparison=comparison.profile(r),
                 formal_budget={'total':overview['total'],'cap':overview['cap'],'pending':overview['pending'],'missing_stays':overview['missing_stays'],'caption':journal.budget_caption(overview)} if r.get('release_checked') else None,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
-                preparation=prep,prep_warning=prep_warning,
+                preparation=prep,prep_warning=prep_warning,visit_progress=visit,visit_warning=visit_warning,
                 tips=preparation.guide_tips(r)[:15],
                 issues=[str(s) for s in r.get('issues') or []][:15],
                 source='示例' if r.get('example') or r.get('source')=='example' else
@@ -220,6 +228,12 @@ def handle(op,p):
                 reference=p.get('reference');result=wind_execution.open_saved(reference);return {'plan':present(result,reference)}
             return wind_execution.remove_saved(p.get('reference'),confirm=p.get('confirm') is True)
         except revisions.Conflict as exc:return {'error':str(exc)}
+    if op in ('visit_read','visit_mark'):
+        try:
+            result=wind_execution.source(p.get('reference'))
+            if op=='visit_read':return visit_progress.read(result)
+            return visit_progress.mark(result,p.get('stop'),p.get('done'))
+        except (revisions.Conflict,visit_progress.VisitError) as exc:return {'error':str(exc)}
     if op in ('preparation_read','preparation_mark','preparation_migrate'):
         try:
             result=wind_execution.source(p.get('reference'))

@@ -9,7 +9,7 @@ import json
 import re
 from math import ceil
 
-from . import active_schedule as schedule, journal, revisions, validator as v, tools
+from . import active_schedule as schedule, journal, revisions, validator as v, tools, visit_progress
 
 
 def fingerprint(result):
@@ -64,6 +64,7 @@ def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=Fal
     items=day["items"]
     if not 0<=index<len(items) or schedule._accounting(items[index]):
         _fail("请选择第一个实际尚未完成的安排")
+    visit_progress.require_uncompleted(result,day_no,index)
     target=items[index]
     prefix=[it for it in items[:index] if not schedule._accounting(it)]
     if prefix and ready<max(schedule._interval(it)[1] for it in prefix):
@@ -138,6 +139,7 @@ def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=Fal
             old_depart=route.get("depart_at")
             route["depart_at"]=depart
             if old_depart!=depart:changes.append({"name":f"{route['from']}出发","old":old_depart,"new":depart,"shortened":0})
+    visit_progress.preserve(result,candidate)
     faults=journal.release_problems(candidate)
     if faults:_fail("调整后仍未通过："+ "；".join(faults[:2]))
     if tools.summarize_cost(candidate["itinerary"])["total"]!=tools.summarize_cost(result["itinerary"])["total"]:

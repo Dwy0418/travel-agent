@@ -7,7 +7,7 @@ from copy import deepcopy
 from math import ceil,isfinite
 import re
 
-from . import active_schedule as sch, config, execution, journal, pdf_export, place_sources, pricing, revisions as rev, tools, validator as v
+from . import active_schedule as sch, config, execution, journal, pdf_export, place_sources, pricing, revisions as rev, tools, validator as v, visit_progress
 
 
 def _reject(msg):
@@ -21,6 +21,7 @@ def _context(result,day_no,index):
         _reject("原手册缺少可保留的已验实景图，请重新生成正式原件")
     c=result["constraints"];day=rev.day_of(result["itinerary"],day_no);items=day["items"]
     if not 0<=index<len(items):_reject("找不到所选景点")
+    visit_progress.require_uncompleted(result,day_no,index)
     old=items[index]
     if old.get("type")!="attraction" or rev.fixed(old) or v.required_place(old,c):
         _reject("只能替换尚未游览、未锁定、非必去的景点")
@@ -126,6 +127,7 @@ def _apply_verified(result,day_no,index,cand,*,budget_locked=False,preflight=Fal
     if budget_locked and new["budget"]["total"]>journal.overview(result)["total"]+1e-6:_reject("换站会增加预算")
     faults=journal.release_problems(new)
     if faults:_reject("换站仍未通过正式校验："+"；".join(faults[:2]))
+    visit_progress.preserve(result,new)
     return new
 
 

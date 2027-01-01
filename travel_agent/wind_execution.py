@@ -6,7 +6,7 @@ import secrets
 import threading
 import time
 
-from . import active_schedule, execution, journal, revisions, store, preparation_progress
+from . import active_schedule, execution, journal, revisions, store, preparation_progress, visit_progress
 
 
 class SourceUnavailable(revisions.Conflict):
@@ -25,6 +25,7 @@ def archive(result, *, parent=None):
     """
     if not result.get('release_checked') or journal.release_problems(result):
         raise SourceUnavailable('未通过正式校验，不能保存为可重排的旅行手册。')
+    if parent:visit_progress.preserve(source(parent),result)
     original=deepcopy(result)
     original.pop('_local_id',None)
     original.pop('_wind_ref',None)
@@ -64,6 +65,7 @@ def _prepared(reference,request):
     if not 0<=index<len(items):raise revisions.Conflict('请选择首个尚未完成的活动。')
     if index and any(not active_schedule._accounting(x) for x in items[:index]) and request.get('prefix_confirmed') is not True:
         raise revisions.Conflict('请先确认所选活动以前的安排已完成或保持固定。未改动原计划。')
+    visit_progress.require_uncompleted(result,day_no,index)
     marks=request.get('marks') or []
     if not isinstance(marks,list) or len(marks)>len(items):raise ValueError('invalid marks')
     seen=set()
@@ -72,8 +74,9 @@ def _prepared(reference,request):
         if type(i) is not int or not 0<=i<len(items) or i in seen:raise ValueError('invalid mark position')
         seen.add(i);item=items[i]
         if mark.get('done') is True:
-            if i==index:raise revisions.Conflict('所选活动已标记完成；请改选首个未完成活动。')
-            item['locked']=True
+            if i>=index:raise revisions.Conflict('所选活动或其后有已标记完成的安排；请改选正确的实际进度。')
+            # Earlier activities are intrinsically preserved. Never convert
+            # private completion into a public formal 'locked' fact.
         # A browser can add user-confirmed locks/reservations, never release a
         # fixed airline, hotel, or already locked/known appointment from source.
         if mark.get('locked') is True:item['locked']=True
@@ -112,6 +115,8 @@ def apply(reference,token):
     result['_local_id']=new_reference['id']
     try:preparation_progress.transfer(original,result)
     except preparation_progress.ProgressError as exc:result['_prep_warning']=str(exc)
+    try:visit_progress.transfer(original,result)
+    except visit_progress.VisitError as exc:result['_visit_warning']=str(exc)
     return result,new_reference
 
 def keep(reference):
@@ -264,4 +269,6 @@ def swap_apply(reference,token,index,*,confirm_progress=False):
     new_reference=archive(result,parent=reference);result['_local_id']=new_reference['id']
     try:preparation_progress.transfer(original,result)
     except preparation_progress.ProgressError as exc:result['_prep_warning']=str(exc)
+    try:visit_progress.transfer(original,result)
+    except visit_progress.VisitError as exc:result['_visit_warning']=str(exc)
     return result,new_reference

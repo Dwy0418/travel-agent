@@ -147,3 +147,4 @@
 
 .variant-notice{border-left:3px solid var(--red);background:#f4efe7;padding:12px 14px;margin:12px 0;font-size:14px;line-height:1.5}.variant-notice details{margin-top:8px}.variant-notice p{margin:4px 0}.variant-notice summary{cursor:pointer;color:var(--red);font-size:13px}.agenda .variant-notice{font-size:12px}
 #variantCountField[hidden]{display:none}
+.visit-status{font-size:12px;color:var(--muted);margin:8px 0;padding:7px 0;border-bottom:1px solid var(--line)}.visit-status small{display:block;margin-top:4px}
