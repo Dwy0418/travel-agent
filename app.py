@@ -11327,6 +11327,10 @@ def render_preparation(result: dict[str, Any]) -> None:
                 st.text(issue)
     if not prep["tasks"]:
         return
+    n=prep.get("member_count",0)
+    if n:
+        st.caption("本机私人分工 · 使用匿名同行者编号；不发送邀请，不代表对方已接单，不写入任何导出。")
+        st.caption(" · ".join(f"{v['label']} {v['count']} 项" for v in prep.get("assignment_summary",[])))
     focus = next((task["stage"] for task in prep["tasks"] if not task["done"]),preparation.STAGES[0])
     for stage in preparation.STAGES:
         tasks = [task for task in prep["tasks"] if task["stage"] == stage]
@@ -11337,6 +11341,14 @@ def render_preparation(result: dict[str, Any]) -> None:
                 st.markdown(journal.preparation_task_html(task), unsafe_allow_html=True)
                 if not prep["demo"]:
                     ident = str(result.get("_local_id") or "current")
+                    if n:
+                        rolekey="prep_role_"+ident+"_"+task["id"]
+                        st.session_state[rolekey]=task.get("assignee",0)
+                        def save_role(task_id=task["id"],field=rolekey):
+                            try:preparation_progress.assign(result,task_id,st.session_state[field])
+                            except preparation_progress.ProgressError as exc:st.session_state["_prep_save_warning"]=str(exc)
+                        st.selectbox("办理负责人",options=[0,-1,*range(1,n+1)],format_func=preparation_progress.member_label,
+                                     key=rolekey,on_change=save_role,help="只在本机记录实际分工，不改变完成状态。")
                     label = "撤销完成标记" if task["done"] else task["action"]
                     if st.button(label, key="prep_"+ident+"_"+task["id"], help="仅记录你自行完成的事情，不会下单或修改行程。"):
                         if formal:

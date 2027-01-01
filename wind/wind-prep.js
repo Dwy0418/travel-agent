@@ -30,7 +30,7 @@ function prepLine(x,di,i){
 }
 const prepStages=['尽早办理','出发前两天','出发当天'];
 function prepPayload(p){
- const fields='name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul roadtrip_rental lat lng'.split(' ');
+ const fields='name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul roadtrip_rental lat lng self_arranged_meal'.split(' ');
  const row=x=>Object.fromEntries(fields.filter(k=>x[k]!=null).map(k=>[k,x[k]]));
  return {context:p.prep_context||{},city:p.city,origin:p.origin,start:p.start,people:p.people,budget:p.budget,
   long_haul_mode:p.long_haul_mode,localEdited:!!p.localEdited,status:p.status,issues:p.issues||[],checked:p.prepChecked||{},
@@ -54,22 +54,24 @@ function prepTaskPrintLines(p){
   ...q.blockers.map(x=>'先处理：'+x),
   ...q.tasks.map(t=>t.stage+' · '+(t.due||'日期确定后')+' · '+t.title+' · '+t.when+(q.private_hidden?'':t.done?' · 已自行确认':' · 未标记'))];
 }
-function prepTaskRow(t){
+function prepTaskRow(t,n=0){
  const links=t.links.map(link=>external(link.url,safe(link.label))).filter(Boolean).join(' · ');
- return '<article class="prep-task-row"><div class="kicker">建议办理日 · '+safe(t.due_label)+'</div><h3>'+safe(t.title)+'</h3><p class="prep-task-when">'+safe(t.when)+'</p><p>'+safe(t.detail)+'</p>'+(links?'<div class="prep-task-links">'+links+'</div>':'')+
+ const assignment=n?'<label class="prep-assignment">办理负责人 <select data-prep-member="'+safe(t.id)+'">'+[0,-1,...Array.from({length:n},(_,i)=>i+1)].map(v=>'<option value="'+v+'" '+(v===t.assignee?'selected':'')+'>'+safe(v===0?'未分配':v===-1?'共同办理':'同行者 '+v)+'</option>').join('')+'</select></label>':'';
+ return '<article class="prep-task-row"><div class="kicker">建议办理日 · '+safe(t.due_label)+'</div><h3>'+safe(t.title)+'</h3><p class="prep-task-when">'+safe(t.when)+'</p><p>'+safe(t.detail)+'</p>'+(links?'<div class="prep-task-links">'+links+'</div>':'')+assignment+
  '<label class="check"><input type="checkbox" data-prep-task-id="'+safe(t.id)+'" '+(t.done?'checked':'')+'>'+safe(t.action)+'</label></article>';
 }
 function nextPrepText(q){
  const pending=q.tasks.find(t=>!t.done);
  return q.blockers?.length?'先完成下面的规划问题，再按清单办理。':pending?'下一件事 · '+pending.title+'（建议 '+pending.due_label+'）':q.total?'已自行确认全部事项；实际行程仍以订单和公告为准。':'尚无具体办理事项。';
 }
+function assignmentSummary(q){return (q.assignment_summary||[]).map(v=>safe(v.label)+' '+safe(v.count)+' 项').join(' · ')}
 function readyMarkup(q){
  if(!q)return '';
  const blockers=(q.blockers||[]).map(x=>'<li>'+safe(x)+'</li>').join('');
  const percent=q.total?Math.round(q.done/q.total*100):0;
  const focus=q.tasks.find(t=>!t.done)?.stage||prepStages[0];
- return '<section class="prep-ready"><div class="kicker">READY TO TRAVEL / 你的出发清单</div><div class="between prep-ready-head"><div><h2>出发之前，一件一件准备好</h2><p>建议办理日用于安排准备工作，不代表官方开售或截止时间。完成标记由你自行确认，随风不会代订、查验订单或保证余票。</p></div><div class="prep-ready-count"><strong id="prep-count" aria-live="polite">'+q.done+' / '+q.total+'</strong><span>项已自行确认</span></div></div><div class="prep-progress" aria-hidden="true"><i id="prep-progress" style="width:'+percent+'%"></i></div><p id="prep-next" class="prep-next" aria-live="polite">'+safe(nextPrepText(q))+'</p>'+(blockers?'<div class="hint"><b>先处理规划问题</b><ul class="prep-list">'+blockers+'</ul></div>':'')+
- prepStages.map((stage,i)=>{const tasks=q.tasks.filter(t=>t.stage===stage);return tasks.length?'<details class="prep-stage" '+(stage===focus?'open':'')+'><summary>'+safe(stage)+' <span data-stage-count="'+i+'">'+tasks.filter(t=>t.done).length+' / '+tasks.length+' 项</span></summary>'+tasks.map(prepTaskRow).join('')+'</details>':''}).join('')+
+ return '<section class="prep-ready"><div class="kicker">READY TO TRAVEL / 你的出发清单</div><div class="between prep-ready-head"><div><h2>出发之前，一件一件准备好</h2><p>建议办理日用于安排准备工作，不代表官方开售或截止时间。完成标记由你自行确认，随风不会代订、查验订单或保证余票。</p></div><div class="prep-ready-count"><strong id="prep-count" aria-live="polite">'+q.done+' / '+q.total+'</strong><span>项已自行确认</span></div></div><div class="prep-progress" aria-hidden="true"><i id="prep-progress" style="width:'+percent+'%"></i></div><p id="prep-next" class="prep-next" aria-live="polite">'+safe(nextPrepText(q))+'</p>'+(q.member_count?'<div class="prep-assignment-overview"><small>本机私人分工 · 匿名编号，不发送邀请、不进入导出</small><p id="assignmentSummary" class="small" aria-live="polite">'+assignmentSummary(q)+'</p></div>':'')+(blockers?'<div class="hint"><b>先处理规划问题</b><ul class="prep-list">'+blockers+'</ul></div>':'')+
+ prepStages.map((stage,i)=>{const tasks=q.tasks.filter(t=>t.stage===stage);return tasks.length?'<details class="prep-stage" '+(stage===focus?'open':'')+'><summary>'+safe(stage)+' <span data-stage-count="'+i+'">'+tasks.filter(t=>t.done).length+' / '+tasks.length+' 项</span></summary>'+tasks.map(t=>prepTaskRow(t,q.member_count||0)).join('')+'</details>':''}).join('')+
  '<p class="prep-footnote">完成标记只记录实际准备情况，不自动锁定或修改行程；固定预约请到对应站点设置。</p><div class="actions">'+b('copyPrep','复制随身清单','plain')+b('export','导出随身行程','cta')+'</div></section>';
 }
 function updatePrepProgress(q){
@@ -117,6 +119,7 @@ function renderPrep(){
   input.disabled=true;try{const updated=await api('preparation_mark',{reference:p.source_ref,task:task.id,done:input.checked});if(plan!==p||page!=='prep')return;plan._legacyPrepArchive=Array.from(new Set([...(plan._legacyPrepArchive||[]),...(plan._legacyPrepPending||[])]));plan._legacyPrepPending=[];applyPrepState(updated);renderPrep()}
   catch(err){input.checked=task.done;const status=$('#prepSyncStatus');if(status)status.textContent=err.message}finally{input.disabled=false}
  });
+ if(q)document.querySelectorAll('[data-prep-member]').forEach(input=>input.onchange=async()=>{const task=q.tasks.find(t=>t.id===input.dataset.prepMember),p=plan;if(!task||!p.source_ref||p.localEdited)return;const member=Number(input.value);input.disabled=true;try{const updated=await api('preparation_assign',{reference:p.source_ref,task:task.id,member});if(plan!==p||page!=='prep')return;applyPrepState(updated);task.assignee=member;input.value=String(member);if($('#assignmentSummary'))$('#assignmentSummary').innerHTML=assignmentSummary(updated);const status=$('#prepSyncStatus');if(status)status.textContent='分工已保存到本机。'}catch(err){input.value=String(task.assignee||0);const status=$('#prepSyncStatus');if(status)status.textContent=err.message}finally{input.disabled=false}});
  if($('#prepMigrate'))$('#prepMigrate').onclick=async e=>{const p=plan;e.target.disabled=true;try{const updated=await api('preparation_migrate',{reference:p.source_ref,tasks:p._legacyPrepPending,confirm:true});if(plan!==p||page!=='prep')return;p._legacyPrepPending=[];p._legacyPrepArchive=[];applyPrepState(updated);renderPrep()}catch(err){$('#prepSyncStatus').textContent=err.message;e.target.disabled=false}};
 
 }

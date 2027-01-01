@@ -293,11 +293,12 @@ def handle(op,p):
             if op=='visit_read':return visit_progress.read(result)
             return visit_progress.mark(result,p.get('stop'),p.get('done'))
         except (revisions.Conflict,visit_progress.VisitError) as exc:return {'error':str(exc)}
-    if op in ('preparation_read','preparation_mark','preparation_migrate'):
+    if op in ('preparation_read','preparation_mark','preparation_migrate','preparation_assign'):
         try:
             result=wind_execution.source(p.get('reference'))
             if op=='preparation_read':return preparation_progress.read(result)
             if op=='preparation_mark':return preparation_progress.mark(result,p.get('task'),p.get('done'))
+            if op=='preparation_assign':return preparation_progress.assign(result,p.get('task'),p.get('member'))
             return preparation_progress.migrate(result,p.get('tasks'),confirm=p.get('confirm') is True)
         except (revisions.Conflict,preparation_progress.ProgressError) as exc:return {'error':str(exc)}
     if op=='opening_refresh':

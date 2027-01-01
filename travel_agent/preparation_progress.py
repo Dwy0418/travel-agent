@@ -21,7 +21,7 @@ def _path():return store.data_dir()/'preparation_progress.sqlite3'
 
 
 def _connect():
-    p=_path();p.parent.mkdir(parents=True,exist_ok=True);db=sqlite3.connect(p,timeout=5);db.execute('CREATE TABLE IF NOT EXISTS marks (edition TEXT NOT NULL, task TEXT NOT NULL, done INTEGER NOT NULL, PRIMARY KEY(edition,task))');return db
+    p=_path();p.parent.mkdir(parents=True,exist_ok=True);db=sqlite3.connect(p,timeout=5);db.execute('CREATE TABLE IF NOT EXISTS marks (edition TEXT NOT NULL, task TEXT NOT NULL, done INTEGER NOT NULL, PRIMARY KEY(edition,task))');db.execute('CREATE TABLE IF NOT EXISTS assignments (edition TEXT NOT NULL, task TEXT NOT NULL, member INTEGER NOT NULL, PRIMARY KEY(edition,task))');return db
 
 
 def _stored(key):
@@ -29,6 +29,35 @@ def _stored(key):
     try:
         with closing(_connect()) as db:return {task:done==1 for task,done in db.execute('SELECT task,done FROM marks WHERE edition=?',(key,))}
     except (sqlite3.Error,OSError) as e:raise ProgressError('暂时无法读取本机行前确认状态，不推断已完成。') from e
+
+
+def members(result):
+    """Anonymous participant positions only; no identities or external accounts."""
+    n=(result.get('constraints') or {}).get('people',1)
+    return min(50,n) if type(n) is int and n>=2 else 0
+
+
+def member_label(member):
+    return '未分配' if member==0 else '共同办理' if member==-1 else f'同行者 {member}'
+
+
+def _assignments(key):
+    if not _path().exists():return {}
+    try:
+        with closing(_connect()) as db:return dict(db.execute('SELECT task,member FROM assignments WHERE edition=?',(key,)))
+    except (sqlite3.Error,OSError) as e:raise ProgressError('暂时无法读取本机分工，不推断负责人。') from e
+
+
+def assign(result,task,member):
+    key=_key(result);n=members(result)
+    if not n or type(member) is not int or not -1<=member<=n or not isinstance(task,str) or task not in {t['id'] for t in preparation.build(result)['tasks']}:
+        raise ProgressError('请在当前正式多人行程中选择有效办理事项及匿名同行者。')
+    # Store explicit zero rather than deleting it so transfer never overrides a
+    # user who already cleared a destination edition's assignment.
+    try:
+        with closing(_connect()) as db,db:db.execute('INSERT INTO assignments VALUES(?,?,?) ON CONFLICT(edition,task) DO UPDATE SET member=excluded.member',(key,task,member))
+    except (sqlite3.Error,OSError) as e:raise ProgressError('未能保存本机分工，请重试。') from e
+    return read(result)
 
 
 def read(result):
@@ -40,7 +69,15 @@ def read(result):
             if done:checked[task]=True
             else:checked.pop(task,None)
     it[preparation.CHECKED_KEY]=checked
-    q=preparation.build(copy);q['initialized']=bool(stored);return q
+    q=preparation.build(copy);q['initialized']=bool(stored)
+    n=members(result);q['member_count']=n
+    if n:
+        roles=_assignments(key)
+        for task in q['tasks']:
+            value=roles.get(task['id'],0);task['assignee']=value if type(value) is int and -1<=value<=n else 0
+        q['assignment_summary']=[{'member':v,'label':member_label(v),'count':sum(t['assignee']==v for t in q['tasks'])} for v in (0,-1,*range(1,n+1))]
+        q['assignment_summary']=[v for v in q['assignment_summary'] if v['member']==0 or v['count']]
+    return q
 
 
 def mark(result,task,done):
@@ -80,10 +117,13 @@ def transfer(original,revised):
     old=read(original);active={t['id']:t for t in preparation.build(revised)['tasks']};old_state={t['id']:t for t in old['tasks']}
     # Never infer a newly changed task from a similar title. Store explicit false
     # for all active nonmatching tasks if a previous mark existed.
-    if not old['initialized'] and not any(t['done'] for t in old_state.values()):return
+    has_marks=old['initialized'] or any(t['done'] for t in old_state.values())
+    old_roles=_assignments(oldkey) if members(original) and members(original)==members(revised) else {}
+    if not has_marks and not old_roles:return
     try:
         with closing(_connect()) as db,db:
-            db.executemany('INSERT OR IGNORE INTO marks VALUES(?,?,?)',[(newkey,task,int(bool(old_state.get(task) and old_state[task]['done'] and _meaning(old_state[task])==_meaning(active[task])))) for task in active])
+            if has_marks:db.executemany('INSERT OR IGNORE INTO marks VALUES(?,?,?)',[(newkey,task,int(bool(old_state.get(task) and old_state[task]['done'] and _meaning(old_state[task])==_meaning(active[task])))) for task in active])
+            db.executemany('INSERT OR IGNORE INTO assignments VALUES(?,?,?)',[(newkey,task,member) for task,member in old_roles.items() if task in active and task in old_state and _meaning(old_state[task])==_meaning(active[task]) and -1<=member<=members(revised)])
     except (sqlite3.Error,OSError) as e:raise ProgressError('修订已保留，但未能同步未变化的行前确认。') from e
 
 
