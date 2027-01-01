@@ -62,13 +62,21 @@ def _pending(result, number):
     return None, None
 
 
+def _progress_key(preview):
+    return f"swap_progress_{preview.get('number')}_{preview.get('index')}_{str(preview.get('fingerprint') or '')[:12]}"
+
+
 def _apply_pick(result, kind, preview, index, commit):
     """按序号采用候选；序号越界或行程已变就重新追问，绝不套用旧候选。"""
     s = st.session_state
     try:
         if kind == "swap":
             cand = preview["candidates"][index]
-            new = reroute.apply(result, preview, index)
+            confirmed=bool(s.get(_progress_key(preview)))
+            if preview.get("verified_swap") and not confirmed:
+                st.warning("请先勾选确认尚未游览及可从原上一站出发。")
+                return
+            new = reroute.apply(result, preview, index,confirm_progress=confirmed)
             message = f"已把「{preview['target']}」换成「{cand['name']}」，其他日期和站点不变。"
             if cand.get("verify"):
                 message += " 待核实：" + "、".join(cand["verify"]) + "。"
@@ -308,10 +316,12 @@ def render_swap(result, preview, commit):
     if not 0 <= pos < len(items) or str(items[pos].get("name") or "") != str(preview["target"]):
         s.pop("_swap_preview", None)
         return
+    verified=bool(preview.get("verified_swap"))
     st.caption(
         f"第 {preview['number']} 天 · 把「{preview['target']}」"
         + ("换成室内或更合适的点" if preview.get("indoor_wanted") else "换一个")
-        + f"（{preview.get('start')}–{preview.get('end')} 时段不变）。尚未修改原行程。"
+        + (f"（原 {preview.get('start')}–{preview.get('end')}，在前后空档内保留停留时长）。" if verified else f"（{preview.get('start')}–{preview.get('end')} 时段不变）。")
+        + "尚未修改原行程。"
     )
     for note in preview.get("notes") or []:
         st.caption(note)
@@ -330,6 +340,9 @@ def render_swap(result, preview, commit):
     picked = preview.get("pick")
     if picked is not None and 0 <= int(picked) < len(preview["candidates"]):
         st.info(f"已选第 {int(picked) + 1} 个「{preview['candidates'][int(picked)]['name']}」，回「确认采用」即可。")
+    confirmed=not verified or st.checkbox("我确认所选景点尚未游览，能从原上一站按计划出发；原先前序安排保持。",key=_progress_key(preview))
+    if verified:
+        st.caption("如果已晚出发，请先使用行中调整重排实际进度，再重新查换站候选。")
     cards = st.columns(len(preview["candidates"]))
     for i, cand in enumerate(preview["candidates"]):
         with cards[i]:
@@ -341,7 +354,11 @@ def render_swap(result, preview, commit):
                 rows.append(f"<div class='rvrow'><span>上一站过来 {legs['prev']} 分钟</span></div>")
             if legs.get("next"):
                 rows.append(f"<div class='rvrow'><span>到下一站 {legs['next']} 分钟</span></div>")
-            if cand.get("cost"):
+            if verified:
+                a,b=cand["slot"]
+                rows.append("<div class='rvrow'><span>新游览时段 "+escape(a+"–"+b)+"</span></div>")
+                rows.append("<div class='rvrow'><span>新景点 "+escape(cand["cost"]["label"])+f"；新交通预留 ¥{cand['transport_reserve']:g}；全程参考 ¥{cand['result_total']:g}</span></div>")
+            elif cand.get("cost"):
                 label = cand["cost"]["label"]
                 delta = cand.get("cost_delta")
                 if delta is None:
@@ -377,10 +394,10 @@ def render_swap(result, preview, commit):
                 key=f"swap_use_{i}",
                 width="stretch",
                 type="primary" if picked == i else "secondary",
-                disabled=budget_blocked,
+                disabled=budget_blocked or not confirmed,
             ):
                 try:
-                    new = reroute.apply(result, preview, i)
+                    new = reroute.apply(result, preview, i,confirm_progress=confirmed)
                 except revisions.Conflict as exc:
                     st.warning(str(exc))
                 else:

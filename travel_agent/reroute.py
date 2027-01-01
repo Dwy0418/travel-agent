@@ -190,6 +190,9 @@ def candidates(
     limit: int = MAX_CANDIDATES,
 ) -> dict[str, Any]:
     """给指定站点找 1–3 个真能赶上的替换点；一个都不合适时如实说没有。"""
+    if result.get("release_checked"):
+        from . import verified_swap
+        return verified_swap.candidates(result,day_no,index,text=text,search=search,route=route,fetch_weather=fetch_weather,limit=limit)
     search = search or tools.search_poi
     route = route or _route
     itinerary = result.get("itinerary") or {}
@@ -350,8 +353,11 @@ def candidates(
     }
 
 
-def apply(result: dict[str, Any], preview: dict[str, Any], index: int) -> dict[str, Any]:
+def apply(result: dict[str, Any], preview: dict[str, Any], index: int, *, confirm_progress=False) -> dict[str, Any]:
     """采用候选：只改这一条和前后两段路，其他日期、其他站点、锁定项都不动。"""
+    if result.get("release_checked"):
+        from . import verified_swap
+        return verified_swap.apply(result,preview,index,confirm_progress=confirm_progress)
     new = deepcopy(result)
     day = rev.day_of(new["itinerary"], preview["number"])
     items = day.get("items") or []
