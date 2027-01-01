@@ -25,7 +25,7 @@ from urllib.parse import quote, unquote, urlencode
 import streamlit as st
 import streamlit.components.v1 as st_components
 
-from travel_agent import budget, changes_ui, execution_ui, covers, digest, draft, agent, config, journal, long_haul, natural, now as nowmod, official, pdf_export, preparation, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute
+from travel_agent import budget, changes_ui, execution_ui, covers, digest, draft, agent, config, journal, long_haul, natural, now as nowmod, official, pdf_export, preparation, profile, regions, timeline, tips, tools, zh_labels, studio, store, validator, revisions, reroute, navigation
 
 
 st.set_page_config(page_title=zh_labels.PAGE_TITLE, page_icon="🧭", layout="wide")
@@ -9888,16 +9888,15 @@ def _day_theme(items: list[dict[str, Any]]) -> str:
     return " · ".join(names[:2])
 
 
-def _nav_anchor(item: dict[str, Any]) -> str:
-    lng, lat = item.get("lng"), item.get("lat")
-    if lng is None or lat is None:
-        return ""
-    name = quote(str(item.get("name") or ""))
-    if item.get("coordinate_system") == "WGS-84":
-        href = f"https://www.openstreetmap.org/?mlat={lat}&amp;mlon={lng}#map=17/{lat}/{lng}"
+def _nav_anchor(item: dict[str, Any], result=None, day_index=None, item_index=None) -> str:
+    """Use a recorded venue marker or measured leg; never relabel a city centroid as an airport."""
+    if result is not None and day_index is not None and item_index is not None:
+        context=navigation.links_for(result,day_index,item_index)
+        links=context.get("links",[])
     else:
-        href = f"https://uri.amap.com/marker?position={lng},{lat}&name={name}"
-    return f"<a class='tl-nav' target='_blank' rel='noopener' href='{href}'>📍 导航</a>"
+        one=navigation.one_point(item)
+        links=[one] if one else []
+    return " ".join(f"<a class='tl-nav' target='_blank' rel='noopener noreferrer' href='{escape(link['url'],quote=True)}'>📍 {escape(link['label'])}</a>" for link in links)
 
 
 def _weather_temp(note: str) -> str:
@@ -10128,7 +10127,9 @@ def render_day_card(day: dict[str, Any]) -> None:
     itinerary = result.get("itinerary") or {}
     day_no = int(day.get("day") or 1)
     def extras(item):
-        nav=_nav_anchor(item)
+        index=next((i for i,row in enumerate(day.get("items") or []) if row is item),None)
+        if index is None:index=next((i for i,row in enumerate(day.get("items") or []) if row==item),None)
+        nav=_nav_anchor(item,result,day_no-1,index)
         booking=timeline.booking_flags(item)
         return ("<div class='journal-detail'>"+escape(booking)+"</div>" if booking else "")+(_price_link(item) or "")+nav
     st.markdown(journal.chapter_html(day,extra=extras),unsafe_allow_html=True)
@@ -10666,7 +10667,6 @@ def apply_share_params() -> None:
 # 零新增依赖：日历是纯文本拼接，路线图是纯 SVG 折线，都不联网、不装包。
 # ---------------------------------------------------------------------------
 # ci-export v1
-AMAP_ROUTE_BASE = 'https://uri.amap.com/navigation'
 
 
 def _export_hhmm(text):
@@ -10794,19 +10794,17 @@ def build_itinerary_ics(result):
     return text.encode('utf-8')
 
 
-def _export_coord_points(items):
-    """只留带合法 GCJ-02 坐标的点，返回 [(名称, 经度, 纬度)]。"""
-    points = []
+def _export_coord_points(items, context=None, *, formal=False):
+    """Actual venue coordinates only; no arbitrary city-center or accounting row."""
+    context=context or {};points=[];system=None
     for item in items or []:
-        name = str(item.get('name') or '').strip()
-        lng, lat = item.get('lng'), item.get('lat')
-        if not name:
+        if item.get("type") not in navigation.VENUES or item.get("long_haul"):
             continue
-        if not isinstance(lng, (int, float)) or not isinstance(lat, (int, float)):
-            continue
-        if not (73 <= float(lng) <= 136 and 3 <= float(lat) <= 54):
-            continue
-        points.append((name, float(lng), float(lat)))
+        p=navigation.exact_point(item,context,formal=formal)
+        if not p:continue
+        if system is None:system=p["coordinate_system"]
+        if p["coordinate_system"]!=system:continue
+        points.append((p["name"],p["lng"],p["lat"]))
     return points
 
 
@@ -10858,18 +10856,6 @@ def _export_route_svg(points, width=660, height=250):
     )
 
 
-def _export_amap_route_url(points):
-    """当天「首站 -> 末站」的高德路线规划链接；点少于 2 个返回空串。"""
-    if len(points) < 2:
-        return ''
-
-    def one(p):
-        return '%.6f,%.6f,%s' % (p[1], p[2], quote(p[0]))
-
-    return (AMAP_ROUTE_BASE + '?from=' + one(points[0]) + '&to=' + one(points[-1]) +
-            '&mode=car&policy=1&src=travel-agent&coordinate=gaode&callnative=0')
-
-
 def _render_export_hub(result, c, days):
     """结果页「导出与分享」折叠区：分享链接 + 下载日历 + 每日路线图。"""
     with st.expander('导出与分享', expanded=False):
@@ -10900,33 +10886,33 @@ def _render_export_hub(result, c, days):
             return
         st.markdown('**每日路线图**')
         drawn = 0
-        for day in days or []:
-            points = _export_coord_points((day or {}).get('items') or [])
-            if len(points) < 2:
-                continue
-            svg = _export_route_svg(points)
-            if not svg:
-                continue
-            day_no = int((day or {}).get('day') or (drawn + 1))
-            head = '第 %d 天 · %d 站' % (day_no, len(points))
-            names = ' → '.join(p[0] for p in points)
-            st.markdown(
-                "<div style='border:1px solid rgba(120,140,200,.28);border-radius:14px;"
-                "padding:12px 14px;margin:6px 0 10px 0;background:rgba(18,24,44,.35);'>"
-                "<div style='font-size:13px;font-weight:700;color:#C7D2FE;margin-bottom:8px;'>"
-                + head + '</div>' + svg +
-                "<div style='font-size:12px;color:#94A3B8;margin-top:8px;line-height:1.6;'>"
-                + escape(names) + '</div></div>',
-                unsafe_allow_html=True,
-            )
-            route_url = _export_amap_route_url(points)
-            if route_url:
+        for di, day in enumerate(days or []):
+            points = _export_coord_points((day or {}).get('items') or [],c,formal=bool(result.get('release_checked')))
+            day_no = int((day or {}).get('day') or (di + 1))
+            svg = _export_route_svg(points) if len(points)>=2 else ""
+            if svg:
+                head = '第 %d 天 · %d 站（地点顺序示意，非路网）' % (day_no, len(points))
+                names = ' → '.join(p[0] for p in points)
                 st.markdown(
-                    "<a class='tl-nav' target='_blank' rel='noopener' href='" + route_url +
-                    "'>🧭 打开当天路线（高德）</a>",
+                    "<div style='border:1px solid rgba(120,140,200,.28);border-radius:14px;"
+                    "padding:12px 14px;margin:6px 0 10px 0;background:rgba(18,24,44,.35);'>"
+                    "<div style='font-size:13px;font-weight:700;color:#C7D2FE;margin-bottom:8px;'>"
+                    + head + '</div>' + svg +
+                    "<div style='font-size:12px;color:#94A3B8;margin-top:8px;line-height:1.6;'>"
+                    + escape(names) + '</div></div>',
                     unsafe_allow_html=True,
                 )
-            drawn += 1
+            legs=[]
+            for ix,item in enumerate(day.get("items") or []):
+                ctx=navigation.links_for(result,di,ix)
+                for link in ctx.get("links") or []:
+                    if link["kind"]=="route":
+                        legs.append("<a class='tl-nav' target='_blank' rel='noopener noreferrer' href='"+escape(link["url"],quote=True)+"'>"+escape(item.get("name") or "接驳")+" · "+escape(link["label"])+"</a>")
+            if legs:
+                if not svg:st.markdown(f"**第 {day_no} 天 · 地图接驳**")
+                st.caption('以下为已有真实接驳的第三方地图重算入口，不代表实时交通。')
+                st.markdown(" ".join(legs),unsafe_allow_html=True)
+            if svg or legs:drawn += 1
         if not drawn:
             st.caption('这份行程里的地点还没有坐标，暂时画不出路线图。')
 

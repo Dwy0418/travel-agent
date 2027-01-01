@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -110,8 +110,9 @@ def present(r, reference=None):
         rows=[]
         for index,row in enumerate(day.get('items') or []):
             if not row.get('name'): continue
-            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source gateway_action roadtrip_anchor long_haul_mode reference_budget_cap activity_buffer_before')
+            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source gateway_action roadtrip_anchor long_haul_mode reference_budget_cap activity_buffer_before coordinate_system query_city')
             x['source_index']=index
+            x['navigation']=navigation.links_for(r,day_number-1,index)
             x['display_mode']=journal.item_mode(row)
             x['accounting_only']=journal.accounting(row)
             amount=journal.number(row.get('cost'))

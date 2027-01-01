@@ -281,30 +281,25 @@ function routeText(x){
  let r=x.route||{};const mode=x.display_mode!==undefined?x.display_mode:(modes[r.mode]||r.mode||'');return [mode,r.from?'从'+r.from:'',r.depart_at?'建议 '+r.depart_at+' 出发':'',r.minutes?'接驳约 '+r.minutes+' 分钟':'',r.driving_distance_m?'自驾约 '+Math.round(r.driving_distance_m/1000)+' 公里':r.dist||(r.distance_m?Math.round(r.distance_m)+' 米':''),r.summary||''].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' · ')
 }
 const hasCoord=x=>x&&x.lat!=null&&x.lng!=null&&x.lat!==''&&x.lng!==''&&Number.isFinite(Number(x.lat))&&Number.isFinite(Number(x.lng))&&Math.abs(Number(x.lat))<=90&&Math.abs(Number(x.lng))<=180;
+function safeMapLink(link){try{const u=new URL(link.url);return u.protocol==='https:'&&['uri.amap.com','www.amap.com','www.google.com','map.baidu.com'].includes(u.hostname)}catch{return false}}
 function mapURL(x){
- const q=encodeURIComponent(plan.city+' '+x.name+' '+(x.address||''));
- if(!plan.abroad)return 'https://www.amap.com/search?query='+q;
- return 'https://www.google.com/maps/search/?api=1&query='+(hasCoord(x)?x.lat+','+x.lng:q)
+ const link=(x.navigation?.links||[]).find(v=>safeMapLink(v)&&(v.kind==='marker'||v.kind==='search'));if(link)return link.url;
+ const q=encodeURIComponent((x.query_city||plan.city)+' '+x.name+' '+(x.address||''));
+ return plan.abroad?'https://www.google.com/maps/search/?api=1&query='+q:'https://www.amap.com/search?query='+q;
 }
 let mapTarget=null;
 function openMap(x=selected()){
  if(!x)return;
  mapTarget=x;
- const q=encodeURIComponent(plan.city+' '+x.name+' '+(x.address||''));
- const providers=[
-  
-  ['百度地图','https://map.baidu.com/search/'+q],
-  ['高德地图','https://www.amap.com/search?query='+q],
-  ['Google 地图',hasCoord(x)?'https://www.google.com/maps/search/?api=1&query='+x.lat+','+x.lng:'https://www.google.com/maps/search/?api=1&query='+q]
- ];
- const nearby=(plan.days.flatMap(d=>d.items)).filter(v=>hasCoord(v)&&hasCoord(x)&&Math.abs(v.lat-x.lat)<0.3&&Math.abs(v.lng-x.lng)<0.3);
- const markers=nearby.filter(v=>v!==x);
- const radius=Math.max(0.006,...markers.map(v=>Math.max(Math.abs(v.lng-x.lng),Math.abs(v.lat-x.lat))));
- const sketch=hasCoord(x)?'<div class="place-sketch" aria-label="附近行程站点相对位置">'+markers.map(v=>'<i style="left:'+(50+42*(v.lng-x.lng)/radius)+'%;top:'+(50-42*(v.lat-x.lat)/radius)+'%" title="'+safe(v.name)+'"></i>').join('')+'<b>📍 '+safe(x.name)+'</b></div><small>行程站点位置示意 · 北向上</small>':'';
- const embed=hasCoord(x)&&plan.abroad?'<iframe class="place-map" title="地点地图" src="https://www.openstreetmap.org/export/embed.html?bbox='+[+x.lng-.012,+x.lat-.008,+x.lng+.012,+x.lat+.008].join(',')+'&amp;layer=mapnik&amp;marker='+x.lat+','+x.lng+'"></iframe>':'';
- modal('查看「'+x.name+'」的位置',sketch+embed+'<p>'+safe(x.address||plan.city+' · '+x.name)+'</p>'+
- '<div class="mapchoices">'+providers.map(([name,url])=>'<a class="plain" target="_blank" rel="noopener noreferrer" href="'+safe(url)+'">'+safe(name)+' ↗</a>').join('')+'</div>'+
- b('copyPlace','复制地点名称','plain wide'))
+ const ctx=x.navigation||{},point=ctx.point,known=(ctx.links||[]).filter(link=>safeMapLink(link)&&(!plan.localEdited||['marker','search'].includes(link.kind)));
+ const q=encodeURIComponent((x.query_city||plan.city)+' '+x.name+' '+(x.address||''));
+ const links=known.length?known:[{label:'按名称／地址搜索（点位未确认）',url:mapURL(x),kind:'search'}];
+ const primary=links.find(l=>l.kind==='marker')||links[0];
+ const others=links.filter(l=>l!==primary);
+ const location=point?'<p class="map-source"><b>'+safe(point.name)+'</b><small>原件地图点位 · '+safe(point.coordinate_system==='GCJ-02'?'高德坐标系':'WGS84 全球坐标')+'</small></p>':'';
+ const directionNote=plan.localEdited?'本次有手动改动，只显示原地点位或名称搜索，不沿用未经复核的接驳。':ctx.note||'地图中按实际地址确认点位和出行方式；未取得精确坐标时不声称已确认。';
+ modal('前往「'+safe(point?.name||x.name)+'」',location+'<p>'+safe(x.address||point?.address||point?.name||x.name)+'</p><p class="map-note">'+safe(directionNote)+'</p>'+
+ `<div class="mapchoices"><a class="cta wide" target="_blank" rel="noopener noreferrer" href="${safe(primary.url)}">${safe(primary.label)} ↗</a>${others.map(l=>'<a class="plain wide" target="_blank" rel="noopener noreferrer" href="'+safe(l.url)+'">'+safe(l.label)+' ↗</a>').join('')}<details><summary>其他地图搜索 · 非已核定位</summary><div class="mapchoices"><a class="plain" target="_blank" rel="noopener noreferrer" href="https://map.baidu.com/search/${safe(q)}">百度地图 ↗</a><a class="plain" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&query=${safe(q)}">Google 地图 ↗</a></div></details></div>`+b('copyPlace','复制地点与地址','plain wide'));
 }
 
 function journalPhoto(d){
@@ -348,7 +343,7 @@ function portraitMarkup(rows,kind){
 function trip(){
  const k=idx(),c=cities[k],d=D(),x=selected(),rt=x?.route||{},sample=!!plan.demo;
  const scheduled=items().filter(it=>!accountingOnly(it)),doneAll=scheduled.length>0&&scheduled.every(it=>it.done);
- const physical=x&&(['attraction','hotel','accommodation','food','meal','restaurant','shopping'].includes(x.type)||hasCoord(x)||x.address);
+ const physical=x&&((x.navigation?.links||[]).length||['attraction','hotel','accommodation','food','meal','restaurant','shopping'].includes(x.type)||hasCoord(x)||x.address)&&!x.long_haul;
  const guide=x?(x.type==='rest'&&!rt.minutes?'独立休息 · 不另计接驳':x.long_haul?routeText(x)+' · 班次参考':!rt.minutes&&!rt.from?('计划开始 '+(x.start||'')+' · 当前位置接驳按实际情况'):routeText(x)):'';
  const tripPortrait=sample?'':portraitMarkup(items(),'trip-portrait');
  const navbox=x?`<div><div class="kicker inline">${icon('fly',19)} ${doneAll?'今日活动已完成':x.done?'已去过':active===firstStop()?'下一站':'选中站点'} &nbsp; / &nbsp; ${safe(x.start)}</div>
@@ -375,7 +370,7 @@ function stop(i){
  ${[x.address,x.open_time,routeText(x),x.note,x.price_source].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
  <div class="actions">${external(x.schedule_url,'班次参考')} ${external(x.booking_url,'办理入口')} ${external(x.opening_url,'开放信息')} ${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
  <div class="actions rule">${b('done',icon('check')+(x.done?'标为未去':'标为已去'),'inline')}${x.type==='transport'||x.long_haul||x.gateway_action?'<small>固定交通安排</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
- <div class="actions" style="margin-top:20px">${isFixed(x)?'':b('swap','换一站','plain')}${!x.long_haul&&(hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
+ <div class="actions" style="margin-top:20px">${isFixed(x)?'':b('swap','换一站','plain')}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
 }
 function save(notify=true){
  let list=[copy(plan),...saved.filter(x=>x.id!==plan.id)].slice(0,20);
@@ -654,7 +649,7 @@ async function act(token){
  case 'swap':if(selected()&&!isFixed(selected()))swap();else say('固定交通、预约或住宿不能随意换站。');break;
  case 'map':openMap();break;
  case 'mapAt':{const [di,ni]=val.split(',').map(Number);openMap(plan.days[di]?.items[ni]);break}
- case 'copyPlace':{const x=mapTarget||selected();try{await navigator.clipboard.writeText(plan.city+' '+x.name+' '+(x.address||''));say('已复制地点名称')}catch{say('请手动复制地点名称')}}break;
+ case 'copyPlace':{const x=mapTarget||selected();try{await navigator.clipboard.writeText([x.query_city||plan.city,x.navigation?.point?.name||x.name,x.address||x.navigation?.point?.address||''].filter(Boolean).join(' '));say('已复制地点与地址')}catch{say('请手动复制地点名称')}}break;
  case 'skip':skipPreview();break;
  case 'skipOK':skipConfirmed();break;
  case 'adjust':if(!selected())return say('当天没有可调整的站点');delay=30;adjust();break;
