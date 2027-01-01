@@ -248,7 +248,10 @@ def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos:
     parts=[journal.cover_html(result,editorial=(cover[0],cover[2]) if cover else None,embedded=embedded(cover))]
     has_stay=v["count"]>1 or any(True for _ in journal.stays(v["days"]))
     day_links="".join(f'<a href="#travel-day-{int(day.get("day") or i+1)}">第 {int(day.get("day") or i+1)} 天</a>' for i,day in enumerate(v["days"]))
-    parts.append('<nav class="mag-nav">'+day_links+'<a href="#preparation">行前准备</a>'+('<a href="#stays">住宿</a>' if has_stay else '')+'<a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
+    from . import road_atlas
+    atlas=road_atlas.html(result) if strict else ''
+    parts.append('<nav class="mag-nav">'+day_links+('<a href="#route-atlas">沿途一览</a>' if atlas else '')+'<a href="#preparation">行前准备</a>'+('<a href="#stays">住宿</a>' if has_stay else '')+'<a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
+    if atlas:parts.append(atlas)
     for i,d in enumerate(v["days"]):
         photo=photos.get(i)
         images={j:embedded(p) for (n,j),p in place_photos.items() if n==i} if place_photos is not None else None

@@ -133,3 +133,63 @@ def build(result,profile=None):
     return {'width':WIDTH,'height':HEIGHT,'nodes':nodes,'edges':edges,'days':rows,'missing_days':[r['day'] for r in rows if not r['node']],
             'drive_km':profile['drive_km'],'known_drive_km':profile['known_drive_km'],'drive_minutes':profile['drive_minutes'],'known_drive_minutes':profile['known_drive_minutes'],'mixed_segments':profile['mixed_segments'],
             'note':'基于已验计划住宿/航站区锚点的方位示意。近邻符号避让，用细线指回原点；虚线仅表示连续日序，不是公路轨迹或实时导航。日驾车指标为已记录地图参考，景区混合接驳不猜测驾驶分钟。'}
+
+
+def html(result,*,day_links=True):
+    """Static semantic HTML/SVG for the offline booklet and Streamlit.
+
+    No JavaScript, map tiles, telemetry or remote images. Marker links are
+    explicit source-derived destinations and only open if the traveler clicks.
+    """
+    from html import escape
+    atlas=build(result)
+    if not atlas:return ""
+    ed=journal.edition_id(result)
+    def e(v):return escape(str(v or ""),quote=True)
+    def q(v):return f"{float(v):g}"
+    nodes={x['id']:x for x in atlas['nodes']}
+    markup=""
+    if len(nodes)>=2:
+        lines=[]
+        for i in range(1,5):
+            a=i*WIDTH/5;b=i*HEIGHT/5
+            lines.extend([f'<line x1="{q(a)}" y1="0" x2="{q(a)}" y2="{HEIGHT}"/>',
+                          f'<line x1="0" y1="{q(b)}" x2="{WIDTH}" y2="{q(b)}"/>'])
+        grid='<g class="j-atlas-grid">'+''.join(lines)+'</g>'
+        lines=[]
+        for i,j in atlas['edges']:
+            a,b=nodes[i],nodes[j];lines.append(f'<line class="j-atlas-edge" x1="{q(a["x"])}" y1="{q(a["y"])}" x2="{q(b["x"])}" y2="{q(b["y"])}"/>')
+        routes=''.join(lines)
+        leads=[];marks=[];labels=[]
+        for n in nodes.values():
+            ax,ay=n['draw_x'],n['draw_y'];tx,ty=n['x'],n['y'];lab=n.get('label')
+            if (ax,ay)!=(tx,ty):
+                leads.append(f'<line class="j-atlas-lead" x1="{q(tx)}" y1="{q(ty)}" x2="{q(ax)}" y2="{q(ay)}"/><circle class="j-atlas-dot" cx="{q(tx)}" cy="{q(ty)}" r="2.5"/>')
+            if lab:
+                leads.append(f'<line class="j-atlas-lead" x1="{q(ax)}" y1="{q(ay)}" x2="{q(lab["lead_x"])}" y2="{q(lab["lead_y"])}"/>')
+                labels.append(f'<g><rect class="j-atlas-label-back" x="{q(lab["x"])}" y="{q(lab["y"])}" width="{q(lab["w"])}" height="{q(lab["h"])}" rx="4"/><text class="j-atlas-label" x="{q(lab["x"]+5)}" y="{q(lab["y"]+24)}">{e(lab["text"])}</text></g>')
+            if n['kind']=='terminal':
+                coords=' '.join(f'{q(a)},{q(b)}' for a,b in ((ax,ay-13),(ax+13,ay),(ax,ay+13),(ax-13,ay)))
+                marks.append(f'<polygon class="j-atlas-terminal" points="{coords}"/>')
+            else:
+                marks.append(f'<circle class="j-atlas-stay" cx="{q(ax)}" cy="{q(ay)}" r="11"/>')
+                if len(n['days'])>1:marks.append(f'<circle class="j-atlas-stay-inner" cx="{q(ax)}" cy="{q(ay)}" r="5"/>')
+        svg=(f'<svg xmlns="http://www.w3.org/2000/svg" class="j-atlas-svg" viewBox="0 0 {WIDTH} {HEIGHT}" role="img" aria-label="已验住宿与航站区方位示意，不是真实公路">'+grid+routes+''.join(leads+marks+labels)+'<text class="j-atlas-label" x="18" y="34">N ↑</text></svg>')
+        markup=(f'<div class="j-atlas-figure"><input class="j-atlas-zoom" id="atlas-zoom-{e(ed)}" type="checkbox" aria-controls="atlas-map-{e(ed)}"><label for="atlas-zoom-{e(ed)}" class="j-atlas-toggle">放大图示（可横向滑动）</label>'
+                f'<div class="j-atlas-scroll" id="atlas-map-{e(ed)}" tabindex="0" role="region" aria-label="路线图，可横向滚动">{svg}</div>'
+                '<div class="j-atlas-legend"><span>○ 计划住宿</span><span>◎ 同店多日</span><span>◇ 返程航站区</span><span>┄ 连续日序（非道路）</span></div></div>')
+    else:markup='<p class="j-atlas-note">原件精确锚点不足，保留下列已记录日程，不猜测地图位置。</p>'
+    km=atlas['drive_km'] if atlas['drive_km'] is not None else atlas['known_drive_km'];km_text=f'{km:g} km' if km is not None else '无独立记录'
+    minutes=atlas['drive_minutes']
+    drive=f'{minutes//60}小时{minutes%60}分' if minutes is not None else (f'{atlas["mixed_segments"]} 段混合接驳未拆驾驶分钟' if atlas['mixed_segments'] else '无完整独立驾驶时长记录')
+    cards=[]
+    for r in atlas['days']:
+        x=r['anchor']
+        handoff=(f'<p><strong>{e(x["name"])}</strong></p><small>{e(x["note"])}</small><a class="j-atlas-map-link" href="{e(x["map_url"])}" rel="noreferrer noopener" target="_blank">{e(x["map_label"])} ↗</a>'
+                 if x and x['map_url'].startswith('https://') else '<small>无保存精确锚点，请查看当天详情。</small>')
+        jump=f'<a href="#travel-day-{int(r["day"])}" class="j-atlas-jump">查看当天 →</a>' if day_links else ''
+        cards.append(f'<article class="j-atlas-day"><div class="j-atlas-day-head"><small>DAY {int(r["day"]):02d} · {e(r["date"])}</small>{jump}</div><h3>{e(r["title"])}</h3><p class="j-atlas-drive">{e(r["drive_label"])}</p>{handoff}</article>')
+    missing=('<p class="j-atlas-note">缺少精确锚点：第 '+e('、'.join(str(n) for n in atlas['missing_days']))+' 天；不跨缺口画线。</p>') if atlas['missing_days'] else ''
+    return ('<div class="journal"><section class="journal-atlas" id="route-atlas"><div class="journal-kicker">01 / THE ROUTE ATLAS</div><h2>沿途一览 · 自驾参考</h2>'
+            '<div class="j-atlas-metrics"><div><small>已记录驾车里程</small><strong>'+e(km_text)+'</strong></div><div><small>独立驾驶时间</small><strong>'+e(drive)+'</strong></div></div>'
+            +markup+'<p class="j-atlas-note">'+e(atlas['note'])+'</p>'+missing+'<div class="j-atlas-days">'+''.join(cards)+'</div></section></div>')

@@ -55,3 +55,19 @@ class ActualRoadAtlas(TestCase):
             pdf_export._route_atlas(pdf,{'days':r['itinerary']['days']},r)
         self.assertEqual(pdf.page_no(),1);data=bytes(pdf.output())
         self.assertGreaterEqual(data.count(b'https://uri.amap.com/marker'),3)
+
+    def test_offline_markup_and_streamlit_use_same_atlas_without_script(self):
+        from streamlit.testing.v1 import AppTest
+        r,profile=source();a=road_atlas.build(r,profile=profile)
+        with patch.object(road_atlas,'build',return_value=a):
+            text=road_atlas.html(r)
+            self.assertIn('id="route-atlas"',text);self.assertIn('type="checkbox"',text)
+            self.assertNotIn('<script',text);self.assertNotIn('<iframe',text)
+            self.assertIn('近邻符号避让',text)
+            for row in a['days']:
+                self.assertIn(f'#travel-day-{row["day"]}',text);self.assertIn(row['anchor']['name'],text)
+                self.assertIn(row['anchor']['map_url'].replace('&','&amp;'),text)
+            t=AppTest.from_string("import app,streamlit as st\napp.render_route_atlas(st.session_state['r'])",default_timeout=20)
+            t.session_state['r']=r;t.run();self.assertFalse(t.exception)
+            self.assertTrue(any('j-atlas-svg' in m.value for m in t.markdown))
+        r['release_checked']=False;self.assertEqual(road_atlas.html(r),'')

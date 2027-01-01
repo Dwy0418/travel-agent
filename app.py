@@ -10370,6 +10370,17 @@ def _weather_desc(note: str) -> str:
     return text
 
 
+def render_route_atlas(result):
+    """Same source-backed atlas as Wind and the offline guide."""
+    from travel_agent import road_atlas
+    if not (result.get("constraints") or {}).get("local_self_drive"):return
+    markup=road_atlas.html(result)
+    if markup:
+        with st.expander("沿途一览 · 自驾参考",expanded=False):
+            st.html(Path(__file__).parent/"travel_agent"/"assets"/"journal.css")
+            st.markdown(markup,unsafe_allow_html=True)
+
+
 def render_dashboard(result: dict[str, Any], itinerary: dict[str, Any], days: list[dict[str, Any]]) -> None:
     """Magazine cover: a destination photograph, editorial title and honest trip status."""
     st.html(Path(__file__).parent / "travel_agent" / "assets" / "journal.css")
@@ -11354,6 +11365,7 @@ def show_result(result: dict[str, Any]) -> None:
     tabs=dict(zip(labels,st.tabs(labels)))
     daily_tab,prep_tab,costs_tab,guide_tab=(tabs[x] for x in ("每日行程","行前准备","费用","攻略"))
     with daily_tab:
+        render_route_atlas(result)
         st.markdown("#### 旅途中，随手调整")
         render_today(result)
         changes_ui.render(result,_commit_revision,undo=_undo_one)
