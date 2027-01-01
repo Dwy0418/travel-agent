@@ -7339,9 +7339,9 @@ def render_today(result):
         if state.get("next") and state.get("current"):
             nxt = state["next"]
             lines.append("**下一站** " + str(nxt.get("name")) + f"（{nxt.get('start')}）")
-        if state.get("leave"):
-            lines.append(f"建议 {nowmod.minutes_text(state['leave'])} 出发去下一站（按提前 15 分钟动身算，"
-                         "真实通勤以原安排里的路程为准）。")
+        if state.get("leave") is not None:
+            basis={"measured":"按手册已测接驳参考，非实时路况","gateway":"按机场接驳参考窗口","reminder":"缺少分段路程，提前15分钟仅作提醒"}.get(state.get("leave_basis"),"按计划出发")
+            lines.append(f"建议 {nowmod.minutes_text(state['leave'])} 出发去下一站（{basis}）。")
         head[2].markdown("　·　".join(lines) if lines else state.get("note", ""))
         if state.get("note"):
             st.caption(state["note"])
@@ -10252,9 +10252,10 @@ def _render_day_edit(day):
             value=str(items[idx].get("reserved") or ""),
             placeholder="例如 10:00-10:30",
             key=f"resv_{n}_{idx}",
-            help="填写后用这个时段替换这一站的起止时间，并锁定它；留空保存表示清除预约",
+            disabled=bool(items[idx].get("gateway_action")),
+            help="机场取还车与候机是规划参考；实际订单请在行前准备核对。" if items[idx].get("gateway_action") else "填写后用这个时段替换这一站的起止时间，并锁定它；留空保存表示清除预约",
         )
-        if res_cols[1].button("保存预约", key=f"resv_save_{n}_{idx}", width="stretch"):
+        if res_cols[1].button("保存预约", key=f"resv_save_{n}_{idx}", width="stretch",disabled=bool(items[idx].get("gateway_action"))):
             text = entered.strip().replace("：", ":").replace("~", "-").replace("—", "-")
             if not text:
                 new = deepcopy(result)
@@ -11306,6 +11307,8 @@ def show_result(result: dict[str, Any]) -> None:
                 f"大交通（{_lh_label}）票价来自高德实时查询（{long_haul_info.get('queried_at')}），"
                 f"往返约 ¥{_lh_total:,.0f}；为铁路票面单程价合计，不含市内接驳与手续费。"
             )
+        elif _lh_source == "published_reference":
+            st.caption(f"大交通（{_lh_label}）为公开航线时刻与目标票价参考，往返预算 ¥{_lh_total:,.0f}；计划出发日期不代表已出票、已预约。实际按出行日期及航司确认。")
         elif _lh_source == "mixed":
             st.caption(
                 f"大交通（{_lh_label}）去程/返程中一段为高德实时票价、另一段为公布价估算，"

@@ -60,6 +60,13 @@ class Phases(unittest.TestCase):
         self.assertEqual(got["next"]["name"], "前门午餐")
         self.assertEqual(now.minutes_text(got["leave"]), "11:45")
 
+    def test_actual_measured_route_not_default_fifteen_minutes(self):
+        nxt=self.it["days"][0]["items"][1]
+        nxt.update(route_minutes=40,route={"from":"天安门广场","mode":"transit","provider":"amap","minutes":40})
+        got=now.status(self.it,self.c,today=dt.date(2026,12,25),now=11*60)
+        self.assertEqual(now.minutes_text(got["leave"]),"11:20")
+        self.assertEqual(got["leave_basis"],"measured")
+
     def test_e1_day_end_then_trip_over(self):
         late = now.status(self.it, self.c, today=dt.date(2026, 12, 25), now=22 * 60)
         self.assertEqual(late["phase"], "day_end")

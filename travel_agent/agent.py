@@ -236,7 +236,7 @@ def _ensure_transport_items(itinerary: dict[str, Any], by_day: dict[int, float])
             (
                 item
                 for item in items
-                if str(item.get("type") or "") == "transport" and _item_cost(item) <= 0
+                if str(item.get("type") or "") == "transport" and _item_cost(item) <= 0 and not item.get("gateway_action")
             ),
             None,
         )
@@ -1810,6 +1810,7 @@ class TravelAgent:
             for day_index, day in enumerate(itinerary.get("days") or [])
             for item in (day.get("items") or [])
             if item.get("type") == "transport" and (self._num(item.get("cost")) or 0) > 0
+            and not item.get("gateway_action")
             and not (self.publication and item.get("long_haul"))
         }
         total = 0.0
@@ -3081,6 +3082,22 @@ class TravelAgent:
                 for x in d.get("items", []):
                     x.pop("route", None)
                     x.pop("route_minutes", None)
+            if self.publication:
+                from . import airport_gateway
+                if airport_gateway.required(itinerary,c):
+                    try:
+                        def gateway_measure(a,b):
+                            self._check_cancelled()
+                            def query(origin,destination):
+                                return self._validate_router("plan_route",{"origin_lng":origin[0],"origin_lat":origin[1],"dest_lng":destination[0],"dest_lat":destination[1],"mode":"driving"})
+                            return airport_gateway.measure_domestic(a,b,query)
+                        itinerary=airport_gateway.install(itinerary,c,gateway_measure)
+                        reused=sum(bool((i.get("gateway_route") or {}).get("cached_reference")) for d in itinerary.get("days") or [] for i in d.get("items") or [])
+                        self._trace("已用实际国内地图核对机场航站区与双向接驳"+(f"（{reused}段同日精确路线参考）" if reused else "")+"；取还车和值机时序为计划缓冲，非订单承诺","validation")
+                    except airport_gateway.GatewayConflict as exc:
+                        issues.append("机场取还车："+str(exc))
+                        if status=="ok":status="needs_adjustment"
+                        self._trace("机场取还车："+str(exc),"issue")
             final_leg_cost,final_leg_notes=self._leg_transport(itinerary)
             if active_schedule.limit_minutes(c):
                 final_repair=active_schedule.repair(itinerary,c)

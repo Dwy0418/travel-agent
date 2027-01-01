@@ -32,6 +32,11 @@ ITEM_TYPE_LABELS: dict[str, str] = {
 #: 条目交通方式
 TRANSPORT_LABELS: dict[str, str] = {
     "driving": "驾车",
+    "flight": "飞机",
+    "train": "火车",
+    "high_speed": "高铁",
+    "coach": "长途客车",
+    "self_drive": "自驾",
     "walking": "步行",
     "transit": "公交",
     "riding": "骑行",

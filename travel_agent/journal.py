@@ -50,6 +50,8 @@ def accounting(item):
     return not item.get("start") and not item.get("end") and text(item.get("type")) in ("transport","other")
 
 def day_title(day):
+    if any(i.get("gateway_action")=="pickup" for i in day.get("items") or []):return "抵达 · 取车与休息"
+    if any(i.get("gateway_action")=="return" for i in day.get("items") or []):return "归途 · 还车与返程"
     items=day.get("items") or []
     names=list(dict.fromkeys(text(it.get("name")) for it in items if it.get("type")=="attraction" and text(it.get("name"))))
     if names:
@@ -132,6 +134,12 @@ def budget_caption(v):
 def item_mode(item):
     """No vehicle label for a stationary break; actual route mode takes precedence."""
     route=item.get("route") or {}
+    if item.get("long_haul"):
+        mode=item.get("long_haul_mode")
+        if mode:return zh_labels.transport(mode)
+        name=str(item.get("name") or "")
+        for label in ("飞机","高铁","火车","长途客车","自驾"):
+            if "（"+label in name:return label
     if item.get("type")=="rest" and not item.get("route_minutes"):
         return ""
     mode=zh_labels.transport(route.get("mode") or item.get("transport"))
@@ -173,14 +181,53 @@ def hero_html(photo, *, src=None, empty="暂无地点实拍"):
     return ('<div class="journal-hero"><img loading="lazy" referrerpolicy="no-referrer" alt="'+escape(name,quote=True)+
             '" src="'+escape(uri,quote=True)+'"><span class="journal-photo-cap">地点配图 · '+escape(name)+'</span></div>')
 
+def route_title(result):
+    """Distinct route edition from the actual ordered sights, not a marketing preset."""
+    from . import destinations
+    c=result.get("constraints") or {}
+    if not c.get("local_self_drive"):return ""
+    targets=[t for t in c.get("visit_targets") or [] if t.get("kind")=="sight"]
+    labels=[]
+    for day in (result.get("itinerary") or {}).get("days") or []:
+        for it in day.get("items") or []:
+            if it.get("type")!="attraction":continue
+            matches=[t for t in targets if destinations.matches(t,it)]
+            match=max(matches,key=lambda t:len(str(t.get("name") or ""))) if matches else None
+            name=text((match or {}).get("name") or it.get("name"))
+            for suffix in ("国家级风景名胜区","风景名胜区","风景区","景区"):
+                if name.endswith(suffix) and len(name)>len(suffix):name=name[:-len(suffix)];break
+            if name and name not in labels:labels.append(name)
+    shown=[]
+    for label in labels:
+        if shown and len(" · ".join(shown+[label]))>42:break
+        shown.append(label)
+    return " · ".join(shown)+(" 等" if len(shown)<len(labels) else "") if shown else ""
+
+
+def edition_id(result):
+    """Stable per actual route/time edition; different options no longer share a family ID."""
+    import hashlib,json
+    c=result.get("constraints") or {}
+    route=[(d.get("date"),[(it.get("type"),it.get("name"),it.get("start"),it.get("end"),it.get("gateway_action")) for it in d.get("items") or [] if not accounting(it)])
+           for d in (result.get("itinerary") or {}).get("days") or []]
+    raw=json.dumps((c.get("city"),c.get("origin"),c.get("start_date"),c.get("people"),c.get("pace"),route),ensure_ascii=False,separators=(",",":"),default=str)
+    return "SF-"+hashlib.sha256(raw.encode("utf8")).hexdigest()[:8].upper()
+
+
+def reference_date_label(result):
+    return "参考出发日期" if ((result.get("itinerary") or {}).get("long_haul") or {}).get("future_reference") else "计划出发日期"
+
+
 def cover_html(result, *, featured=None, embedded=None):
     v=overview(result)
     cover_weather=weather(v["days"][0]) if v["days"] else ""
     if result.get("release_checked") and cover_weather=="天气待核实": cover_weather="临行看预报"
     photo=featured if embedded is not None else None
-    meta=" · ".join([v["start"],f'{v["count"]} 天 / {v["people"]} 人',v["pace"]])
+    meta=" · ".join([reference_date_label(result)+" "+v["start"],f'{v["count"]} 天 / {v["people"]} 人',v["pace"]])
     route=escape(v["origin"]+" → "+v["city"]) if v["origin"] else escape(v["city"])
-    title=v["city"].removesuffix("市")
+    title="北疆" if (result.get("constraints") or {}).get("local_self_drive") and "北疆" in str((result.get("constraints") or {}).get("request") or "") else v["city"].removesuffix("市")
+    signature=route_title(result)
+    if signature:route+= "<br>"+escape(signature+" · "+edition_id(result))
     return f"""<div class="journal"><article class="journal-cover"><div class="journal-cover-copy">
       <div class="journal-kicker">SUIFENG / PRIVATE TRAVEL JOURNAL</div><div class="journal-title">{escape(title)}</div>
       <div class="journal-sub">你的私人旅行杂志 · {escape(meta)}</div><div class="journal-summary">{route}</div>
@@ -352,7 +399,8 @@ def release_problems(result):
             if it.get("type") in ("attraction","food","meal","restaurant","hotel","accommodation"):
                 venues[it.get("name")]=it
                 previous=it
-    from . import dining
+    from . import airport_gateway,dining
+    problems.extend(airport_gateway.audit(result.get("itinerary") or {},c))
     problems.extend(f"第{day}天「{name}」不能作为正餐" for day,name in dining.invalid_main_meals({"days":v["days"]}))
     seen=set()
     restaurants=[it for day in v["days"] for it in day.get("items") or [] if it.get("type") in ("food","meal","restaurant")]

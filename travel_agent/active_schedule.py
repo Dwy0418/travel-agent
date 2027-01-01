@@ -193,9 +193,9 @@ def _slots(items, day, c, index, total, rest_id=None, rest_minutes=0, durations=
             interposed_transport=True
         if slots:
             previous=slots[-1].item
-            if previous.get("long_haul")=="outbound":
+            if previous.get("long_haul")=="outbound" and item.get("gateway_action")!="arrival_luggage":
                 gap+=int(number(previous.get("activity_buffer_after"),30))
-            if item.get("long_haul")=="inbound":
+            if item.get("long_haul")=="inbound" and previous.get("gateway_action")!="checkin":
                 gap+=int(number(item.get("activity_buffer_before"),60))
         if not dom:
             raise ScheduleConflict(f"「{item.get('name','')}」在营业/到返程/休息约束下没有可用时段")

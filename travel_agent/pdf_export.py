@@ -370,11 +370,12 @@ def _item_links(item, seen):
 
 
 def _day_metrics(items):
-    mins=sum(journal.number(i.get("route_minutes")) or 0 for i in items)
-    km=sum((journal.number((i.get("route") or {}).get("driving_distance_m")) or 0) if (i.get("route") or {}).get("scenic_shuttle") else (journal.number((i.get("route") or {}).get("distance_m")) or 0) if (i.get("route") or {}).get("self_drive") else 0 for i in items)/1000
+    mins=sum((journal.number(i.get("route_minutes")) or 0)+(journal.number((i.get("gateway_route") or {}).get("minutes")) or 0) for i in items)
+    km=sum((journal.number((i.get("route") or {}).get("driving_distance_m")) or 0) if (i.get("route") or {}).get("scenic_shuttle") else (journal.number((i.get("route") or {}).get("distance_m")) or 0) if (i.get("route") or {}).get("self_drive") else 0 for i in items)/1000+sum(journal.number((i.get("gateway_route") or {}).get("distance_m")) or 0 for i in items)/1000
     start=next((str(i["start"]) for i in items if i.get("start")),"")
     end=next((str(i["end"]) for i in reversed(items) if i.get("end")),"")
     depart=next((str((i.get("route") or {})["depart_at"]) for i in items if (i.get("route") or {}).get("depart_at")),"")
+    if not depart:depart=next((str(i.get("start")) for i in items if i.get("gateway_route")),"")
     return mins,km,start,end,depart
 
 def _day_intro(pdf,day,hero,items,height):
@@ -393,7 +394,7 @@ def _day_intro(pdf,day,hero,items,height):
         if km or mins:
             _text(pdf,f"{km:.0f} km" if km else f"{int(mins)} min",24,INK,10,x,pdf.epw*.45,family="serif")
             pdf.set_xy(x+pdf.epw*.49,row_y+1)
-            _text(pdf,("建议出发 "+depart+"  /  " if depart else "")+f"接驳约 {int(mins)} 分钟",10,MUTED,5,x+pdf.epw*.49,pdf.epw*.51)
+            _text(pdf,(("机场接驳出发 " if any(i.get("gateway_route") for i in items) else "建议出发 ")+depart+"  /  " if depart else "")+f"接驳约 {int(mins)} 分钟",10,MUTED,5,x+pdf.epw*.49,pdf.epw*.51)
             pdf.set_y(max(pdf.get_y(),row_y+13))
         weather=journal.weather(day)
         if weather and weather!="天气待核实":_text(pdf,weather,8,MUTED,4.2,x)
@@ -409,7 +410,7 @@ def _day_intro(pdf,day,hero,items,height):
         _text(pdf,str(int(mins)),28,INK,12,sx,sw,family="serif")
         _text(pdf,"分钟  /  接驳",9,MUTED,4.5,sx,sw)
     if start and end:_text(pdf,f"{start}–{end}",11,INK,6,sx,sw,family="serif")
-    if depart:_text(pdf,"建议出发 "+depart,9,MUTED,4.5,sx,sw)
+    if depart:_text(pdf,("机场接驳出发 " if any(i.get("gateway_route") for i in items) else "建议出发 ")+depart,9,MUTED,4.5,sx,sw)
     if mins and km:_text(pdf,"接驳约 "+str(int(mins))+" 分钟",9,MUTED,4.5,sx,sw)
     meta_end=pdf.get_y()
     pdf.set_xy(x,y+ph+1)
@@ -441,7 +442,7 @@ def _edition_header(pdf,v):
     _text(pdf,f'{v["count"] or 1} 天 · {v["people"]} 人',9,RUST,5,x+w*.69,w*.31)
     y=max(title_bottom,pdf.get_y())+2
     pdf.set_fill_color(*CREAM);pdf.rect(x,y,w,17,"F")
-    for j,(label,value) in enumerate((("出发日期",v["start"]),("行程参考",journal.money(v["total"])),("预算上限",journal.money(v["cap"]) if v["cap"] else "未设置"))):
+    for j,(label,value) in enumerate((("计划出发日期",v["start"]),("行程参考",journal.money(v["total"])),("预算上限",journal.money(v["cap"]) if v["cap"] else "未设置"))):
         cx=x+j*w/3+3
         pdf.set_xy(cx,y+2);_text(pdf,label,8,MUTED,4,cx,w/3-6)
         _text(pdf,value,12,INK,6,cx,w/3-6,family="serif")
@@ -498,12 +499,16 @@ def _cover(pdf,result,v,feature):
             _text(pdf,f"另有 {len(v['days'])-len(indexed)} 天详见每日行程。",9,MUTED,5)
     pdf.set_y(max(pdf.get_y()+4,205) if feature else pdf.get_y()+5)
     y=pdf.get_y()
-    _text(pdf,"专属行程  /  TRIP EDITION",9,RUST,5,x,w)
     route=f'{v["origin"]} → {v["city"]}' if v["origin"] else v["city"]
-    _text(pdf,route,16,INK,8,x,w,family="serif")
+    signature=journal.route_title(result)
+    _text(pdf,"专属行程  /  "+route if signature else "专属行程  /  TRIP EDITION",9,RUST,5,x,w)
+    label=signature or route
+    size=16;pdf.set_font("serif",size=size)
+    while size>10 and pdf.get_string_width(label)>w-2:size-=1;pdf.set_font("serif",size=size)
+    _text(pdf,label,size,INK,8,x,w,family="serif")
     pdf.ln(2)
     y=pdf.get_y();pdf.set_draw_color(*RULE);pdf.set_line_width(.25);pdf.line(x,y,x+w,y)
-    cols=[("出发日期",v["start"]),("旅行时长",f'{v["count"] or 1} 天 · {v["people"]} 人'),("参考预算",journal.money(v["total"]))]
+    cols=[(journal.reference_date_label(result),v["start"]),("旅行时长",f'{v["count"] or 1} 天 · {v["people"]} 人'),("参考预算",journal.money(v["total"]))]
     cw=w/3
     for j,(label,value) in enumerate(cols):
         cx=x+j*cw;pdf.set_xy(cx,y+3)
@@ -515,15 +520,15 @@ def _cover(pdf,result,v,feature):
     elif v["cap"]:
         _text(pdf,"预算上限 "+journal.money(v["cap"])+" · "+journal.budget_caption(v),9,MUTED,4.5,x,w)
     pdf.set_y(max(pdf.get_y()+2,271) if feature else pdf.get_y()+5)
-    raw="|".join((v["city"],v["start"],str(v["count"]),str(v["people"]),v["pace"]))
-    edition="SF-"+hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8].upper()
+    edition=journal.edition_id(result)
     pdf.set_font("Times",size=8);pdf.set_text_color(*RUST);pdf.set_char_spacing(.65)
     pdf.cell(w*.7,5,"SUIFENG   /   PERSONAL EDITION");pdf.cell(w*.3,5,edition,align="R");pdf.set_char_spacing(0)
 
 def _day_title(day):
     items=day.get("items") or []
     title=journal.day_title(day)
-    if any(i.get("roadtrip_anchor") for i in items):return "归途 · 还车与返程"
+    if any(i.get("gateway_action")=="pickup" for i in items):return "抵达 · 取车与休息"
+    if any(i.get("roadtrip_anchor") or i.get("gateway_action")=="return" for i in items):return "归途 · 还车与返程"
     if not any(i.get("type")=="attraction" for i in items):
         _,km,_,_,_=_day_metrics(items)
         if km>=200:
@@ -656,7 +661,7 @@ def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact
             _text(pdf,"返程接驳" if any(i.get("roadtrip_anchor") for i in timeline) else "今日接驳",9,RUST,5,x+5,70)
             _text(pdf,f"{km:.0f} km" if km else f"{int(mins)} min",29,INK,13,x+5,80,family="serif")
             pdf.set_xy(x+95,y+4)
-            _text(pdf,("建议出发 "+depart) if depart else "按时间轴出发",12,INK,6,x+95,pdf.epw-100,family="serif")
+            _text(pdf,(("机场接驳出发 " if any(i.get("gateway_route") for i in timeline) else "建议出发 ")+depart) if depart else "按时间轴出发",12,INK,6,x+95,pdf.epw-100,family="serif")
             if mins:_text(pdf,"预计接驳 "+str(int(mins))+" 分钟",10,MUTED,5,x+95,pdf.epw-100)
             pdf.set_y(y+32)
     seen_links=seen_links if seen_links is not None else set()

@@ -1,6 +1,6 @@
 """「今天」模式：按当地日期与时间判断出发前 / 进行中 / 当天结束 / 整趟结束。
 
-只读行程，不改行程；改时间仍走 revisions.delay，固定项与已完成项不动。
+只读手册参考时刻，不表示实时交通或乘机状态；正式改时间仍需按实际进度预览并确认。
 """
 
 from __future__ import annotations
@@ -59,11 +59,11 @@ def pick_day(itinerary: dict, constraints: dict, today: dt.date) -> tuple[int, s
     return pairs[0][0], "before"
 
 
-def stops_of(day: dict) -> list[tuple[int, dict]]:
-    """当天可执行的站点：去掉记账项与跨城班次，按开始时间排。"""
+def stops_of(day: dict, *, include_long_haul=False) -> list[tuple[int, dict]]:
+    """按计划时间查看；只有可读状态可以包含固定跨城班次。"""
     rows = []
     for index, item in enumerate(day.get("items") or []):
-        if revisions.accounting(item) or item.get("long_haul"):
+        if revisions.accounting(item) or (item.get("long_haul") and not include_long_haul):
             continue
         if _minutes(item.get("start")) is None:
             continue
@@ -90,7 +90,7 @@ def status(itinerary: dict, constraints: dict, *, today: dt.date, now: int | Non
         return {"phase": "no_date", "label": PHASE_LABELS["no_date"], "day": day_no,
                 "current": None, "next": None, "leave": None, "late_by": 0, "note": "这份行程找不到这一天。"}
 
-    rows = stops_of(day)
+    rows = stops_of(day,include_long_haul=True)
     if not rows:
         return {"phase": phase, "label": PHASE_LABELS.get(phase, "进行中"), "day": day_no,
                 "current": None, "next": None, "leave": None, "late_by": 0, "note": "这天没有可执行的安排。"}
@@ -111,12 +111,21 @@ def status(itinerary: dict, constraints: dict, *, today: dt.date, now: int | Non
             current = item
         elif begin >= now:
             upcoming.append(item)
+    leave_basis=""
     if current is None and upcoming:
-        nxt = upcoming[0]
-        # 没有真实分段路程时只给「提前 15 分钟动身」的保守建议，不假装算出了通勤时间
-        leave = (_minutes(nxt.get("start")) or 0) - WALK_BUFFER
-        if leave <= now:
-            leave = None
+        nxt=upcoming[0]
+        route=nxt.get("route") or {}
+        start=_minutes(nxt.get("start")) or 0
+        if nxt.get("gateway_route"):
+            leave=start;leave_basis="gateway"
+        elif nxt.get("gateway_action") or nxt.get("long_haul"):
+            leave=None
+        elif route.get("provider") and route.get("from") and isinstance(nxt.get("route_minutes"),(int,float)) and nxt["route_minutes"]>0 and not any(x in str(route["provider"]).lower() for x in ("estimated","fallback","straight_line")):
+            recorded=_minutes(route.get("depart_at"))
+            leave=recorded if recorded is not None and recorded<=start else start-int(nxt["route_minutes"]);leave_basis="measured"
+        else:
+            leave=start-WALK_BUFFER;leave_basis="reminder"
+        if leave is not None and leave <= now:leave=None
     elif current is not None:
         nxt = upcoming[0] if upcoming else None
         leave = None
@@ -143,6 +152,7 @@ def status(itinerary: dict, constraints: dict, *, today: dt.date, now: int | Non
         "current": current,
         "next": nxt,
         "leave": leave,
+        "leave_basis":leave_basis,
         "finished": [it.get("name") for it in finished],
         "late_by": late_by,
         "note": note,

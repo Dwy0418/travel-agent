@@ -180,6 +180,11 @@ def build(result, *, today=None):
             detail += _price([item])
             if cn_rail:
                 detail += "；在铁路12306查询实际起售时间、车次与候补，不保证有票。"
+            if mode=="flight":
+                from . import validator
+                departure=validator.parse_hm(item.get("start"))
+                if departure is not None and departure>=120:
+                    detail += "；按当前航班参考，建议"+validator.fmt_hm(departure-120)+"前到达出发机场（实际以出票与航司要求为准）。"
             add("transport", STAGES[0], label+" · "+_s(item.get("name")).removeprefix(label+"："),
                 detail, when, _due(start, -14 if cn_rail else -7), (direction, when, _identity(item), people, mode, item.get("schedule_url"), _s(item.get("note"))), [item],
                 "已核对路线" if own_car else "已确认实际车票 / 机票")
@@ -221,10 +226,21 @@ def build(result, *, today=None):
 
     for i,d,item in flat:
         if item.get("roadtrip_rental"):
-            when = f"{_due(start)} 取车 → {_due(day_dates[-1])} 还车"
-            add("rental",STAGES[0], "自驾 · 确认租车订单",
-                "核对取还车地点、车型、驾驶资格、保险责任和押金；" + _price([item]),
-                when, _due(start,-7),(when,people,_identity(item)),[item],"已确认实际租车订单")
+            handoff={x.get("gateway_action"):(d,x) for _,d,x in flat if x.get("gateway_action") in ("pickup","return")}
+            evidence=it.get("airport_gateway") or {}
+            if {"pickup","return"}<=set(handoff):
+                pd,pick=handoff["pickup"];rd,drop=handoff["return"]
+                when=f"{_due(pd)} {_timing(pick)} 取车 → {_due(rd)} {_timing(drop)} 还车（参考窗口）"
+                detail=("先确认实际租车门店、取还车交接点与是否需要接驳；按订单核对车型、驾驶资格、保险责任和押金。"
+                        "航站区参考取还车各留60分钟、实际线路另有15分钟缓冲；不是已预订柜台。"+_price([item]))
+                identity=(when,people,_identity(item),pick.get("name"),drop.get("name"))
+            else:
+                when=f"{_due(start)} 取车 → {_due(day_dates[-1])} 还车"
+                detail="核对取还车地点、车型、驾驶资格、保险责任和押金；"+_price([item])
+                identity=(when,people,_identity(item))
+            add("rental",STAGES[0],"自驾 · 确认租车订单",detail,when,_due(start,-7),identity,[item],"已确认实际租车订单")
+            for label,field in (("航司官方航站区信息","terminal_url"),("航司官方乘机须知","checkin_url")):
+                if _url(evidence.get(field)):tasks[-1]["links"].append({"label":label,"url":evidence[field]})
 
     visits = [(i,d,item) for i,d,item in flat if item.get("type") == "attraction"]
     for i,d,item in visits:
