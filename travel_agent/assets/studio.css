@@ -135,27 +135,3 @@
 .st-key-trip_example{padding:16px}
 }
 
-/* 服务导览采用轻分隔线，延续户外编辑部的留白感。 */
-.service-strip{margin:21px 10px 4px;padding:15px 4px 17px;border-top:1px solid #e3e8e0;border-bottom:1px solid #e3e8e0;background:transparent}
-.service-strip-head{display:flex;align-items:end;justify-content:space-between;gap:16px;
-  margin-bottom:12px}
-.service-eyebrow{font-size:10px;letter-spacing:.12em;color:#b06e49;font-weight:750}
-.service-strip-head h2{font-size:17px;line-height:1.35;margin:2px 0 0;color:#25483c;
-  font-weight:730;letter-spacing:-.3px}
-.service-strip-note{font-size:11px;color:#77847a;padding-bottom:2px}
-.service-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0}
-.service-card{display:flex;align-items:flex-start;gap:11px;min-width:0;padding:8px 16px 8px 6px;position:relative}
-.service-card+.service-card{border-left:1px solid #e5e9e1;padding-left:19px}
-.service-icon{display:grid;place-items:center;flex:0 0 31px;width:31px;height:31px;
-  border-radius:50%;background:#e8efe5;color:#427461;font-size:16px}
-.service-card b{font-size:12.5px;line-height:1.45;color:#294d3f;font-weight:700}
-.service-card p{font-size:11px;line-height:1.55;color:#738078;margin:3px 0 0}
-@media(max-width:780px){
- .service-strip{margin-left:2px;margin-right:2px;padding:14px 0 12px}
- .service-strip-head{align-items:flex-start;flex-direction:column;gap:3px;margin-bottom:9px}
- .service-strip-head h2{font-size:16px}
- .service-strip-note{font-size:10.5px}
- .service-grid{grid-template-columns:1fr;gap:6px}
- .service-card,.service-card+.service-card{padding:7px 2px;border-left:0}
- .service-card p{font-size:11px}
-}

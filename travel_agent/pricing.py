@@ -37,7 +37,7 @@ def _official(item, city, poi, kind):
         return 0, "场馆官网标注免费，特展另计"
     label = "人均参考" if kind == "food" else "成人全价票参考"
     if is_menu_estimate:
-        label = "主菜中位价估算，每人一份，未含饮料及配菜"
+        label = "菜单主菜参考价，每人一份，未含饮料及配菜"
         item["menu_estimate"] = True
     return _amount(f"{unit} {currency}", "官网", label)
 
@@ -77,7 +77,7 @@ def _meal(item, city, poi):
             pass
     charge = str(poi.get("charge") or "").strip()
     menu = poi.get("menu")
-    if not charge and not poi.get("price_source") and config.GEOAPIFY_API_KEY and item.get("lng") is not None and item.get("lat") is not None:
+    if not charge and (poi.get("place_id") or not poi.get("price_source")) and config.GEOAPIFY_API_KEY and item.get("lng") is not None and item.get("lat") is not None:
         params = {"apiKey": config.GEOAPIFY_API_KEY}
         if poi.get("place_id"):
             params["id"] = poi["place_id"]
@@ -146,6 +146,13 @@ def _amount(charge, source, label):
 def _quote(item, poi, city, kind, check_in, people, rooms):
     try:
         if kind == "hotel":
+            offer = official.room_offer(poi, check_in, people, rooms)
+            if offer:
+                amount,currency,url = offer
+                price = _amount(f"{amount} {currency}", "酒店官网", "每间每晚参考价")
+                if price[0] is not None:
+                    item["price_url"] = url
+                    return price, {"price_url": url}
             price = hotels.quote(poi, check_in, people, rooms)
             if price[0] is not None and poi.get("hotel_url"):
                 item["price_url"] = poi["hotel_url"]
@@ -163,14 +170,23 @@ def _quote(item, poi, city, kind, check_in, people, rooms):
                 page = official.price_page(poi, city)
                 if page:
                     item["venue_url"] = page
-                    price = None, "未核实官网票价，未计入小计"
-                else:
-                    price = _ticket(poi)
+                price = _ticket(poi)
+                if price[0] is None and poi.get("place_id") and config.GEOAPIFY_API_KEY:
+                    data = tools._get_json("https://api.geoapify.com/v2/place-details",
+                        {"id":poi["place_id"], "apiKey":config.GEOAPIFY_API_KEY}, timeout=5,retries=0)
+                    for feature in data.get("features", []):
+                        props = feature.get("properties") or {}
+                        if props.get("place_id") != poi["place_id"]:
+                            continue
+                        raw = (props.get("datasource") or {}).get("raw") or {}
+                        price = _ticket(dict(poi,fee=raw.get("fee"),charge=raw.get("charge")))
+                        if price[0] is not None:
+                            break
         if not item.get("price_url") and not item.get("menu_url") and not item.get("venue_url"):
             item["venue_url"] = official.safe_url(poi.get("website"))
         return price, {k: item[k] for k in ("price_url", "menu_url", "menu_estimate", "venue_url") if item.get(k)}
     except (tools.ToolError, KeyError, ValueError, TypeError, OverflowError, AttributeError):
-        return (None, "价格查询失败"), {}
+        return (None, "价格查询失败"), {k: item[k] for k in ("price_url", "menu_url", "venue_url") if item.get(k)}
 
 
 def compare_hotels(candidates, ref, constraints, cache):
@@ -180,8 +196,8 @@ def compare_hotels(candidates, ref, constraints, cache):
     def distance(p):
         return tools.haversine_m(ref["lng"], ref["lat"], p["lng"], p["lat"])
 
-    max_distance=10000 if constraints.get("_publication") else 4000
-    nearby = sorted((p for p in candidates if p.get("hotel_key") and distance(p) <= max_distance), key=distance)[:3]
+    max_distance=10000 if constraints.get("_publication") else 6000
+    nearby = sorted((p for p in candidates if (p.get("hotel_key") or p.get("website")) and distance(p) <= max_distance), key=distance)[:6]
     if not nearby:
         return None
     items = [dict(name=p["name"], lng=p["lng"], lat=p["lat"], type="hotel") for p in nearby]
@@ -263,3 +279,11 @@ def apply(itinerary, constraints, candidates, cache=None):
                 label += f" · ¥{value:.2f} × {qty}"
         item["price_note"] = label
         item["note"] = " · ".join(filter(None, (note, label)))
+
+def priced_restaurants(candidates, constraints, cache):
+    """Quote nearby eligible venues once per request, before route calculation."""
+    if not candidates:
+        return []
+    items = [dict(name=p["name"],lng=p["lng"],lat=p["lat"],type="food") for p in candidates]
+    apply({"days":[{"items":items}]}, constraints, [("美食",p) for p in candidates], cache)
+    return [p for p,it in zip(candidates,items) if it.get("cost") and it["cost"] > 0]

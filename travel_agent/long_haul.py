@@ -430,6 +430,9 @@ def apply(itinerary: dict[str, Any], constraints: dict[str, Any], distance_km: f
     outbound, out_detail = _leg("outbound", mode, est, real_out, people,
                                 origin, dest, dest_coord, 8 * 60)
     return_min = 14 * 60
+    if (len(days)>1 and mode in ("train","high_speed") and not constraints.get("return_time")
+            and est["duration_min"] <= 240 and constraints.get("complete_meals")):
+        return_min = 19 * 60 + 30
     inbound, in_detail = _leg("inbound", mode, est, real_in, people,
                               dest, origin, origin_coord, return_min)
     from . import flight_sources

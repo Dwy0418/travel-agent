@@ -119,31 +119,6 @@ def hero():
     )
 
 
-def service_strip():
-    """Show three existing helpers without adding another page or extra controls."""
-    st.markdown(
-        """<section class="service-strip" aria-label="规划之后的旅行服务">
-        <div class="service-strip-head">
-          <div><span class="service-eyebrow">先看清，再出发</span>
-          <h2>信息从哪来、哪些要确认，都写明白</h2></div>
-          <span class="service-strip-note">只做行程建议 · 不会替你下单或扣费</span>
-        </div>
-        <div class="service-grid">
-          <article class="service-card"><span class="service-icon">⌖</span>
-            <div><b>地点和商家有出处</b><p>景点、餐厅、酒店来自地点检索；有官网或菜单链接时可直接查看。</p></div>
-          </article>
-          <article class="service-card"><span class="service-icon">↗</span>
-            <div><b>费用状态分开写</b><p>已查、估算、待核实分别标注；未知价格不会算成免费。</p></div>
-          </article>
-          <article class="service-card"><span class="service-icon">▤</span>
-            <div><b>计划由你确认</b><p>路线与预算供出发前参考；预订和购票由你确认后再进行。</p></div>
-          </article>
-        </div>
-        </section>""",
-        unsafe_allow_html=True,
-    )
-
-
 def apply_idea(parse, city_to_region):
     s = st.session_state
     text = s.get("f_idea", "").strip()
@@ -302,11 +277,6 @@ def voice_panel() -> None:
     """首页输入卡下的语音入口：浏览器实时识别 + 录音上传转写。"""
     with st.expander("🎙 用语音说需求 · 可选", expanded=False):
         ready = voice.status()
-        st.caption(
-            "两种方式：**浏览器实时识别**（Chrome / Edge，说完自动填进上面的输入框，"
-            "语音会经过浏览器厂商的语音服务）；**录音上传转写**（任何浏览器都能用，"
-            "音频经服务器识别：优先智谱 GLM-ASR，没有额度时用本机离线模型）。"
-        )
         try:
             frame = getattr(st, "iframe", None)
             if callable(frame):

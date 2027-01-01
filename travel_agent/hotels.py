@@ -99,7 +99,7 @@ def catalog(city, center, map_hotels):
                 link = ""
             existing = next((p for p in map_hotels
                              if _name(name) in (_name(p["name"]), _name(p.get("name_en")))
-                             and tools.haversine_m(lng, lat, p["lng"], p["lat"]) <= 250), None)
+                             and tools.haversine_m(lng, lat, p["lng"], p["lat"]) <= 1000), None)
             if existing:
                 existing["hotel_key"] = key
                 existing["hotel_url"] = link

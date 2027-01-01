@@ -40,7 +40,7 @@ function write(k,v){try{localStorage.setItem('wind4.'+k,JSON.stringify(v));retur
 const prefs=read('prefs',{}),saved=read('saved',[]),copy=v=>JSON.parse(JSON.stringify(v));
 let paused=read('paused',null);
 let form={idea:'',city:live?'':'珠海',origin:'',start_date:tomorrow(),days:2,people:2,rooms:1,budget:3000,transport_mode:'auto',multi:false,...prefs,...(paused?.form||{})};
-let page='home',cover=0,active=0,day=0,plan=null,choices=[],past=null,delay=30,query='',filter='全部',limit=12,job='',pdfJob='',variant=-1,client='',turn=0,loading=false,prevIdea=form.idea;
+let page='home',cover=0,active=0,day=0,plan=null,choices=[],past=null,delay=30,query='',filter='全部',limit=12,job='',pdfJob='',variant=0,client='',turn=0,loading=false,prevIdea=form.idea;
 if(paused?.status==='进行中'){
  paused.status='已暂停';write('paused',paused);
  if(live&&paused.client)api('cancel',{client:paused.client}).catch(()=>{});

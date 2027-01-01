@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import re
 import socket
 import ssl
 from statistics import median
+from datetime import timedelta
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit
 
@@ -16,6 +18,8 @@ from .hotels import wikidata
 
 # 地图缺少官网或只提供首页时补充的官方深链接，不存价格。
 PAGES = {
+    ("珠海", "古元美术馆"): "https://www.zhuhai.gov.cn/xw/ztjj/zhszdlyxxgkzl/whjgxxgk/msggwgk/bszn/content/post_3900643.html",
+    ("巴黎", "Trésor de Notre-Dame"): "https://www.notredamedeparis.fr/visiter/visiter-le-tresor/",
     ("珠海", "珠海博物馆"): "https://www.zhmuseum.org.cn/fuwu/canguanzixun",
     ("珠海", "珠海规划展览馆"): "https://www.zhghzlg.com/show.php?id=114",
     ("巴黎", "Au Bougnat"): "https://aubougnat.com/la-carte/",
@@ -91,8 +95,12 @@ class Page(HTMLParser):
         super().__init__()
         self.chunks, self.links = [], []
         self.skip = 0
+        self.structured = []
+        self.ld = False
 
     def handle_starttag(self, tag, attrs):
+        if tag == "script":
+            self.ld = dict(attrs).get("type") == "application/ld+json"
         if tag in ("script", "style", "noscript", "template", "svg"):
             self.skip += 1
         if tag == "a" and not self.skip:
@@ -103,6 +111,8 @@ class Page(HTMLParser):
             self.skip = max(0, self.skip - 1)
 
     def handle_data(self, data):
+        if self.ld and self.skip:
+            self.structured.append(data)
         if not self.skip and data.strip():
             self.chunks.append(data.strip())
 
@@ -199,7 +209,12 @@ def lookup(poi, city, kind):
             if price:
                 return (*price, final, False)
             if kind == "food":
+                # A separately priced individual main dish is a meal estimate, not average spend.
                 main = menu_reference(page.chunks)
+                if not main:
+                    dishes = re.findall(r"\b(?:bent[oō]|bento)\s+sur place(?: ou à emporter)?\s+(\d+(?:[.,]\d{1,2})?)\s*€", " ".join(page.chunks),re.I)
+                    if len(dishes)==1:
+                        main = (float(dishes[0].replace(",",".")), "EUR")
                 if main:
                     reference = (*main, final, True)
             for href in page.links:
@@ -210,3 +225,36 @@ def lookup(poi, city, kind):
         except (urllib3.exceptions.HTTPError, OSError, ValueError, UnicodeError, AssertionError):
             continue
     return reference
+
+
+
+def room_offer(poi, check_in, people, rooms):
+    """Only accept a dated, occupancy-specific room offer from the property's own site."""
+    homepage = safe_url(poi.get("website"))
+    if not homepage or not check_in or rooms != 1:
+        return None
+    try:
+        url, html = _read(homepage)
+        page = Page()
+        page.feed(html)
+        for block in page.structured:
+            data = json.loads(block)
+            if not isinstance(data, dict):
+                continue
+            for room in data.get("@graph", [data]):
+                if not isinstance(room, dict) or room.get("@type") != "HotelRoom":
+                    continue
+                occupancy = room.get("occupancy") or {}
+                if not isinstance(occupancy, dict) or str(occupancy.get("value")) != str(people):
+                    continue
+                offers = room.get("offers") or []
+                for offer in offers if isinstance(offers,list) else [offers]:
+                    if not isinstance(offer,dict) or offer.get("availabilityStarts") != check_in.isoformat():
+                        continue
+                    if offer.get("availabilityEnds") != (check_in + timedelta(days=1)).isoformat():
+                        continue
+                    if offer.get("priceCurrency") in ("EUR","CNY","GBP") and float(offer.get("price",0)) > 0:
+                        return offer["price"],offer["priceCurrency"],url
+    except (urllib3.exceptions.HTTPError,OSError,ValueError,TypeError,KeyError,OverflowError):
+        return None
+    return None

@@ -1,8 +1,8 @@
 """Local web companion to travel-agent; serves only the bundled page and API."""
 import os, sys, json, secrets, threading, time, base64, webbrowser
 from pathlib import Path
-from datetime import date
 from urllib.parse import urlparse, parse_qs, quote
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = Path(__file__).resolve().parent
@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, journal, pdf_export
+from travel_agent import config, profile, covers, pdf_export, journal
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -224,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_pdf()
         if self.path!='/':return self.send_error(404)
         self.send_data(SITE.read_bytes(),'text/html')
+
     def send_pdf(self):
         qs=parse_qs(urlparse(self.path).query)
         key=(qs.get('job') or [''])[0]

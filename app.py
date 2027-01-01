@@ -2159,8 +2159,7 @@ def _home_filter_panel(prov: str, comp: tuple, pref: tuple, budget: str, sort: s
                "hf_budget": budget, "hf_sort": sort}
     with st.container(key="sec_filter"):
         st.markdown(
-            "<div class='wz-sec' id='sec-filter'><h2>分类筛选</h2>"
-            "<span class='wz-count'>挑省份、同行人和特色，下面的列表会跟着变</span></div>",
+            "<div class='wz-sec' id='sec-filter'><h2>分类筛选</h2></div>",
             unsafe_allow_html=True,
         )
         for name, chips in groups:
@@ -7596,7 +7595,6 @@ def _render_guide_page():
     studio.planner(cities=cities, parse=parse_plan_text, city_to_region=_locate_city,
                    modes=TRANSPORT_MODE_ORDER, defaults=CONSTRAINT_DEFAULTS,
                    missing=missing)
-    studio.service_strip()
     studio.cards(find_card, _open_example, missing, featured=_monthly_featured(date.today().month))
 
 
@@ -8082,6 +8080,44 @@ def _render_detail(preset: dict[str, Any]) -> None:
         _digest_video(top)
     else:
         st.info("暂时没有匹配到 B 站相关视频。")
+
+    # 逐天动线放在详情里先给个大概，具体时间由规划页负责（原 WIP 的「大概怎么走」）
+    st.markdown("<div class='dt-sec'>大概怎么走</div>", unsafe_allow_html=True)
+    stops = _stops_of(preset)
+    day_count = max(1, int(row.get("days") or 0))
+    per_day = max(1, -(-len(stops) // day_count)) if stops else 0
+    walk = []
+    for day in range(1, day_count + 1):
+        chunk = stops[(day - 1) * per_day: day * per_day] if stops else []
+        if day == 1:
+            chunk = ["出发 / 抵达"] + chunk
+        if day == day_count:
+            chunk = chunk + ["返程"]
+        body = " → ".join(chunk) if chunk else "管家按你的偏好排布，规划后逐日生成"
+        walk.append(
+            f"<div class='dt-day'><span class='dt-dayno'>D{day}</span><span>{escape(body)}</span></div>"
+        )
+    st.markdown("".join(walk), unsafe_allow_html=True)
+
+    themes_html = _qy_city_theme_html(city)
+    if themes_html:
+        st.markdown(
+            "<div class='dt-sec'>玩法主题</div><div class='qc-themes'>" + themes_html + "</div>",
+            unsafe_allow_html=True,
+        )
+
+    related = _qy_nearby_cards(preset)
+    if related:
+        st.markdown("<div class='dt-sec'>去过这里的也去了</div>", unsafe_allow_html=True)
+        cols = st.columns(len(related), gap="small")
+        for slot, (col, item) in enumerate(zip(cols, related)):
+            with col:
+                st.markdown(_related_face(item, slot), unsafe_allow_html=True)
+                if full_width_button(f"看「{_stem(str(item['payload'].get('city') or ''))}」这条", key=f"rel_{item['key']}"):
+                    # 推荐位只是换一张卡继续看详情。这里绝不能写 _run_preset：
+                    # 一旦写了，点「看这条」就等于点「开始规划」，弹窗会被大模型请求顶掉。
+                    st.session_state["_open_detail"] = item["key"]
+                    st.rerun()
 
 
 def show_detail(preset: dict[str, Any]) -> None:
