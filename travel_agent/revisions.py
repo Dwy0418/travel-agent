@@ -101,6 +101,8 @@ def delay(result, day_no, index, minutes):
 
 def merge_day(original, generated, number):
     """模型只提供候选日。按 day 而非下标合并，不让模型改写其他日期或跨城车次。"""
+    if original.get("release_checked"):
+        raise Conflict("正式行程的整日重排暂未保证必去、住宿、交通及预算；原方案保留。")
     if generated.get("status") != "ok" or generated.get("issues"):
         raise Conflict("新方案没有通过校验，已保留原行程。")
     new = deepcopy(original)

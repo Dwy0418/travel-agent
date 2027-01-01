@@ -135,7 +135,7 @@ def render(result, commit, undo=None):
             "调整要求",
             key="adjust_phrase",
             max_chars=150,
-            placeholder="第一站晚到45分钟，下午不动",
+            placeholder="要换哪个未游览地点？" if result.get("release_checked") else "第一站晚到45分钟，下午不动",
             label_visibility="collapsed",
         )
         ask = cols[1].button(
@@ -147,21 +147,24 @@ def render(result, commit, undo=None):
             s["_auto_preview"] = True
             s.pop("_time_preview", None)
 
-        with st.container(horizontal=True, gap="small", key="quick_adjust"):
-            for i, (label, sentence) in enumerate(
-                [
-                    ("晚到 45 分钟，下午不动", "第一站晚到45分钟，下午不动"),
-                    ("午餐多留半小时", "午餐多留30分钟"),
-                    ("第一站推迟半小时", "第一站晚到30分钟"),
-                ]
-            ):
-                st.button(
-                    label,
-                    key=f"quick_{i}",
-                    on_click=fill,
-                    args=(sentence,),
-                    type="tertiary",
-                )
+        if result.get("release_checked"):
+            st.caption("实际迟到、延长停留请用上方「行中调整」：先确认完成进度，再计算剩余安排。这里保留可验证的换站及撤销。")
+        else:
+            with st.container(horizontal=True, gap="small", key="quick_adjust"):
+                for i, (label, sentence) in enumerate(
+                    [
+                        ("晚到 45 分钟，下午不动", "第一站晚到45分钟，下午不动"),
+                        ("午餐多留半小时", "午餐多留30分钟"),
+                        ("第一站推迟半小时", "第一站晚到30分钟"),
+                    ]
+                ):
+                    st.button(
+                        label,
+                        key=f"quick_{i}",
+                        on_click=fill,
+                        args=(sentence,),
+                        type="tertiary",
+                    )
         quick = s.pop("_auto_preview", False)
         if ask or quick:
             # 先认「第二个 / 确认采用 / 撤销刚才那步」这类接着上句说的短指令，

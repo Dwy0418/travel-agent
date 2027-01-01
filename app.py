@@ -7392,12 +7392,7 @@ def _open_saved(row):
     if not trip:
         st.warning("这份存档已经找不到了。")
         return
-    result = {"status": "ok", "itinerary": deepcopy(trip["itinerary"]),
-              "constraints": deepcopy(trip["constraints"]), "budget": deepcopy(trip.get("budget") or {}),
-              "trace": [], "issues": [], "_local_id": trip["id"]}
-    result["example"] = trip.get("source") == "example"
-    result["draft"] = trip.get("source") == "draft"
-    result["markdown"] = agent.render_markdown(result)
+    result = store.restore_result(trip)
     s["result"] = result
     s["_last_payload"] = dict(trip["constraints"])
     s["_saved_name"] = trip.get("name", "")
@@ -7415,13 +7410,7 @@ def _open_history(row):
     if not (trip.get("itinerary") or {}).get("days"):
         st.warning("这条历史已经找不到了。")
         return
-    result = {"status": "ok", "itinerary": deepcopy(trip["itinerary"]),
-              "constraints": deepcopy(trip.get("constraints") or {}),
-              "budget": deepcopy(trip.get("budget") or {}),
-              "trace": [], "issues": [], "_local_id": trip.get("id")}
-    result["example"] = trip.get("source") == "example"
-    result["draft"] = trip.get("source") == "draft"
-    result["markdown"] = agent.render_markdown(result)
+    result = store.restore_result(trip)
     s["result"] = result
     s["_last_payload"] = dict(trip.get("params") or trip.get("constraints") or {})
     s["_saved_name"] = trip.get("name", "")
@@ -7442,14 +7431,16 @@ def _recent_trips():
     </style>""")
     st.subheader("我的行程")
     st.caption("已保存的行程放在这台电脑的用户目录，不在项目源码里；换电脑请导出副本。"
-               "撤销记录只在本次会话内，重开后从保存版本继续。")
+               "撤销只在本次会话内；把修订另存为独立版本，即可重启后再打开原方案。")
     s = st.session_state
     cur = s.get("result") or {}
     if cur.get("itinerary"):
-        cols = st.columns([3, 1, 1], vertical_alignment="bottom")
+        cols = st.columns([3, 1.1, 1.1, 1], vertical_alignment="bottom")
         name = cols[0].text_input("保存名称", value=str(s.get("_saved_name") or ""), key="save_name",
                                   placeholder="例如 春节北京 2 人")
-        if cols[1].button("保存当前行程", key="save_trip", width="stretch"):
+        existing = store.get_trip(str(cur.get("_local_id") or ""))
+        if cols[1].button("覆盖存档" if existing else "保存当前行程", key="save_trip", width="stretch",
+                          help="覆盖当前版本。要保留旧方案，请选另存修订版。" if existing else "保存为本机独立行程。"):
             ok, why = store.save_trip(cur, name)
             if ok:
                 s["_saved_name"] = name
@@ -7457,7 +7448,19 @@ def _recent_trips():
                 st.rerun()
             else:
                 st.warning(why)
-        if cols[2].button("回到行程", key="back_trip", width="stretch"):
+        if cols[2].button("另存修订版", key="save_revision", width="stretch",
+                          disabled=not bool(existing),
+                          help="不覆盖原存档，当前修订作为新的独立版本保留。"):
+            ok, why = store.save_revision(cur, name)
+            (st.success if ok else st.warning)(why)
+            if ok:
+                s["_saved_name"] = (store.get_trip(cur["_local_id"]) or {}).get("name", "")
+                s.pop("_undo", None)
+                s.pop("_execution_preview", None)
+                s.pop("_swap_preview", None)
+                s.pop("_time_preview", None)
+                st.rerun()
+        if cols[3].button("回到行程", key="back_trip", width="stretch"):
             s["page"] = ""
             st.rerun()
     else:
@@ -7500,7 +7503,7 @@ def _recent_trips():
             info.markdown(f"**{row['name']}**")
             info.caption(f"{row['city']} · {row['days']} 天 · {row['start_date']} 出发 · "
                          f"{row['people']} 人 · {money} · 锁定 {row['locked']} 处 · 预约 {row['reserved']} 处"
-                         f" · 保存于 {row['saved_at']}")
+                         f" · 保存于 {row['saved_at']}"+(" · 独立修订版" if row.get("version_of") else ""))
             a, b, c = acts.columns(3)
             if a.button("打开", key=f"sopen_{row['id']}", width="stretch"):
                 _open_saved(row)
@@ -7511,6 +7514,9 @@ def _recent_trips():
                 if ok:
                     st.rerun()
             trip = store.get_trip(row["id"]) or {}
+            parent = next((r for r in rows if r.get("id") == row.get("version_of")), None)
+            if parent:
+                info.caption("从「"+parent["name"]+"」另存 · 原档仍可单独打开")
             payload = json.dumps(store.share_payload(trip), ensure_ascii=False, indent=1)
             c.download_button("导出副本", data=payload.encode("utf-8"),
                               file_name=f"{row['name'] or '行程'}-脱敏副本.json",
@@ -10118,6 +10124,9 @@ def _reapply_budget(result):
 
 def _request_day_regen(day_no):
     """只重排某一天：把当前行程当上下文交给后台任务，直接更新结果。"""
+    if (st.session_state.get("result") or {}).get("release_checked"):
+        st.warning("正式行程请使用行中调整或经过实证的换站；整日重排暂不能保证原固定安排和必去地点。")
+        return
     payload = dict(st.session_state.get("_last_payload") or {})
     payload["edit_day"] = int(day_no)
     try:
@@ -10214,8 +10223,8 @@ def _render_day_edit(day):
                 else:
                     st.rerun()
             pins = any(it.get("locked") for it in items)
-            if more[1].button("重排这天",key=f"regen_day_{n}",width="stretch",disabled=pins,
-                              help="当天有锁定项时，请先解锁。" if pins else "只替换这一天，保留其他日期。"):
+            if more[1].button("重排这天",key=f"regen_day_{n}",width="stretch",disabled=pins or bool(result.get("release_checked")),
+                              help="正式行程暂不开放整日重排；请用行中调整或实证换站。" if result.get("release_checked") else ("当天有锁定项时，请先解锁。" if pins else "只替换这一天，保留其他日期。")):
                 _request_day_regen(n)
         # 预约时段：只有用户明确填了才当「已预约」，并顺手锁定这一站
         res_cols = st.columns([3, 1], vertical_alignment="bottom")
@@ -11166,13 +11175,18 @@ def render_preparation(result: dict[str, Any]) -> None:
                     if st.button(label, key="prep_"+ident+"_"+task["id"], help="仅记录你自行完成的事情，不会下单或修改行程。"):
                         if preparation.mark(result, task["id"], not task["done"]):
                             result["markdown"] = agent.render_markdown(result)
-                            ok, reason = store.update_preparation(ident, result["itinerary"][preparation.CHECKED_KEY])
+                            ok, reason = store.update_preparation(ident, result["itinerary"][preparation.CHECKED_KEY], current=result)
                             if not ok:
                                 st.session_state["_prep_save_warning"] = reason
+                            elif reason:
+                                st.session_state["_prep_save_info"] = reason
                             st.rerun()
     warning = st.session_state.pop("_prep_save_warning", "")
     if warning:
         st.warning(warning)
+    info = st.session_state.pop("_prep_save_info", "")
+    if info:
+        st.info(info)
     st.caption("此清单不会改变预约时段。已订的固定时段可在每日行程中另行锁定。")
     st.download_button("下载随身行前清单", data=preparation.export_text(result), mime="text/plain",
                        file_name="随风-行前清单.txt", key="prep_download", on_click="ignore")

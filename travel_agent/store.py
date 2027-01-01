@@ -60,7 +60,10 @@ def _write(name: str, data: dict) -> tuple[bool, str]:
                 backup.write_bytes(path.read_bytes())
             except OSError:
                 pass
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        encoded = json.dumps(data, ensure_ascii=False, indent=1).encode("utf-8")
+        if len(encoded) > MAX_FILE_BYTES:
+            return False, "本地存档已达到 20MB 上限；请先导出并整理旧行程，原存档没有改动。"
+        tmp.write_bytes(encoded)
         os.replace(tmp, path)
         return True, ""
     except OSError as exc:
@@ -95,6 +98,7 @@ def list_trips() -> list[dict]:
             "people": c.get("people", 0),
             "total": (trip.get("budget") or {}).get("total"),
             "saved_at": trip.get("saved_at", ""),
+            "version_of": trip.get("version_of"),
             "locked": sum(1 for d in (trip.get("itinerary") or {}).get("days") or []
                           for it in d.get("items") or [] if it.get("locked")),
             "reserved": sum(1 for d in (trip.get("itinerary") or {}).get("days") or []
@@ -108,6 +112,57 @@ def get_trip(trip_id: str) -> dict | None:
         if trip.get("id") == trip_id:
             return deepcopy(trip)
     return None
+
+
+def _result_state(result: dict) -> dict:
+    """Local provenance only; a foreign shared file cannot set this metadata."""
+    from . import journal
+    released = result.get("release_checked") is True and not journal.release_problems(result)
+    return {"status": str(result.get("status") or "needs_adjustment"),
+            "issues": deepcopy(result.get("issues") or []), "release_checked": released,
+            "guide_tips": deepcopy(result.get("guide_tips") or [])}
+
+
+def restore_result(trip: dict) -> dict:
+    """Resume a local snapshot, rechecking its stored formal status without new bookings."""
+    from . import agent, journal
+    state = trip.get("result_state") or {}
+    if not isinstance(state, dict):
+        state = {}
+    result = {"status": state.get("status") or "needs_adjustment",
+              "itinerary": deepcopy(trip.get("itinerary") or {}),
+              "constraints": deepcopy(trip.get("constraints") or {}),
+              "budget": deepcopy(trip.get("budget") or {}), "trace": [],
+              "issues": deepcopy(state.get("issues") or []), "_local_id": trip.get("id"),
+              "example": trip.get("source") == "example",
+              "draft": trip.get("source") == "draft",
+              "guide_tips": deepcopy(state.get("guide_tips") or [])}
+    if state.get("release_checked") is True and not journal.release_problems(result):
+        result["release_checked"] = True
+    elif not result["example"]:
+        result["draft"] = True
+        result["release_checked"] = False
+        notice = "这份存档没有当前有效的正式校验记录；作为草稿查看，不代表可直接执行。"
+        if notice not in result["issues"]:
+            result["issues"].append(notice)
+    result["markdown"] = agent.render_markdown(result)
+    return result
+
+
+def save_revision(result: dict, name: str = "") -> tuple[bool, str]:
+    """Explicitly save a separate local version without overwriting the existing one."""
+    parent = get_trip(str(result.get("_local_id") or ""))
+    if not parent:
+        return False, "先保存原方案，再将当前修订另存为独立版本。"
+    if all(result.get(key) == parent.get(key) for key in ("constraints", "itinerary", "budget")):
+        return False, "当前方案没有变化，无需重复保存。"
+    new = deepcopy(result)
+    new.pop("_local_id", None)
+    new["_version_of"] = parent["id"]
+    ok, why = save_trip(new, (name or parent.get("name") or "行程") + " · 修订版")
+    if ok:
+        result["_local_id"] = new["_local_id"]
+    return ok, why
 
 
 def save_trip(result: dict, name: str = "") -> tuple[bool, str]:
@@ -124,7 +179,12 @@ def save_trip(result: dict, name: str = "") -> tuple[bool, str]:
         "itinerary": deepcopy(result.get("itinerary") or {}),
         "budget": deepcopy(result.get("budget") or {}),
         "source": "example" if result.get("example") else ("draft" if result.get("draft") else "model"),
+        "result_state": _result_state(result),
     }
+    prior = next((t for t in data["trips"] if t.get("id") == trip_id), {})
+    version_of = result.get("_version_of") or prior.get("version_of")
+    if version_of:
+        record["version_of"] = version_of
     trips = [t for t in data["trips"] if t.get("id") != trip_id]
     data["trips"] = [record] + trips
     ok, why = _write("trips.json", data)
@@ -133,13 +193,19 @@ def save_trip(result: dict, name: str = "") -> tuple[bool, str]:
     return ok, why or f"已保存到 {data_dir() / 'trips.json'}"
 
 
-def update_preparation(trip_id: str, checked: dict) -> tuple[bool, str]:
+def update_preparation(trip_id: str, checked: dict, current: dict | None = None) -> tuple[bool, str]:
     """Save only the user's preparation marks for an existing saved trip.
     Unsaved/current trips still keep marks in history through push_history.
     """
     data = _trips()
     for trip in data["trips"]:
         if trip.get("id") == trip_id:
+            if current is not None:
+                def plan_only(itinerary):
+                    return {k:v for k,v in (itinerary or {}).items() if k != "_preparation_checked"}
+                if (plan_only(trip.get("itinerary")) != plan_only(current.get("itinerary"))
+                        or trip.get("constraints") != current.get("constraints")):
+                    return True, "当前修订尚未另存；完成标记保留在当前版本，不会改动原存档。"
             trip.setdefault("itinerary", {})["_preparation_checked"] = {
                 k: True for k,v in checked.items() if isinstance(k,str) and v is True
             }
@@ -163,6 +229,7 @@ def duplicate_trip(trip_id: str, name: str = "") -> tuple[bool, str]:
         if trip.get("id") == trip_id:
             copy = deepcopy(trip)
             copy["id"] = uuid.uuid4().hex
+            copy.pop("version_of", None)
             copy["name"] = (name or "").strip() or (str(trip.get("name") or "行程") + " 副本")
             copy["saved_at"] = time.strftime("%Y-%m-%d %H:%M")
             data["trips"] = [copy] + data["trips"]
@@ -202,6 +269,8 @@ def share_payload(trip: dict, *, private: bool = True) -> dict:
         "exported_at": time.strftime("%Y-%m-%d %H:%M"),
         "trip": _strip(deepcopy(trip), private=private),
     }
+    for key in ("result_state", "version_of", "release_checked"):
+        body["trip"].pop(key, None)
     if private:
         body["trip"]["name"] = str(trip.get("name") or "行程") + "（脱敏副本）"
         body["note"] = "已隐藏私人备注、精确坐标与住址；时间与地点用于核对，不含票务信息。"
@@ -246,6 +315,8 @@ def import_payload(text: str) -> tuple[bool, str, dict]:
     if not ok:
         return False, why, {}
     trip = deepcopy(trip)
+    for key in ("result_state", "version_of", "release_checked"):
+        trip.pop(key, None)
     trip["id"] = uuid.uuid4().hex
     trip["name"] = str(trip.get("name") or "导入的行程")
     trip["imported_at"] = time.strftime("%Y-%m-%d %H:%M")
@@ -346,6 +417,7 @@ def push_history(result: dict, params: dict | None = None) -> tuple[bool, str]:
         "budget": deepcopy(result.get("budget") or {}),
         "params": deepcopy(params or {}),
         "source": "example" if result.get("example") else ("draft" if result.get("draft") else "model"),
+        "result_state": _result_state(result),
     }
     rows = [row] + [r for r in history() if r.get("id") != trip_id]
     return _write("history.json", {"version": VERSION, "trips": rows[:HISTORY_LIMIT]})

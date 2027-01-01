@@ -254,6 +254,8 @@ def _solve(day, c, req, save_food):
 
 
 def proposals(result, day_no, text):
+    if result.get("release_checked"):
+        raise Conflict("正式行程请使用「行中调整」，明确实际进度后预览；不能仅凭一句话自动缩短必去景点或移动住宿。")
     day = rev.day_of(result["itinerary"], day_no)
     req = interpret(day, text, online=not result.get("example"))
     choices = []
@@ -283,6 +285,8 @@ def proposals(result, day_no, text):
 
 
 def apply(result, draft, index):
+    if result.get("release_checked"):
+        raise Conflict("正式行程请使用「行中调整」，旧的时间候选不能直接采用。")
     new = deepcopy(result)
     current = rev.day_of(new["itinerary"], draft["number"])
     if draft["trip"] != new.get("_local_id") or draft["source"] != current:
