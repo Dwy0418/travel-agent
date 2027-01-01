@@ -11,7 +11,7 @@ import unicodedata
 # meal provider. Don't reject "小吃", "快餐" or "汉堡": they can be proper meals.
 _ZH_NONMEAL = ("美食广场", "美食街", "小吃街", "茶百道", "蜜雪", "沪上阿姨",
                "茶饮", "奶茶", "冰淇淋", "甜品", "蛋糕", "面包店", "面包房",
-               "烘焙", "茶姬", "茗茶", "茶馆", "饮品", "奶品", "果茶", "酸奶",
+               "烘焙", "茶姬", "茗茶", "茶馆", "饮品", "奶品", "果茶", "酸奶", "鲜奶酪", "油糕店", "奶酪店",
                "咖啡", "茶芭蕾", "旅拍", "服务中心", "冷饮店", "糕饼店",
                "瑞幸", "星巴克", "奈雪", "喜茶", "古茗", "书亦烧仙草")
 _EN_TYPES = re.compile(r"\b(?:cafe|coffee shop|bakery|dessert shop|ice cream|bubble tea|tea shop|bar|pub|food court|pastry shop|beverage shop)\b", re.I)

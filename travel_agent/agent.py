@@ -2586,9 +2586,16 @@ class TravelAgent:
             self.state["publication_hotel_rates"]=rates
             self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，仅用有来源参考金额的地点","prepare")
             self._trace("正在并行验证餐厅参考价与各地点真实高清图","prepare")
-            photos,food_rates=publication_inventory.venue_inventory(self,c,rates)
+            photos,food_rates=publication_inventory.venue_inventory(self,c,rates)
+            self._check_cancelled()
+            photos,food_rates=publication_inventory.recover_meal_inventory(self,c,rates,photos,food_rates)
+            self._check_cancelled()
             self.state["publication_photos"]=photos;self.state["publication_food_rates"]=food_rates
             self._trace(f"真实高清图通过 {len(photos)} 处，餐厅已查价 {len(food_rates)} 家","prepare")
+        if self.publication and not c.get("edit_day"):
+            from . import publication_inventory
+            blocked=publication_inventory.meal_evidence_blocker(self,c)
+            if blocked:raise AgentError(blocked)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": self._user_prompt(c["request"], c)},

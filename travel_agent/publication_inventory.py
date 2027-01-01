@@ -152,3 +152,103 @@ def has_base_quotes(rates,hotels,c):
         required={(start+timedelta(days=i)).isoformat() for i in range(int(c["days"])-1)}
         return required<=available
     return bool(available)
+
+
+def qualified_meal_count(photos, food_rates):
+    """A venue needs both its own verified photo and a positive priced reference."""
+    return sum(1 for k,amount in food_rates.items() if photos.get(k) and isinstance(amount,(int,float)) and amount>0)
+
+
+def recover_meal_inventory(engine,c,hotel_rates,photos,food_rates):
+    """One bounded fresh-source pass for ordinary travel, near real attractions.
+
+    Existing prices/photos are reused by their normal caches. No estimated
+    restaurant quotation, generic photo or fabricated map location is admitted.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from . import destinations,tools
+    import json
+    before=qualified_meal_count(photos,food_rates)
+    need=min(4,max(1,int(c.get("days") or 1)*(2 if c.get("complete_meals") else 1)))
+    if before>=need or c.get("local_self_drive") or c.get("edit_day") or engine.state.get("meal_recovery_attempted"):
+        return photos,food_rates
+    engine.state["meal_recovery_attempted"]=True
+    targets=c.get("visit_targets") or []
+    def priority(p):
+        return not bool(p.get("requested") or any(destinations.matches(t,p) for t in targets))
+    anchors=[]
+    for p in sorted(engine._attraction_pool(),key=priority):
+        if p.get("lng") is None or p.get("lat") is None:continue
+        city=p.get("query_city") or c["city"]
+        point=(p["lng"],p["lat"])
+        if any(city==a[0] and tools.haversine_m(*point,*a[1])<900 for a in anchors):continue
+        anchors.append((city,point,p.get("name") or city))
+        if len(anchors)>=3:break
+    if not anchors and c.get("lng") is not None and c.get("lat") is not None:
+        anchors=[(c["city"],(c["lng"],c["lat"]),c["city"])]
+    report={"anchors":len(anchors),"mapped":0,"retained":0,"before":before,"after":before}
+    engine.state["meal_recovery_report"]=report
+    if not anchors:return photos,food_rates
+    engine._trace("餐厅价证或实景图不足，正在实际景点周边补查餐厅（最多三处、约1.8公里）","prepare")
+    def lookup(anchor):
+        city,point,label=anchor
+        try:
+            result=tools.search_poi(city,"美食",10,center=point,radius_m=1800)
+        except Exception:return anchor,{}
+        return anchor,result
+    seen={key(p) for _,p in engine._poi_candidates()}
+    retained=set()
+    cache=engine.state.setdefault("price_cache",{})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for (city,point,label),result in pool.map(lookup,anchors):
+            raw=result.get("pois") or [] if result.get("success") else []
+            report["mapped"]+=len(raw)
+            fresh=[]
+            for p in raw:
+                if not dining.main_meal_venue(p) or p.get("lng") is None or p.get("lat") is None:continue
+                if str(p.get("query_city") or city).removesuffix("市")!=str(city).removesuffix("市"):continue
+                # A fallback provider may ignore the radius: enforce it ourselves.
+                if tools.haversine_m(*point,p["lng"],p["lat"])>1800:continue
+                if key(p) in retained:continue
+                if key(p) in seen:
+                    # Same exact POI may now have a usable map price/photo.
+                    if key(p) in food_rates and key(p) in photos:continue
+                    if not (p.get("price_source")=="高德地点搜索" and p.get("cost") and p.get("photos")):continue
+                fresh.append(dict(p,query_city=city))
+            fresh.sort(key=lambda p:(not bool(p.get("price_source")=="高德地点搜索" and p.get("cost")),not bool(p.get("photos")),tools.haversine_m(*point,p["lng"],p["lat"])))
+            fresh=list({key(p):p for p in fresh}.values())[:5]
+            if not fresh:continue
+            report["retained"]+=len(fresh)
+            for p in fresh:
+                seen.add(key(p));retained.add(key(p))
+                for k,value in list(cache.items()):
+                    if len(k)>=5 and k[:5]==(city,"food",p["name"],p["lng"],p["lat"]) and value[0][0] is None:
+                        cache.pop(k,None)
+            # Merge exact new/updated evidence into real previous candidates; avoid
+            # duplicate names in the model prompt and stale first-cache selection.
+            for _,prior in engine._poi_candidates():
+                fresh_p=next((p for p in fresh if key(p)==key(prior)),None)
+                if fresh_p:prior.update(fresh_p)
+            lookup_key="search_poi:"+json.dumps({"city":city,"keyword":"美食","source":"nearby_meal_recovery","center":list(point)},ensure_ascii=False,sort_keys=True)
+            engine.state.setdefault("tool_results_cache",{})[lookup_key]={"success":True,"pois":fresh,"map_provider":result.get("map_provider")}
+            label_key="美食" if city==c["city"] else city+"·美食"
+            prefetch=engine.state.setdefault("prefetch",{}).setdefault("pois",{})
+            prefetch[label_key]=list({key(p):p for p in [*prefetch.get(label_key,[]),*fresh]}.values())
+            engine._remember_places({"pois":fresh})
+    if report["retained"]:
+        photos,food_rates=venue_inventory(engine,c,hotel_rates)
+    report["after"]=qualified_meal_count(photos,food_rates)
+    engine._trace(f"周边餐厅补查：{report['mapped']}家地图结果，{report['retained']}家可核对候选；价格及实景图均通过 {report['before']}→{report['after']} 家","prepare")
+    return photos,food_rates
+
+
+def meal_evidence_blocker(engine,c):
+    """No complete named meal evidence means a regular guide cannot be released."""
+    if c.get("local_self_drive") or c.get("edit_day") or not engine.state.get("meal_recovery_attempted"):
+        return ""
+    if qualified_meal_count(engine.state.get("publication_photos",{}),engine.state.get("publication_food_rates",{})):
+        return ""
+    report=engine.state.get("meal_recovery_report") or {}
+    return (f"本次已补查{report.get('anchors',0)}处景点周边餐厅，仍未找到同时具备可靠参考价与真实地点图的正餐。"
+            "这不代表当地没有餐厅；为免输出无法执行的计划，已停止重复模型重排。"
+            "请稍后重新联网，或在设置中切换另一个已配置的地图服务后重试。")
