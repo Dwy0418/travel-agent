@@ -320,3 +320,39 @@ def extract_all(text: str) -> dict:
         "per_person": budget["per_person"],
         "origin": extract_origin(raw),
     }
+
+
+def transport_intent(text, origin="", destination=""):
+    """Extract explicit inter-city mode only; local rental is a separate concern."""
+    raw=str(text or "")
+    patterns={
+        "flight":r"坐飞机|乘坐飞机|乘飞机|搭乘飞机|搭飞机|飞往|飞到|飞去|(?:去程|返程|往返|来回|含|包含)\s*(?:飞机|航班|机票)|飞机(?:往返|去|回)",
+        "high_speed":r"(?:坐|乘坐|乘|搭|去程|返程|往返|来回)\s*(?:高铁|动车)|(?:高铁|动车)(?:往返|去|到|回)",
+        "train":r"(?:坐|乘坐|乘|搭|去程|返程|往返|来回)\s*(?:普通火车|普速火车|绿皮火车|火车)|(?:普通火车|普速火车|绿皮火车|火车)(?:往返|去|到|回)",
+        "coach":r"长途客车|客运大巴|坐大巴|乘大巴",
+        "self_drive":r"全程自驾|自驾往返|开车往返|自驾从|开车从|开车出发|自驾出发|开车去",
+    }
+    hits=[]
+    for mode,pattern in patterns.items():
+        for match in re.finditer(pattern,raw):
+            # Ignore negated transport and explicitly local legs.
+            if _negated(raw,match.start()) or re.match(r"\s*(?:不坐|不要|不选|不考虑)",raw[match.end():]):continue
+            left=re.split(r"[，,。；;！!？?]",raw[:match.start()])[-1]
+            if any(x in left for x in ("当地","市内","景区内","抵达后","到了再","落地后")) and mode!="flight":continue
+            hits.append((match.start(),mode))
+    # A terse standalone mode is explicit, but a museum/airport/station name is not.
+    for part in re.split(r"[，,。；;！!？?]",raw):
+        clean=part.strip()
+        terse={"飞机":"flight","高铁":"high_speed","动车":"high_speed","火车":"train","长途大巴":"coach"}
+        if clean in terse:hits.append((raw.find(part),terse[clean]))
+        if re.fullmatch(r"(?:飞机|高铁|动车|火车)(?:(?:或|还是|与|和|/)(?:飞机|高铁|动车|火车))+(?:都行|都可以|均可)?",clean):
+            for word,mode in terse.items():
+                if word in clean:hits.append((raw.find(part),mode))
+    short_origin=str(origin or "").removesuffix("市")
+    short_dest=str(destination or "").removesuffix("市")
+    if short_origin and short_dest and short_origin!=short_dest:
+        direct=re.search(re.escape(short_origin)+r"(?:市)?\s*飞(?:往|到|去)?\s*"+re.escape(short_dest),raw)
+        if direct and not _negated(raw,direct.start()):hits.append((direct.start(),"flight"))
+    modes=list(dict.fromkeys(m for _,m in sorted(hits)))
+    return {"mode":modes[0] if len(modes)==1 else None,"modes":modes,
+            "conflict":len(modes)>1,"local_self_drive":bool(any(x in raw for x in ("当地租车","租车自驾","自驾环线","当地自驾")) or ("自驾" in raw and "环线" in raw) or re.search(r"当地租.{0,8}(?:SUV|车).{0,8}自驾",raw,re.I))}

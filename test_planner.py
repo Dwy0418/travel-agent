@@ -214,7 +214,7 @@ class Interface(TestCase):
 
     def test_plain_text_and_local_only(self):
         a = self.a
-        a.text_input(key="f_idea").set_value("从深圳出发去北京，2个人玩2天，预算4000元").run()
+        a.text_area(key="f_idea").set_value("从深圳出发去北京，2个人玩2天，预算4000元").run()
         self.assertEqual(
             [a.session_state["f_" + x] for x in ("origin", "city", "days", "people", "budget")],
             ["深圳市", "北京市", 2, 2, 4000],
@@ -244,7 +244,8 @@ class Interface(TestCase):
 
     def test_hotel_room_count_and_requirements_reach_plan(self):
         a = self.a
-        a.text_input(key="f_idea").set_value("去梅州玩两天").run()
+        a.text_area(key="f_idea").set_value("去梅州玩两天").run()
+        a.selectbox(key="f_origin").set_value(studio.LOCAL).run()
         a.number_input(key="f_people").set_value(4).run()
         self.assertEqual(a.session_state["f_rooms"], 2)
         a.number_input(key="f_rooms").set_value(3).run()
@@ -262,11 +263,11 @@ class Interface(TestCase):
 
     def test_one_sentence_picks_luxury_without_extra_form_work(self):
         a = self.a
-        a.text_input(key="f_idea").set_value("去梅州玩两天，不差钱，住最好的酒店").run()
+        a.text_area(key="f_idea").set_value("去梅州玩两天，不差钱，住最好的酒店").run()
         self.assertEqual(a.session_state["f_budget_style"], "品质奢华")
         self.assertEqual(a.session_state["f_hotel_style"], "品质酒店")
         self.assertEqual(a.session_state["f_budget"], 14000)
-        self.assertEqual(a.session_state["f_origin"], studio.LOCAL)
+        self.assertIsNone(a.session_state["f_origin"])
 
     def test_template_edit_roundtrip(self):
         a = self.a

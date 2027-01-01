@@ -316,7 +316,7 @@ class UI(TestCase):
             agent.TravelAgent, "run_two_stage"
         ) as live:
             page = AppTest.from_file(str(BASE / "app.py"), default_timeout=20).run()
-            page.text_input(key="f_idea").set_value(
+            page.text_area(key="f_idea").set_value(
                 "深圳出发去北京，2个人玩1天，总预算400元"
             ).run()
             page.selectbox(key="f_origin").set_value(studio.LOCAL).run()

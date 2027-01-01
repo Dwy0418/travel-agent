@@ -64,7 +64,8 @@ class SavedNeedsInterface(TestCase):
         a=self.a
         self.assertFalse(a.exception)
         self.assertEqual((a.session_state["f_max_walk_km"],a.session_state["f_min_rest_minutes"],a.session_state["f_max_daily_hours"]),(2.5,60,6.0))
-        a.text_input(key="f_idea").set_value("去乌鲁木齐市内玩1天，2个朋友，总预算1000元，每日活动不超过7小时").run()
+        a.text_area(key="f_idea").set_value("去乌鲁木齐市内玩1天，2个朋友，总预算1000元，每日活动不超过7小时").run()
+        a.selectbox(key="f_origin").set_value("仅规划市内").run()
         self.assertEqual(a.session_state["f_max_daily_hours"],7)
         a.number_input(key="f_min_rest_minutes").set_value(0).run()
         self.click("fill_common_needs")
@@ -84,7 +85,8 @@ class SavedNeedsInterface(TestCase):
         self.a=AppTest.from_file(str(Path(__file__).parent/"app.py"),default_timeout=18).run()
         a=self.a
         self.assertTrue(a.session_state["f_strict_accessibility"])
-        a.text_input(key="f_idea").set_value("去乌鲁木齐市内玩1天，2人，预算1500元").run()
+        a.text_area(key="f_idea").set_value("去乌鲁木齐市内玩1天，2人，预算1500元").run()
+        a.selectbox(key="f_origin").set_value("仅规划市内").run()
         with patch.object(config,"require_keys",return_value=[]),patch.object(agent.TravelAgent,"run_two_stage") as run:
             self.click("trip_go")
             self.assertFalse(run.called)

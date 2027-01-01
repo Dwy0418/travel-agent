@@ -65,7 +65,7 @@ class EvidenceInterface(TestCase):
     click=test_planner.Interface.click
     def test_production_page_shows_official_evidence_and_no_plan(self):
         a=self.a
-        a.text_input(key="f_idea").set_value("从深圳去乌鲁木齐坐飞机玩2天，2个人，必须全程无障碍").run()
+        a.text_area(key="f_idea").set_value("从深圳去乌鲁木齐坐飞机玩2天，2个人，必须全程无障碍").run()
         a.text_input(key="f_must_do").set_value("新疆维吾尔自治区博物馆").run()
         a.checkbox(key="f_strict_accessibility").check().run()
         # If natural-language mode inference isn't supported, select it explicitly.

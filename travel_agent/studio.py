@@ -131,8 +131,12 @@ def apply_idea(parse, city_to_region):
         s["f_country"], s["f_province"] = city_to_region(found["city"])
     if found.get("origin"):
         s["f_origin"] = found["origin"]
+        s["f_origin_confirmed"]=True
     if any(v in text for v in ("仅规划市内", "只玩市区", "已经在目的地", "只规划市内")):
         s["f_origin"] = LOCAL
+        s["f_origin_confirmed"]=True
+    if found.get("transport_mode") in long_haul.MODE_LABELS:
+        s["f_transport_mode"]=long_haul.MODE_LABELS[found["transport_mode"]]
     if found.get("start"):
         s["f_start"] = found["start"]
     if found.get("days"):
@@ -151,6 +155,13 @@ def apply_idea(parse, city_to_region):
         s["f_" + key] = value
         mark_preference_touched("f_" + key)
     s.pop("_form_hint", None)
+
+
+def confirm_origin_choice():
+    s=st.session_state
+    s["f_origin_confirmed"]=bool(s.get("f_origin"))
+    if s.get("f_origin")==LOCAL:s.pop("_origin_scope_conflict",None)
+    s.pop("_form_hint",None)
 
 
 def apply_scenario_suggestions():
@@ -271,13 +282,13 @@ button:disabled{opacity:.45;cursor:not-allowed}
   function push(text){
     // 1) 直接写进主页面那个「旅行想法」输入框（同源 iframe，允许访问 parent）
     try{
-      var p = window.parent, input = p.document.querySelector('input[aria-label="旅行想法"]');
+      var p = window.parent, input = p.document.querySelector('textarea[aria-label="旅行想法"],input[aria-label="旅行想法"]');
       if(input){
-        var setter = Object.getOwnPropertyDescriptor(p.HTMLInputElement.prototype,'value').set;
-        setter.call(input, text);
+        var proto=input.tagName==='TEXTAREA'?p.HTMLTextAreaElement.prototype:p.HTMLInputElement.prototype;
+        var setter = Object.getOwnPropertyDescriptor(proto,'value').set;
+        input.focus(); setter.call(input, text);
         input.dispatchEvent(new p.Event('input',{bubbles:true}));
-        input.dispatchEvent(new p.KeyboardEvent('keydown',
-          {key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true}));
+        input.dispatchEvent(new p.Event('change',{bubbles:true}));
         input.blur();
         tip.textContent = '已填入，看看对不对';
         return true;
@@ -394,7 +405,13 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
         s.setdefault("f_" + name, defaults[name])
     s.setdefault("f_start", date.today() + timedelta(days=1))
     s.setdefault("f_transport_mode", long_haul.MODE_LABELS[long_haul.DEFAULT_MODE])
-    s.setdefault("f_origin", LOCAL)
+    s.setdefault("f_origin", None)
+    s.setdefault("f_origin_confirmed",bool(s.get("f_origin") and s.get("f_origin")!=LOCAL))
+    if s.get("f_origin")==LOCAL and not s.get("f_origin_confirmed"):
+        # Old form cache could contain the old implicit local default.
+        if any(x in str(s.get("f_idea") or "") for x in ("仅规划市内","只玩市区","已经在目的地","只规划市内")):
+            s["f_origin_confirmed"]=True
+        else:s["f_origin"]=None
     s.setdefault("f_budget_custom", False)
     s.setdefault("f_rooms_custom", False)
     for key, value in profile.DEFAULTS.items():
@@ -418,7 +435,10 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
         s["f_origin"] = None
     overseas_dest = config.is_overseas(s.get("f_city") or "")
     if overseas_dest and s.get("f_origin") not in (LOCAL, None):
-        s["f_origin"] = LOCAL  # 海外目的地不走国内跨城交通，出发地只能是「仅规划市内」
+        s["_origin_scope_conflict"]="境外目前只规划当地行程，不含从"+str(s["f_origin"])+"出发的跨境交通。请选择「仅规划市内」明确确认范围。"
+        s["f_origin"]=None
+        s["f_origin_confirmed"]=False
+    elif not overseas_dest:s.pop("_origin_scope_conflict",None)
     from_text = parse(s["f_idea"], allow_lookup=False) if s["f_idea"] else {}
     local = s.get("f_origin") == LOCAL or bool(s.get("f_city") and s.get("f_city") == s.get("f_origin"))
     # AppTest、粘贴大数字、分享链接都可能绕过前端范围校验。
@@ -435,24 +455,17 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
 
     with st.container(key="trip_form"):
         with st.container(key="trip_prompt"):
-            message, button = st.columns([5, 1], vertical_alignment="center")
-            with message:
-                st.text_input(
-                    "旅行想法",
-                    key="f_idea",
-                    icon=":material/auto_awesome:",
-                    placeholder="例如：从广州出发，带爸妈去北京玩 4 天，预算 6500 元，少走路",
-                    label_visibility="collapsed",
-                    max_chars=800,
-                    on_change=apply_idea,
-                    args=(parse, city_to_region),
-                )
-            with button:
-                start = st.button("生成草稿" if config.draft_only() else "开始规划", key="trip_go", type="primary", width="stretch")
+            st.markdown('<div class="trip-compose-label">告诉随风你的旅行想法 <span>自动整理 · 随时可以手动修改</span></div>',unsafe_allow_html=True)
+            st.text_area(
+                "旅行想法",key="f_idea",
+                placeholder="例如：从广州出发，带爸妈去北京玩 4 天，预算 6500 元，少走路。",
+                label_visibility="collapsed",height=84,max_chars=800,
+                on_change=apply_idea,args=(parse,city_to_region),
+            )
         with st.container(key="trip_fields"):
             cols = st.columns([1.2, 1.15, 1.4, 0.8, 0.73, 1.1, 1.2], gap="small")
             with cols[0]:
-                st.selectbox("出发地", [LOCAL] if overseas_dest else [LOCAL] + ORIGINS, index=None, key="f_origin", placeholder="选城市")
+                st.selectbox("出发地", [LOCAL] if overseas_dest else [LOCAL] + ORIGINS, index=None, key="f_origin", placeholder="出发城市 / 当地",on_change=confirm_origin_choice)
             with cols[1]:
                 dest = st.selectbox("目的地", cities, index=None, key="f_city", placeholder="想去哪")
             with cols[2]:
@@ -470,11 +483,11 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 )
             with cols[6]:
                 if local:
-                    st.text_input("交通方式", value="仅市内", key="city_only", disabled=True)
+                    st.text_input("往返大交通", value="仅市内", key="city_only", disabled=True)
                     s["f_transport_mode"] = s["f_transport_mode"]
                 else:
                     st.selectbox(
-                        "交通方式", [long_haul.MODE_LABELS[x] for x in modes], key="f_transport_mode"
+                        "往返大交通", [long_haul.MODE_LABELS[x] for x in modes], key="f_transport_mode"
                     )
         voice_panel()
         access_context={"city":s.get("f_city"),"origin":s.get("f_origin"),"local_only":local,
@@ -552,14 +565,6 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 help="硬条件一致，取舍不同（经典稳妥 / 深度小众 / 省时省力）。"
                      "三套同时查地点与路线，模型调用是单套的 3 倍，用时约等于最慢的一套。",
             )
-        st.caption(
-            f"已按「{s['f_budget_style']} · {s['f_hotel_style']} · {s['f_food_style']} · "
-            f"{s['f_transport_priority']}」准备方案；全程 {people} 人，总预算 ¥{cap:,.0f}（人均 ¥{cap/max(1,people):,.0f}）。"
-            + (f" 单日步行估算 ≤{s['f_max_walk_km']:g} 公里。" if s["f_max_walk_km"] else "")
-            + (f" 中午至少休息 {s['f_min_rest_minutes']} 分钟。" if s["f_min_rest_minutes"] else "")
-            + (f" 单日活动 ≤{s['f_max_daily_hours']:g} 小时。" if s["f_max_daily_hours"] else "")
-            + (" 全程无台阶／无障碍硬需求已启用，证据不足不会出稿。" if s["f_strict_accessibility"] else "")
-        )
         if overseas_dest:
             st.caption(
                 "海外目的地：地点与路线来自 OpenStreetMap / Geoapify，公交地铁班次来自 Transitous"
@@ -590,13 +595,46 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                     st.caption("例：17:00 返程、提前 60 分钟到站、接驳 40 分钟 → 最晚 15:20 离开上一站")
         if dest:
             s["f_country"], s["f_province"] = city_to_region(dest)
+        # One action after the traveler can review what natural language and
+        # preferences really filled. No unconfirmed departure is silently local.
+        origin=s.get("f_origin") if s.get("f_origin_confirmed") else None
+        missing_fields=[x for x in ("出发地" if not origin else "", "目的地" if not dest else "") if x]
+        trip_line=(("当地市内（不含往返）" if local and origin else str(origin))+" → "+str(dest)) if origin and dest else "尚需确认"+"、".join(missing_fields)
+        budget_origin="你的总预算" if s.get("f_budget_custom") else "参考总预算"
+        logistics=f"{d:%Y-%m-%d} · {length}天 / {people}人 · {budget_origin} ¥{cap:,.0f}"
+        preferences=" · ".join([s["f_budget_style"],*([s["f_hotel_style"]+"住宿"] if length>1 else []),s["f_food_style"]+"餐饮",s["f_transport_priority"],s["f_pace"]])
+        limits=[]
+        if from_text.get("local_self_drive"):limits.append("当地租车／自驾")
+        if s.get("f_max_walk_km"):limits.append(f"步行≤{s['f_max_walk_km']:g}km/日")
+        if s.get("f_min_rest_minutes"):limits.append(f"午休≥{s['f_min_rest_minutes']}分钟")
+        if s.get("f_max_daily_hours"):limits.append(f"活动≤{s['f_max_daily_hours']:g}小时/日")
+        if s.get("f_strict_accessibility"):limits.append("无障碍硬需求")
+        explicit_mode=from_text.get("transport_mode")
+        selected_mode=next((k for k,v in long_haul.MODE_LABELS.items() if v==s.get("f_transport_mode")),"")
+        transport_conflict=""
+        if from_text.get("transport_conflict") and not local:
+            transport_conflict="旅行想法涉及不同的跨城方式，目前只支持同一往返交通方式；请把去返方式统一后再规划。"
+        elif explicit_mode and not local and explicit_mode!=selected_mode:
+            transport_conflict="想法写的是"+long_haul.MODE_LABELS[explicit_mode]+"，下拉选择为"+str(s.get("f_transport_mode"))+"；请统一出行方式后再开始。"
+        elif explicit_mode and local and origin:
+            st.caption("想法含跨城交通，但你已选择仅规划当地段；本次不会计入往返。")
+        if transport_conflict:st.markdown('<div class="trip_hint">'+escape(transport_conflict)+"</div>",unsafe_allow_html=True)
+        if s.get("_origin_scope_conflict"):st.markdown('<div class="trip_hint">'+escape(s["_origin_scope_conflict"])+"</div>",unsafe_allow_html=True)
+        with st.container(key="trip_review"):
+            left,right=st.columns([4,1.2],vertical_alignment="center")
+            with left:
+                st.markdown(f'<div class="trip-review-kicker">确认本次旅行</div><div class="trip-review-title">{escape(trip_line)}</div><div class="trip-review-detail">{escape(logistics)}</div><div class="trip-review-preferences">{escape(preferences+(" · "+" · ".join(limits) if limits else ""))}</div>',unsafe_allow_html=True)
+            with right:
+                start=st.button("生成草稿" if config.draft_only() else "开始规划",key="trip_go",type="primary",width="stretch")
         if start:
             s.pop("_form_hint", None)
-            absent = [
-                x for x in ("目的地" if not dest else "", "出发地" if not s.get("f_origin") else "") if x
+                    absent = [
+                x for x in ("目的地" if not dest else "", "出发地" if not origin else "") if x
             ]
             if absent:
                 s["_form_hint"] = "还差" + "和".join(absent) + "。已在当地？出发地可选「仅规划市内」。"
+            elif transport_conflict:
+                s["_form_hint"]=transport_conflict
             elif s.get("_adjusted_input"):
                 s.pop("_adjusted_input", None)
                 s["_form_hint"] = "部分输入超出允许范围，请确认自动调整后的值，再点击开始规划。"
@@ -614,19 +652,6 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             )
         if config.draft_only():
             st.caption("已选择智谱 · 未连接地图服务，仅生成市内参考草稿，费用不含住宿和交通。")
-        if dest:
-            end = s["f_end"]
-            companions = [
-                x
-                for x in ("带老人", "带小孩", "少走路", "避开爬山", "室内为主")
-                if x in str(from_text) or x in s["f_idea"]
-            ]
-            parts = [
-                f"{end:%m 月 %d 日}结束",
-                f"人均预算 ¥{cap/people:,.0f}",
-                "不含往返大交通" if local else "交通费用为估算",
-            ] + companions
-            st.caption("　·　".join(parts))
     # Widget keys disappear on pages that don't render them. Retain the draft separately.
     # 场景及无障碍开关不写入自动历史；仅用户主动保存常用限制时才持久化。
     s["_form_draft"] = {k: s[k] for k in list(s) if k.startswith("f_")}

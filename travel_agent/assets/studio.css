@@ -14,7 +14,7 @@
 .st-key-trip_nav button[kind="primary"] p,.st-key-trip_nav button:hover p,.st-key-trip_pickhead button:hover p{color:var(--green)!important;font-weight:650}
 .st-key-trip_nav button[kind="primary"]::after{position:absolute;content:"";height:3px;bottom:0;width:25px;border-radius:3px;background:var(--sun)}
 .st-key-trip_nav button{position:relative}
-.lake{position:relative;isolation:isolate;overflow:hidden;border-radius:28px;background-color:#d8e9df;background-size:cover;background-position:center;height:clamp(320px,32vw,410px);width:100%;box-shadow:0 18px 48px #23463816}
+.lake{position:relative;isolation:isolate;overflow:hidden;border-radius:28px;background-color:#d8e9df;background-size:cover;background-position:center;height:clamp(300px,27vw,360px);width:100%;box-shadow:0 18px 48px #23463816}
 .lake-shade{position:absolute;inset:0;background:linear-gradient(90deg,rgba(247,247,237,.96) 0%,rgba(247,247,237,.88) 27%,rgba(247,247,237,.52) 49%,rgba(247,247,237,0) 75%),linear-gradient(0deg,rgba(20,51,43,.08),transparent 36%);pointer-events:none}
 .lake-text{position:absolute;top:17%;left:6.2%;right:32px;color:var(--ink);max-width:590px}
 .hero-kicker{display:flex;align-items:center;gap:9px;margin:0 0 13px;color:#537569;font-size:10px;font-weight:750;letter-spacing:2px}
@@ -135,3 +135,28 @@
 .st-key-trip_example{padding:16px}
 }
 
+
+/* Natural-language composer + confirmed review: single CTA after visible conditions. */
+.trip-compose-label{font-size:15px;font-weight:680;color:#234c40;line-height:1.4;margin:0 0 3px}
+.trip-compose-label span{font-size:12px;font-weight:450;color:#648073;margin-left:12px}
+.st-key-trip_prompt textarea{font-size:16px!important;line-height:1.55!important;padding:10px 12px!important;resize:vertical!important;background:#f3f6f3!important;color:var(--ink)!important;border-radius:11px!important}
+.st-key-trip_prompt textarea::placeholder{color:#74877c!important;opacity:1}
+.st-key-trip_review{background:#f4f7f1;border:1px solid #dce7df;border-radius:13px;padding:11px 14px;margin-top:1px!important}
+.st-key-trip_review [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:minmax(0,1fr) 165px;gap:14px!important;align-items:center!important}
+.st-key-trip_review [data-testid="stColumn"]{min-width:0!important;width:100%!important}
+.trip-review-kicker{font-size:10px;letter-spacing:.09em;font-weight:700;color:#587268}
+.trip-review-title{font-size:16px;font-weight:700;color:#173f34;line-height:1.55;overflow-wrap:anywhere}
+.trip-review-detail,.trip-review-preferences{font-size:12.5px;color:#366458;line-height:1.6;overflow-wrap:anywhere}
+.st-key-trip_review button[kind="primary"]{background:#1b7059!important;color:#fff!important;border:0!important;border-radius:11px!important;min-height:44px;box-shadow:0 4px 12px #176b5622}
+.st-key-trip_review button p{font-size:15px;font-weight:700}
+@media(max-width:620px){
+  .lake{height:218px}
+  .trip-compose-label span{display:block;margin:3px 0 0}
+  .st-key-trip_prompt textarea{font-size:15px!important;min-height:108px}
+  .st-key-trip_review [data-testid="stHorizontalBlock"]{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:12px!important;height:auto!important}
+  .st-key-trip_review [data-testid="stColumn"]{height:auto!important;flex:0 0 auto!important;align-self:stretch!important}
+  .trip-review-preferences{padding-bottom:5px}
+  .st-key-trip_review{padding:10px 12px}
+  .trip-review-title{font-size:15px}
+  .trip-review-detail,.trip-review-preferences{font-size:12px}
+}

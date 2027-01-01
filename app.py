@@ -1643,7 +1643,9 @@ def _mark_visit() -> None:
 def consume_voice_cookie() -> None:
     """浏览器实时识别兜底：组件把结果写进 ta_voice，这里在下一次 rerun 领走填进输入框。"""
     try:
-        raw = str(st.context.cookies.get("ta_voice") or "")
+        raw = st.context.cookies.get("ta_voice")
+        if not isinstance(raw, str):
+            return
     except Exception:  # noqa: BLE001
         return
     if not raw:
@@ -5250,6 +5252,7 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
     origin = _clean_origin(payload.get("origin"))
     if origin:
         st.session_state["f_origin"] = origin
+        st.session_state["f_origin_confirmed"]=True
         st.session_state["f_origin_province"] = _origin_province_of(origin)
 
     st.session_state["f_days"] = int(payload.get("days") or CONSTRAINT_DEFAULTS["days"])
@@ -5300,6 +5303,7 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
         st.session_state["f_transport_mode"] = long_haul.MODE_LABELS[_transport_mode_code(payload["transport_mode"])]
     if payload.get("local_only"):
         st.session_state["f_origin"] = studio.LOCAL
+        st.session_state["f_origin_confirmed"]=True
     known_return=validator.parse_hm(str(payload.get("return_time") or "")[:5])
     st.session_state["f_has_return"]=known_return is not None and known_return<1440
     st.session_state["f_return_time"]=clock(known_return//60,known_return%60) if known_return is not None and known_return<1440 else clock(17,0)
@@ -8698,7 +8702,7 @@ def _parse_dates(text: str, today: date) -> tuple[date | None, date | None]:
     return parsed[0], parsed[1] if len(parsed) > 1 else None
 
 
-_ORIGIN_TAIL = re.compile(r"(?:从|^)([\u4e00-\u9fa5]{2,8}?)(?:市|市里)?\s*(?:出发|动身|启程|飞往|前往|到|去)")
+_ORIGIN_TAIL = re.compile(r"(?:从|^)([\u4e00-\u9fa5]{2,8}?)(?:市|市里)?\s*(?:出发|动身|启程|飞往|飞到|飞去|飞|前往|到|去)")
 
 
 def _parse_origin(text: str) -> tuple[str | None, str]:
@@ -8746,6 +8750,10 @@ def parse_plan_text(text: str, *, allow_lookup: bool = True) -> dict[str, Any]:
             if prov:
                 found["country"], found["province"] = prov
 
+    intent=natural.transport_intent(raw,found.get("origin"),found.get("city"))
+    if intent["mode"]:found["transport_mode"]=intent["mode"]
+    if intent["conflict"]:found["transport_conflict"]=intent["modes"]
+    if intent["local_self_drive"]:found["local_self_drive"]=True
     nat = natural.extract_all(raw)
     if nat["days"]:
         found["days"] = nat["days"]
@@ -8805,6 +8813,7 @@ def _apply_idea_autofill() -> list[str]:
     origin = str(found.get("origin") or "").strip()
     if origin:
         st.session_state["f_origin"] = origin
+        st.session_state["f_origin_confirmed"]=True
         st.session_state["f_origin_province"] = _origin_province_of(origin)
 
     before_people = int(st.session_state.get("f_people") or CONSTRAINT_DEFAULTS["people"])
@@ -8980,8 +8989,8 @@ def _payload_from_state() -> dict[str, Any]:
             if snap.get("has_return") and hasattr(snap.get("return_time"), "strftime")
             else ""
         ),
-        "station_buffer": int(snap.get("station_buffer") or 60),
-        "transfer_minutes": int(snap.get("transfer_minutes") or 40) if snap.get("has_return") else None,
+        "station_buffer": int(snap["station_buffer"]) if snap.get("station_buffer") is not None else 60,
+        "transfer_minutes": (int(snap["transfer_minutes"]) if snap.get("transfer_minutes") is not None else 40) if snap.get("has_return") else None,
     }
 
 
@@ -9515,8 +9524,10 @@ def _finish_plan_job(job: _PlanJob) -> None:
         # 普通错误文案，而不是 isinstance 直接 AttributeError 整页崩红。
         if isinstance(job.error, getattr(agent, "AgentCancelled", ())):
             return
-        if isinstance(job.error, agent.AgentError):
-            st.session_state["_plan_error"] = str(job.error) if isinstance(job.error,journal.ReleaseError) else f"这次没能规划成功：{zh_labels.friendly_error(job.error)}"
+        if isinstance(job.error,journal.ReleaseError):
+            st.session_state["_plan_error"]=str(job.error)
+        elif isinstance(job.error, agent.AgentError):
+            st.session_state["_plan_error"]=f"这次没能规划成功：{zh_labels.friendly_error(job.error)}"
         else:
             st.session_state["_plan_error"] = "出了点小状况，请稍后再试一次。"
         return
@@ -11543,7 +11554,12 @@ def main() -> None:
 
     plan_error = st.session_state.pop("_plan_error", None)
     if plan_error:
-        st.error(plan_error)
+        if not st.session_state.get("result") and (st.session_state.get("page") or "home")=="home":
+            action=("已保留原条件。可增加天数、减少非必去地点或明确调整时长后再试。" if any(w in plan_error for w in ("时长","午休","接驳")) else
+                    "已保留原条件。可调整预算或选择更符合预算的偏好后再试。" if "预算" in plan_error else
+                    "已保留原条件。可检查网络或切换已配置的地图服务后重试，不会降低你的硬性限制。")
+            st.session_state["_form_hint"]=plan_error+" "+action
+        else:st.error(plan_error)
 
     choices = st.session_state.get("_plan_choices") or []
     if choices:

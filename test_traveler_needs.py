@@ -95,7 +95,8 @@ class NeedsInterface(unittest.TestCase):
     def test_scenario_user_controls_and_payload(self):
         from travel_agent import config
         a = self.a
-        a.text_input(key="f_idea").set_value("去梅州玩2天，2个人，预算4000元").run()
+        a.text_area(key="f_idea").set_value("去梅州玩2天，2个人，预算4000元").run()
+        a.selectbox(key="f_origin").set_value("仅规划市内").run()
         a.selectbox(key="f_hotel_style").set_value("特色民宿").run()
         a.multiselect(key="f_scenarios").select("少走路 / 无障碍关注").run()
         self.click("apply_scenarios")
@@ -119,7 +120,8 @@ class NeedsInterface(unittest.TestCase):
     def test_strict_accessibility_blocks_frontend_submission(self):
         from travel_agent import config
         a=self.a
-        a.text_input(key="f_idea").set_value("去梅州玩2天").run()
+        a.text_area(key="f_idea").set_value("去梅州玩2天").run()
+        a.selectbox(key="f_origin").set_value("仅规划市内").run()
         a.checkbox(key="f_strict_accessibility").check().run()
         with patch.object(config,"require_keys",return_value=[]),patch.object(agent.TravelAgent,"run_two_stage") as run:
             self.click("trip_go")
