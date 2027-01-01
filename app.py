@@ -7293,7 +7293,7 @@ def _reset_trip_controls(*, new_trip=True):
                       or key.startswith(("execution_first_","execution_ready_","item_","mins_")))
         if sensitive or (new_trip and trip_control):
             s.pop(key,None)
-    for key in ("_execution_preview","_time_preview","_swap_preview"):
+    for key in ("_execution_preview","_time_preview","_swap_preview","_skip_preview"):
         s.pop(key,None)
     if new_trip:
         s.pop("_undo",None)
@@ -10277,6 +10277,10 @@ def _render_day_edit(day):
                     str(items[i].get("start",""))+"　"+str(items[i]["name"]),key=f"item_{n}")
         from travel_agent import opening_refresh_ui
         opening_refresh_ui.render(result,n,idx)
+        from travel_agent import verified_skip_ui
+        verified_skip_ui.render(result,n,idx,_commit_revision)
+        from travel_agent import verified_skip_ui
+        verified_skip_ui.render(result,n,idx,_commit_revision)
         mins = st.selectbox("推迟多久",[15,30,45,60,90,120],index=1,format_func=lambda x:f"{x} 分钟", key=f"mins_{n}")
         row = st.columns(2)
         from travel_agent import visit_progress

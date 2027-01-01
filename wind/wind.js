@@ -390,7 +390,7 @@ function trip(){
  const navbox=x?`<div><div class="kicker inline">${icon('fly',19)} ${doneAll?'今日活动已完成':x.done?'已去过':active===firstStop()?'下一站':'选中站点'} &nbsp; / &nbsp; ${safe(x.start)}</div>
  <h2 class="next-headline">${safe(x.name)}</h2>${rt.minutes?'<span class="duration">'+safe(rt.minutes)+'<span>分钟</span></span> ':''}
  <div class="guide">${safe(guide)}</div></div>
- ${sample&&x.art===1?'<div class="mapart"><small>路线示意</small></div>':'<div class="onroute"><small>'+safe(x.type==='rest'&&!physical?'独立休息':x.long_haul?'跨城交通':rt.from||'目的地')+'</small><b>'+safe(x.type==='rest'&&!physical?x.start+' – '+x.end:x.address||(x.long_haul?'班次与参考价格见详情':plan.city+' · '+x.name))+'</b><small>'+safe(x.type==='rest'&&!physical?'无需新增接驳':rt.summary||rt.provider||(sample?'样册示意':x.long_haul?'按参考班次安排':'按当前位置前往'))+'</small></div>'}
+ ${sample&&x.art===1?'<div class="mapart"><small>路线示意</small></div>':'<div class="onroute"><small>'+safe(x.type==='rest'&&!physical?'独立休息':x.long_haul?'跨城交通':rt.from||'目的地')+'</small><b>'+safe(x.type==='rest'&&!physical?x.start+' – '+x.end:x.address||(x.long_haul?'班次与参考价格见详情':plan.city+' · '+x.name))+'</b><small>'+safe(x.type==='rest'&&!physical?'无需新增接驳':rt.summary||({amap:'高德地图参考',tencent:'腾讯地图参考',geoapify:'Geoapify 地图参考',osm:'OSM 地图参考'})[rt.provider]||rt.provider||(sample?'样册示意':x.long_haul?'按参考班次安排':'按当前位置前往'))+'</small></div>'}
  <div class="nextactions">${x.long_haul?b('stop:'+active,'查看班次参考','cta wide'):physical?b('map','打开地图 '+icon('arrow'),'cta wide'):b('stop:'+active,'查看安排','cta wide')}${doneAll?'':b('adjust','晚点了','mobile plain')}</div>`:'<p>当天暂无站点，试试其他日期。</p>';
  view('trip',`<section class="journey screen c${k}">${sample?poster(k,plan.city,c.title):formalPoster()}
  <section class="agenda"><div class="bar between">${b(choices.length>1?'compare':'mine',icon('back')+(choices.length>1?'方案对比':'我的行程'),'inline')}<div class="row">${ib('save','save','存到我的行程')}${ib('export','print','导出与分享')}</div></div>
@@ -438,7 +438,7 @@ function stop(i){
  ${[x.address,officialAddressText(x),x.open_time,routeText(x),x.note,x.price_source].filter(Boolean).map(t=>'<p class="rule">'+safe(t)+'</p>').join('')}
  <div class="actions">${!plan.demo&&plan.release_checked&&!plan.localEdited&&x.type==='attraction'?b('openingRefresh','刷新公开营业时段','plain'):''}${external(x.schedule_url,'班次参考')} ${external(x.booking_url,'办理入口')} ${external(x.opening_url,'开放信息')} ${external(x.venue_url||x.website,'店家或景点网站')} ${external(x.menu_url||x.menu,'菜单')} ${external(x.price_url,'价格来源')}</div>
  <div class="actions rule">${b('done',icon('check')+(x.done?'撤销完成':'标记完成'),'inline')}${x.type==='transport'||x.long_haul||x.gateway_action?'<small>固定交通安排</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
- <div class="actions" style="margin-top:20px">${isFixed(x)?'':b('swap','换一站','plain')}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
+ <div class="actions" style="margin-top:20px">${isFixed(x)?'':b('swap','换一站','plain')}${!plan.demo&&plan.release_checked&&x.type==='attraction'&&!isFixed(x)&&!x.done&&x.cost_basis==='free'&&!x.needs_booking?b('skip','取消这站','plain'):''}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
 }
 async function openingRefresh(){
  const p=plan,stop=selected(),di=day,reference=p.source_ref;
@@ -613,7 +613,7 @@ function adoptFormal(revised,kind,oldDay,oldActive){
  revised.prepChecked=Object.fromEntries(tasks.filter(t=>t.done).map(t=>[t.id,true]));
  if(!revised.preparation?.initialized)revised._legacyPrepPending=Array.from(new Set([...(prior._legacyPrepPending||[]),...Object.keys(prior.prepChecked||{})])).filter(id=>valid.has(id)&&!revised.prepChecked[id]);
 
- if(!saved.some(p=>p.id===prior.id))save(false);past=prior;plan=revised;day=oldDay;active=oldActive;const savedOK=save(false);trip();say(savedOK?'已采用修订，原手册仍在旅行书架，可撤销。':'新版本已通过并保存至本机历史，但浏览器空间不足，未保存浏览器副本。');
+ if(!saved.some(p=>p.id===prior.id))save(false);past=prior;plan=revised;day=oldDay;active=oldActive;const savedOK=save(false);trip();say(savedOK?'已采用修订，原版本保留在本机历史，可撤销。':'新版本已通过并保存至本机历史，但浏览器空间不足，未保存浏览器副本。');
 }
 function verifiedSwap(){
  const x=selected(),ref=plan.source_ref,oldId=plan.id,oldDay=day,oldActive=active;
@@ -644,7 +644,28 @@ function canSkip(){
  const x=selected(),z=items()[active+1];
  return x&&x.type==='attraction'&&!isFixed(x)&&!x.done&&z&&!z.done;
 }
+function verifiedSkip(){
+ const x=selected(),ref=plan.source_ref,oldId=plan.id,oldDay=day,oldActive=active;
+ if(!live||!ref||plan.localEdited||!plan.release_checked||x?.type!=='attraction'||x.done||isFixed(x)){
+  modal('需正式未完成的可选景点','<p>仅可明确取消免费、非必去且无需预约的同城未游览景点。原件和其他安排不受影响。</p>'+b('close','保留原计划','cta wide'));return
+ }
+ modal('取消「'+x.name+'」',`<p>先核对能否从上一处实际地点直接到下一站；保留午休、其他时刻、必去、住宿、返程与预算上限，不假设退款。</p>
+ <form id="verifiedSkip" class="execution-form"><label class="field">新直达交通方式<select name="choice"><option value="same">沿用下一站的原交通方式</option><option value="walking">明确选择步行（仍须通过步行上限）</option></select></label>
+ <label class="check"><input name="confirm" type="checkbox" required>我确认该景点未游览、无需退票，其他前序安排按原计划完成或保留，并能从原上一站出发。</label>
+ <label class="check"><input name="budget" type="checkbox">总参考费用不增加（额外车费时拒绝）</label>
+ <button class="cta wide">预览取消与新实测接驳</button></form><div id="verifiedSkipResult" aria-live="polite"></div>`);
+ const f=$('#verifiedSkip'),out=$('#verifiedSkipResult');let token=null;
+ f.onsubmit=async e=>{e.preventDefault();if(!f.confirm.checked)return;const bt=f.querySelector('button');bt.disabled=true;out.innerHTML='<p class="small">正在测量上一站到下一站的实际路线…</p>';
+  const marks=items().map(it=>({index:it.source_index,done:it.done===true,locked:it.locked===true,reserved:it.reserved===true})).filter(it=>it.done||it.locked||it.reserved);
+  try{const r=await api('skip_preview',{reference:ref,request:{day:oldDay+1,index:x.source_index,choice:f.choice.value,budget_locked:f.budget.checked,prefix_confirmed:true,confirm_progress:true,marks}});if(!f.isConnected||plan.id!==oldId)return;
+   token=r.token;const q=r.summary;
+   out.innerHTML='<div class="skip-result"><h3>可行 · 取消 '+safe(q.name)+'</h3><p>原游览 '+safe(q.old_slot)+'（'+safe(q.removed_minutes)+' 分钟）；其他安排时刻不动。</p><p>'+safe(q.from)+' → '+safe(q.to)+'</p><b>'+safe(q.route.mode==='walking'?'步行':q.route.mode==='driving'?'驾车':'公交')+' '+safe(q.route.minutes)+' 分钟 · '+safe((q.route.distance_m/1000).toFixed(2))+' 公里（'+safe(({amap:'高德',tencent:'腾讯',osm:'OSM',geoapify:'Geoapify'})[q.route.provider]||q.route.provider)+' 实测参考）</b><p>保留前序安排至 '+safe(q.earliest_depart)+'，最迟建议 '+safe(q.latest_depart)+' 出发，下一站仍是 '+safe(q.next_start)+'；腾出的空档自行安排，不增加新地点。</p><p>全程参考 '+money(q.total)+' · 变化 '+(q.delta>=0?'+':'')+money(q.delta)+'（原交通预算不扣减；非付款或退款）</p><button class="cta wide" id="adoptSkip">确认取消并保留原件</button></div>';
+   $('#adoptSkip').onclick=async()=>{if(!token||plan.id!==oldId||day!==oldDay||active!==oldActive)return;const yes=$('#adoptSkip');yes.disabled=true;try{const res=await api('skip_apply',{reference:ref,token,confirm_progress:true});if(f.isConnected&&plan.id===oldId)adoptFormal(res.plan,'可选景点取消',oldDay,oldActive)}catch(err){out.innerHTML='<p class="hint">'+safe(err.message)+'</p>'}finally{yes.disabled=false}};out.scrollIntoView({block:'start',behavior:'smooth'});
+  }catch(err){if(f.isConnected)out.innerHTML='<p class="hint">'+safe(err.message)+'</p><p class="small">原计划未修改。</p>'}finally{bt.disabled=false}
+ };
+}
 function skipPreview(){
+ if(!plan.demo){verifiedSkip();return}
  if(!canSkip())return;
  const x=selected(),z=items()[active+1],minutes=tm(z.start)-tm(x.start)-delay;
  const gap=minutes>0?'从预计晚到的时间算起，距下一站还有 '+minutes+' 分钟。':'下一站的时间可能已到，请先核实预约。';
@@ -657,6 +678,7 @@ function forgetRoute(x){
  if(x.art===1)x.art=null;
 }
 function skipConfirmed(){
+ if(!plan.demo){say("正式行程必须通过实测取消预览后采用。");return}
  if(!canSkip())return;
  snapshot();
  const [removed]=items().splice(active,1);

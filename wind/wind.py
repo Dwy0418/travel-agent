@@ -258,6 +258,12 @@ def handle(op,p):
             if op=='ledger_add':return expenses.add(result,record_id=p.get('record_id'),label=p.get('label'),amount=p.get('amount'),day=p.get('date'),category=p.get('category'))
             return expenses.delete(result,p.get('record_id'),confirm=p.get('confirm') is True)
         except (expenses.ExpenseError,revisions.Conflict) as exc:return {'error':str(exc)}
+    if op in ('skip_preview','skip_apply'):
+        try:
+            if op=='skip_preview':return wind_execution.skip_preview(p.get('reference'),p.get('request') or {})
+            result,ref=wind_execution.skip_apply(p.get('reference'),p.get('token'),confirm_progress=p.get('confirm_progress') is True)
+            return {'plan':present(result,ref)}
+        except revisions.Conflict as exc:return {'error':str(exc)}
     if op in ('swap_preview','swap_apply'):
         try:
             if op=='swap_preview':return wind_execution.swap_preview(p.get('reference'),p.get('request') or {})

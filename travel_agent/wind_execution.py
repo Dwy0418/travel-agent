@@ -300,3 +300,37 @@ def swap_apply(reference,token,index,*,confirm_progress=False):
     try:visit_progress.transfer(original,result)
     except visit_progress.VisitError as exc:result['_visit_warning']=str(exc)
     return result,new_reference
+
+
+
+_skip_pending={}
+
+
+def skip_preview(reference,request):
+    from . import verified_skip
+    if request.get("confirm_progress") is not True:raise revisions.Conflict("请确认所选可选景点未游览、无需退票且可从原上一站出发。")
+    original,day_no,index=_prepared(reference,request)
+    proposal=verified_skip.preview(original,day_no,index,choice=request.get("choice") or "same",budget_locked=request.get("budget_locked") is True,confirm_progress=True)
+    token=secrets.token_urlsafe(24);now=time.monotonic()
+    with _guard:
+        for key,(deadline,*_) in list(_skip_pending.items()):
+            if deadline<now:_skip_pending.pop(key,None)
+        while len(_skip_pending)>=40:_skip_pending.pop(next(iter(_skip_pending)))
+        _skip_pending[token]=(now+600,deepcopy(reference),deepcopy(request),proposal)
+    return {"token":token,"summary":deepcopy(proposal["summary"])}
+
+
+def skip_apply(reference,token,*,confirm_progress=False):
+    from . import verified_skip
+    if confirm_progress is not True:raise revisions.Conflict("请再次确认尚未游览且无需退票。")
+    with _guard:record=_skip_pending.pop(str(token),None)
+    if not record or record[0]<time.monotonic() or record[1]!=reference:raise revisions.Conflict("取消景点预览已失效或原件版本变化，请重新预览。")
+    _,_,request,proposal=record
+    original,_,_=_prepared(reference,request);result=verified_skip.apply(original,proposal,confirm_progress=True)
+    if journal.release_problems(result):raise revisions.Conflict("取消景点未通过正式校验，保留原计划。")
+    new_reference=archive(result,parent=reference);result["_local_id"]=new_reference["id"]
+    try:preparation_progress.transfer(original,result)
+    except preparation_progress.ProgressError as exc:result["_prep_warning"]=str(exc)
+    try:visit_progress.transfer(original,result)
+    except visit_progress.VisitError as exc:result["_visit_warning"]=str(exc)
+    return result,new_reference
