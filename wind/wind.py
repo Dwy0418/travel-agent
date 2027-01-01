@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -101,16 +101,17 @@ def prepare_current_plan(p):
     return preparation.build(result)
 
 
-def present(r):
+def present(r, reference=None):
     c=r.get('constraints') or {}
     it=r.get('itinerary') or {}
     days=[]
     for day in it.get('days',[]):
         rows=[]
-        for row in day.get('items') or []:
+        for index,row in enumerate(day.get('items') or []):
             if not row.get('name'): continue
-            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental')
-            x['route']=take(row.get('route') or {},'from mode minutes distance_m provider summary')
+            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source')
+            x['source_index']=index
+            x['route']=take(row.get('route') or {},'from mode minutes distance_m provider summary depart_at cross_city_access from_previous_night')
             x['journal_photo']=str(row.get('journal_photo') or '')
             x['photo_checked']=bool(row.get('photo_checked'))
             x['photos'] = [url for url in row.get('photos') or [] if isinstance(url, str) and url.startswith('https://')][:4]
@@ -119,7 +120,7 @@ def present(r):
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
-                status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),
+                status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),source_ref=reference,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
                 preparation=preparation.build(r),
                 tips=preparation.guide_tips(r)[:15],
@@ -173,6 +174,13 @@ cancelled_clients={}
 last_seen={}
 lock=threading.RLock()
 def handle(op,p):
+    if op in ('execution_preview','execution_apply','execution_save'):
+        try:
+            if op=='execution_preview':return wind_execution.preview(p.get('reference'),p.get('request') or {})
+            if op=='execution_save':return wind_execution.keep(p.get('reference'))
+            result,ref=wind_execution.apply(p.get('reference'),p.get('token'))
+            return {'plan':present(result,ref)}
+        except revisions.Conflict as exc:return {'error':str(exc)}
     if op=='prepare':
         return prepare_current_plan(p)
     if op=='parse':
@@ -244,7 +252,14 @@ def handle(op,p):
             stage=max(job.done.copy(),default=0)
             return dict(progress=job.live or base.PLAN_STAGES[stage][0],count=job.variant_done,
                         outline=[x.get('name') for d in ((job.outline or {}).get('itinerary') or {}).get('days', []) for x in d.get('items', []) if x.get('name')][:8])
-        plans=[present(x) for x in job.results or [job.result] if x and x.get('release_checked') and not journal.release_problems(x)]
+        plans=[]
+        for x in job.results or [job.result]:
+            if not x or not x.get('release_checked') or journal.release_problems(x):continue
+            with lock:
+                if not x.get('_wind_ref'):
+                    try:x['_wind_ref']=wind_execution.archive(x)
+                    except wind_execution.SourceUnavailable:pass
+            plans.append(present(x,x.get('_wind_ref')))
         if not plans:
             if isinstance(job.error,journal.ReleaseError):return {'error':str(job.error)}
             if isinstance(job.error,agent.AgentError):return {'error':'这次没能规划成功：'+zh_labels.friendly_error(job.error)}
@@ -288,14 +303,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_pdf(self):
         qs=parse_qs(urlparse(self.path).query)
-        key=(qs.get('job') or [''])[0]
-        try: vi=int((qs.get('variant') or ['0'])[0] or 0)
-        except ValueError: vi=0
-        with lock:
-            entry=jobs.get(key)
-        if not entry: return self.send_error(404, '规划已不在本机内存，请用打印另存为 PDF。')
-        jr=entry[0]
-        res=(jr.results[vi] if jr.results and 0<=vi<len(jr.results) else jr.result)
+        reference=(qs.get('reference') or [''])[0]
+        if reference:
+            try:res=wind_execution.source({'id':reference,'fingerprint':(qs.get('fingerprint') or [''])[0]})
+            except wind_execution.SourceUnavailable:return self.send_error(409,'Verified itinerary archive unavailable')
+        else:
+            key=(qs.get('job') or [''])[0]
+            try: vi=int((qs.get('variant') or ['0'])[0] or 0)
+            except ValueError: vi=0
+            with lock:
+                entry=jobs.get(key)
+            if not entry: return self.send_error(404, '规划已不在本机内存，请用打印另存为 PDF。')
+            jr=entry[0]
+            res=(jr.results[vi] if jr.results and 0<=vi<len(jr.results) else jr.result)
         if not res or not res.get('release_checked'): return self.send_error(409, '暂无通过验收的行程。')
         try:
             data=pdf_export.build_itinerary_pdf(res,strict=True)

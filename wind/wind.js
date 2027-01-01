@@ -346,10 +346,12 @@ function stop(i){
 }
 function save(notify=true){
  let list=[copy(plan),...saved.filter(x=>x.id!==plan.id)].slice(0,20);
- if(write('saved',list)){saved.splice(0,saved.length,...list);if(notify)say('已存至这个浏览器的「我的行程」')}
+ if(write('saved',list)){saved.splice(0,saved.length,...list);if(notify)say('已存至这个浏览器的「我的行程」');return true}return false
 }
 function snapshot(){past=copy(plan)}
-function commit(msg){plan.localEdited=true;plan.preparation=null;const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);if(saved.some(p=>p.id===plan.id))save(false);trip();say(msg)}
+function updateCurrent(msg){plan.preparation=null;const i=choices.findIndex(p=>p.id===plan.id);if(i>=0)choices[i]=copy(plan);const savedOK=!saved.some(p=>p.id===plan.id)||save(false);trip();say(savedOK?msg:'当前改动已显示，但浏览器空间不足，尚未保存。')}
+function commit(msg){plan.localEdited=true;updateCurrent(msg)}
+function progressOnly(msg){updateCurrent(msg)}
 function costs(){
  const t=total(plan),limit=plan.budget,summary=budgetSummary(plan,t);
  modal('费用手册',`<small>${safe(plan.people)} 人 · 人民币</small><h3>${safe(summary.description)}</h3><div class="between"><span class="cost">${safe(summary.amount)}</span><span>${limit?'预算 '+money(limit):'未设预算'}</span></div>
@@ -392,6 +394,7 @@ function projection(){
  return {rows,changed,failure,notes:[...new Set(notes)],adjusted}
 }
 function adjust(){
+ if(!plan.demo){verifiedAdjust();return}
  let k=idx(),p=projection();
  view('delay',`<div class="detail screen c${k}">${poster(k,plan.city,plan.demo?cities[k].title:'')}<div class="paper">
  <div class="bar between">${b('trip',icon('back')+'返回行程','inline')}${ib('trip','close','关闭')}</div>
@@ -403,6 +406,53 @@ function adjust(){
  <p class="small rule">${safe(p.notes.join(''))}时间调整不重新核价，营业和预约时段需复核。</p>
  <div class="actions rule">${b('trip','保留原计划','plain')}${p.failure?(canSkip()?b('skip','跳过当前站 →','cta'):''):b('apply','采用调整 '+icon('check'),'cta')}</div></div></div>`)
 }
+function verifiedAdjust(){
+ const x=selected(),ref=plan.source_ref,k=idx();
+ if(!live||!ref||plan.localEdited||!plan.release_checked){
+  modal('需要本机正式原件','<p>这份页面副本没有可复用的正式来源，或已手动改动路线、费用。不会用原来时间的间隔猜测实时路程。</p><p>打开最新的正式行程或重新规划，再按实际到达时间调整。</p>'+b('close','保留原计划','cta wide'));return
+ }
+ const oldId=plan.id,oldDay=day,oldActive=active,sourceIndex=x.source_index;
+ const earlier=items().slice(0,active).filter(it=>it.start&&it.end),fromPossible=!!(x.route?.from&&x.route?.provider&&x.route?.minutes);
+ const defaultTime=clock(Math.min(1439,(isFinite(tm(x.start))?tm(x.start):720)+30));
+ const photo=items().find(it=>it.type==='attraction'&&it.photo_checked&&(/^(?:https:\/\/|data:image\/jpeg;base64,)/i.test(it.journal_photo||'')));
+ const portrait=photo?'<figure class="execution-portrait"><img src="'+safe(photo.journal_photo)+'" alt="'+safe(photo.name)+'" referrerpolicy="no-referrer"><figcaption>'+safe(photo.name)+(photo.photo_credit?'<br><small>'+safe(photo.photo_credit)+'</small>':'')+(photo.photo_source?' · '+external(photo.photo_source,'图片来源'):'')+'</figcaption></figure>':'';
+ view('delay',`<div class="detail screen execution-page c${k}">${poster(k,plan.city,'').replace('</aside>',portrait+'</aside>')}<div class="paper">
+ <div class="bar between">${b('trip',icon('back')+'返回行程','inline')}${ib('trip','close','关闭')}</div>
+ <div class="head"><div class="kicker">${safe(D().date)} / 第 ${day+1} 天 · 实际执行</div><h1>按实际时间继续旅程</h1><p>从「${safe(x.name)}」起重新检查真实接驳、开放、固定安排、午休和全天限制。原手册不改动，预览通过才可采用。</p></div>
+ <form id="verifiedDelay" class="execution-form">
+ <label class="field">实际可开始时间<input type="time" name="ready" value="${safe(defaultTime)}" required></label>
+ ${fromPossible?'<label class="check"><input type="checkbox" name="from_previous">我还没从上一站出发 · 按原实测接驳时长</label>':'<p class="small">填到达所选地点、能够开始的时间；不猜测实时路况。</p>'}
+ ${earlier.length?'<label class="check"><input type="checkbox" name="prefix" required>确认前面的 '+earlier.length+' 项已完成或按原时刻保持固定</label>':''}
+ <label class="check"><input type="checkbox" name="shorten">如必要，允许缩短非必去景点的停留（不删除地点）</label>
+ <p class="small">仅依据已测路线和已获营业参考，不是实时路况、余票或预约保证；如果不能满足限制会拒绝变更。</p>
+ <button class="cta wide" type="submit">预览符合条件的新时间</button></form>
+ <div id="verifiedPreview" role="status" aria-live="polite"></div></div></div>`);
+ const f=$('#verifiedDelay'),out=$('#verifiedPreview');let token=null;
+ f.oninput=()=>{token=null;out.innerHTML=''};
+ f.onsubmit=async e=>{
+  e.preventDefault();token=null;const btn=f.querySelector('button');btn.disabled=true;out.textContent='正在复核原行程和新时间…';
+  const marks=items().map(it=>({index:it.source_index,done:it.done===true,locked:it.locked===true,reserved:it.reserved===true})).filter(it=>it.done||it.locked||it.reserved);
+  const req={day:oldDay+1,index:sourceIndex,ready_at:f.elements.ready.value,from_previous:!!f.elements.from_previous?.checked,prefix_confirmed:!earlier.length||!!f.elements.prefix?.checked,allow_shorten:!!f.elements.shorten.checked,marks};
+  try{
+   const res=await api('execution_preview',{reference:ref,request:req});if(!f.isConnected||plan.id!==oldId)return;
+   token=res.token;out.innerHTML=res.changes.length?'<h3>已通过 · '+res.changes.length+' 项时间变化</h3>'+res.changes.map(c=>'<div class="delayrow changed"><b>'+safe(c.name)+'</b><span>'+safe(c.old||'')+'</span><mark>'+safe(c.new)+'</mark><span>'+ (c.shortened?'缩短 '+c.shortened+' 分钟':'时刻更新')+'</span></div>').join('')+'<p class="small">已保留前序安排、固定预约、其他日程与费用。采用后生成独立修订版本。</p><button class="cta wide" id="adoptVerified">采用并保留原件</button>':'<p class="hint">原安排已经满足实际可开始时间，无需修改。</p>';
+   if(token)$('#adoptVerified').onclick=async()=>{
+    if(plan.id!==oldId||day!==oldDay||active!==oldActive||!token)return;
+    const accept=$('#adoptVerified');accept.disabled=true;
+    try{
+     const response=await api('execution_apply',{reference:ref,token});if(!f.isConnected||plan.id!==oldId)return;
+     const prior=copy(plan),revised=response.plan;revised.id=crypto.randomUUID?.()||String(Date.now());revised.label=(prior.label||'我的路线')+' · 行中修订';
+     revised.days.forEach((d,di)=>d.items.forEach(it=>{const old=prior.days[di]?.items.find(v=>v.source_index===it.source_index&&v.name===it.name);if(old){if(old.done)it.done=true;if(old.locked)it.locked=true;if(old.reserved)it.reserved=true}}));
+     if(!saved.some(p=>p.id===prior.id))save(false);past=prior;plan=revised;day=oldDay;active=oldActive;const savedOK=save(false);trip();say(savedOK?'已采用新时间，原手册仍在旅行书架，可撤销。':'新版本已通过并保存至本机历史，但浏览器空间不足，未保存浏览器副本。');
+    }catch(err){out.innerHTML='<p class="hint scope-hint">'+safe(err.message)+'</p>';token=null}
+    finally{accept.disabled=false}
+   };
+   out.scrollIntoView({block:'nearest',behavior:'smooth'});
+  }catch(err){if(f.isConnected){out.innerHTML='<p class="hint scope-hint">'+safe(err.message)+'</p><p class="small">原计划未改动，可改可开始时间或明确允许缩短非必去停留再试。</p>';out.scrollIntoView({block:'nearest',behavior:'smooth'})}}
+  finally{btn.disabled=false}
+ };
+}
+
 function canSkip(){
  const x=selected(),z=items()[active+1];
  return x&&x.type==='attraction'&&!isFixed(x)&&!x.done&&z&&!z.done;
@@ -474,7 +524,10 @@ function exportView(){
  const get=a=>sheet.querySelector('[data-a='+a+']');
  get('copy').onclick=async()=>{try{await navigator.clipboard.writeText(text);sheet.close();say('行程已复制')}catch{get('copy').textContent='请选中下方文字复制'}};
  get('print').onclick=printJournal;
- get('download').onclick=()=>{
+ get('download').onclick=async()=>{
+  if(live&&plan.source_ref&&!plan.localEdited&&!Object.keys(plan.prepChecked||{}).length){
+   try{const ref=plan.source_ref,url='/api/pdf?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint);const res=await fetch(url);if(!res.ok)throw Error('本机原件无法导出，请重新打开正式行程。');const a=document.createElement('a');a.href=URL.createObjectURL(await res.blob());a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}catch(err){say(err.message)}return
+  }
   if(typeof pdfJob==='undefined'||!pdfJob||variant<0||choices[variant]?.id!==plan.id||plan.localEdited||Object.keys(plan.prepChecked||{}).length){printJournal();return}
   const a=document.createElement('a');a.href='/api/pdf?job='+encodeURIComponent(pdfJob)+'&variant='+variant;
   a.download=plan.city+'私人旅行杂志.pdf';document.body.append(a);a.click();a.remove();
@@ -557,13 +610,13 @@ async function act(token){
  case 'saved':choices=[];enter(saved[n]);break;
  case 'remove':modal('移出旅行书架？','<p>只移除浏览器中这份「'+safe(saved[n].city)+'」手册。</p>'+b('delete:'+n,'确认移除','plain')+' '+b('close','取消','cta'));break;
  case 'delete':saved.splice(n,1);write('saved',saved);mine();break;
- case 'save':save();break;
+ case 'save':if(live&&plan.source_ref&&!plan.localEdited){try{await api('execution_save',{reference:plan.source_ref});const savedOK=save(false);say(savedOK?'已保存浏览器副本及本机正式原件':'本机正式原件已保存；浏览器空间不足，可在主规划器的已保存行程中查看。')}catch(e){save(false);say(e.message)}}else save();break;
  case 'trip':trip();break;
  case 'day':day=n;active=firstStop();trip();break;
  case 'stop':stop(n);break;
- case 'done':snapshot();selected().done=!selected().done;active=firstStop();commit('进度已更新');break;
- case 'lock':snapshot();selected().locked=!selected().locked;commit(selected().locked?'已锁定时间':'已解除锁定');break;
- case 'booking':snapshot();selected().reserved=!selected().reserved;commit(selected().reserved?'已标记预订完成':'已取消预订标记');break;
+ case 'done':snapshot();selected().done=!selected().done;active=firstStop();progressOnly('进度已更新');break;
+ case 'lock':snapshot();selected().locked=!selected().locked;progressOnly(selected().locked?'已锁定时间':'已解除锁定');break;
+ case 'booking':snapshot();selected().reserved=!selected().reserved;progressOnly(selected().reserved?'已标记预订完成':'已取消预订标记');break;
  case 'swap':if(selected())swap();else say('这一天没有可换的站点');break;
  case 'map':openMap();break;
  case 'mapAt':{const [di,ni]=val.split(',').map(Number);openMap(plan.days[di]?.items[ni]);break}
@@ -572,8 +625,8 @@ async function act(token){
  case 'skipOK':skipConfirmed();break;
  case 'adjust':if(!selected())return say('当天没有可调整的站点');delay=30;adjust();break;
  case 'delay':delay=n;adjust();break;
- case 'apply':{const p=projection();if(!p.failure){snapshot();D().items=p.rows;commit('时间已更新，可撤销')}break}
- case 'undo':if(past){plan=past;past=null;active=firstStop();commit('已撤销上次修改')}break;
+ case 'apply':{if(!plan.demo)return;const p=projection();if(!p.failure){snapshot();D().items=p.rows;commit('时间已更新，可撤销')}break}
+ case 'undo':if(past){plan=past;past=null;day=Math.min(day,plan.days.length-1);active=firstStop();updateCurrent('已撤销上次修改，保留原版本')}break;
  case 'hotel':hotel();break;
  case 'food':food();break;
  case 'prep':await prep();break;
