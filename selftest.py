@@ -813,9 +813,9 @@ def _test_ui_apptest() -> None:
             seed_md[:120],
         )
 
-        check("界面：出发地默认按市内游", page_app.session_state["f_origin"] == studio.LOCAL)
+        check("界面：出发地首次需明确选择", page_app.session_state["f_origin"] is None and not page_app.session_state["f_origin_confirmed"])
         page_app.selectbox(key="f_origin").set_value("广州市").run()
-        mode_boxes = [box for box in page_app.selectbox if str(box.label) == "交通方式"]
+        mode_boxes = [box for box in page_app.selectbox if str(box.label) == "往返大交通"]
         check(
             "界面：精确设置里有交通方式且默认高铁/动车",
             bool(mode_boxes) and str(mode_boxes[0].value) == "高铁/动车",
