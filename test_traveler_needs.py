@@ -1,7 +1,7 @@
 """Optional traveler-needs presets and whole planner entrypoint regression."""
 import unittest
 from unittest.mock import patch
-from travel_agent import agent, profile, validator, recovery
+from travel_agent import agent, profile, validator, recovery, place_sources
 import test_planner
 
 
@@ -21,6 +21,16 @@ class NeedsTest(unittest.TestCase):
         self.assertEqual(c["max_walk_km"],4)
         self.assertEqual(c["min_rest_minutes"],60)
         self.assertEqual(c["daily_hours"],6)
+
+    def test_source_backed_city_free_admission_matches_only_real_poi(self):
+        for name in ("嘉应古城","剑英公园","中国客家博物馆","亲水公园","梅州千佛塔"):
+            poi=dict(name=name,lng=116.11,lat=24.29)
+            fact=place_sources.price(poi,"梅州市","2027-01-04")
+            self.assertEqual(fact["price"],0)
+            self.assertTrue(fact["price_url"].startswith("https://"))
+            self.assertIsNone(place_sources.price(poi,"其他城市","2027-01-04"))
+            self.assertIsNone(place_sources.price({"name":name},"梅州市","2027-01-04"))
+        self.assertIn("周一闭馆",place_sources.price(dict(name="中国客家博物馆",lng=116.1,lat=24.3),"梅州市","2027-01-04")["hours"])
 
     def test_structured_constraints_reach_prompt_and_keep_budget(self):
         c = agent.build_constraints(dict(city="梅州市", days=2, people=2, budget=2200,
