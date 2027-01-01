@@ -2383,12 +2383,16 @@ class TravelAgent:
             quality_rows=roadtrip_sources.requested([c["city"],*extra_cities])
             def quality_lookup(h):
                 try:
-                    r=tools.search_poi(h["city"],h.get("query") or h["name"].split("|")[0],8,exact_search=False)
-                    q=next((p for p in r.get("pois") or [] if roadtrip_sources.match(p)==h),None)
+                    q=None
+                    for term,exact in ((h.get("query") or h["name"].split("|")[0],False),(h["name"],True)):
+                        r=tools.search_poi(h["city"],term,8,exact_search=exact)
+                        q=next((p for p in r.get("pois") or [] if roadtrip_sources.match(p)==h),None)
+                        if q:break
                     if not q:
-                        # Geocode the actual published door address, only if the resolved address matches.
-                        g=tools.geocode(h["address"])
-                        if g.get("success") and all(t in str(g.get("name") or "") for t in h["tokens"]):
+                        # Door address must include the published region, not just its street/number.
+                        g=tools.geocode(h["address"])
+                        resolved=str(g.get("name") or "")
+                        if g.get("success") and h["city"].removesuffix("市").removesuffix("县") in resolved and all(t in resolved for t in h["tokens"]):
                             q=dict(name=h["name"],address=h["address"],lng=g["lng"],lat=g["lat"],type="酒店",map_provider=g.get("map_provider"))
                     if q:
                         q["query_city"]=h["city"]
@@ -2713,7 +2717,15 @@ class TravelAgent:
                     }
                 )
                 continue
-            self.state.pop("truncated", None)
+            self.state.pop("truncated", None)
+            # The confirmed start date plus day number determines an omitted date.
+            # Explicit conflicting dates remain untouched for validation.
+            if c.get("start_date"):
+                for pos,day in enumerate(parsed.get("days") or []):
+                    if not day.get("date"):
+                        number=day.get("day") or pos+1
+                        if isinstance(number,int) and 1<=number<=int(c.get("days") or 0):
+                            day["date"]=(date.fromisoformat(c["start_date"])+timedelta(days=number-1)).isoformat()
             self._normalize_publication_venues(parsed,c)
             duplicated_meals=recovery.limit_redundant_meals(parsed,c)
             if duplicated_meals:
@@ -2721,7 +2733,11 @@ class TravelAgent:
             if self.publication:
                 recovery.canonical_required_sights(parsed,c,self._attraction_pool())
             if c.get("local_self_drive"):
-                from . import roadtrip_sources
+                from . import roadtrip_sources
+                if not c.get("roadtrip_days") and self.publication:
+                    from . import adaptive_roadtrip
+                    dynamic=adaptive_roadtrip.synthesize(self,c,parsed)
+                    if dynamic:c={**c,"roadtrip_days":dynamic}
                 if roadtrip_sources.compile_route_days(self,parsed,c):self._trace("按确认的北疆自驾顺序、真实住宿门店、地图景点和已验证价格动态编排行程","validation")
             if not c.get("local_self_drive") and recovery.compile_slow_regional_plan(parsed,c,self._attraction_pool(),self.state.get("publication_hotel_rates") or {},self._hotel_pool()):
                 self._trace("已按真实城市片区编排慢游日期，避免同日跨多个方向且返程前住回出发城市","validation")

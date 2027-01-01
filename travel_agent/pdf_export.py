@@ -853,6 +853,7 @@ def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False):
         _text(pdf,"每日行程中的来源链接可供办理参考；在随风行前准备页标记实际完成情况。",8,MUTED,4.2)
         pdf.ln(2)
         _rule(pdf)
+    if pdf.will_page_break(24):pdf.add_page()
     _kicker(pdf,"TRAVEL NOTES")
     tips=list(dict.fromkeys(str(t).strip() for t in v["tips"] if str(t).strip()))
     # The model's day-by-day recap predates final venue selection. It duplicates the
@@ -867,6 +868,12 @@ def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False):
         elif entry:tips.append(str(entry))
     # A short numbered checklist, not a separate repeated title for every sentence.
     for n,tip in enumerate(dict.fromkeys(tips),1):
+        # Preflight the full copy column before drawing the number. Otherwise the
+        # number auto-breaks, the saved previous-page y creates an orphan page.
+        pdf.set_font("noto",size=9)
+        lines=pdf.multi_cell(pdf.epw-13,4.3,_clean(tip),dry_run=True,output="LINES")
+        if pdf.will_page_break(max(1,len(lines))*4.3+1.2):
+            pdf.add_page();_kicker(pdf,"TRAVEL NOTES / CONT.")
         pdf.ln(.6);y=pdf.get_y();x=pdf.l_margin
         _text(pdf,f"{n:02d}",9,RUST,4.3,x,12,family="serif")
         pdf.set_xy(x+13,y)

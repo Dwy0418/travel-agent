@@ -131,6 +131,12 @@ HOTEL_PHOTOS={'全季酒店(乌鲁木齐天山国际机场阳光恒昌店)': {'r
 
 HOTEL_PHOTOS.update(northwest_evidence.HOTEL_PHOTOS)
 
+def meal_venue(p):
+    """Filter establishments that cannot plausibly satisfy a main meal."""
+    text=str(p.get("name") or "")+" "+str(p.get("type") or "")
+    return not any(x in text for x in ("美食广场","美食街","茶百道","蜜雪","沪上阿姨","茶饮","奶茶","冰淇淋","甜品","蛋糕","面包店","面包房","烘焙","茶姬","茗茶","茶馆","饮品","奶品","果茶","酸奶","咖啡","茶芭蕾","旅拍","服务中心","冷饮店","糕饼店"))
+
+
 def compile_route_days(engine,plan,c):
     """Compile a user-specified ordered road-trip spine from actual mapped venues.
     The model supplies free-text preferences and venue suggestions; the compiler enforces
@@ -148,6 +154,7 @@ def compile_route_days(engine,plan,c):
     meals=engine.state.get("publication_food_rates") or {}
     model_names={i.get("name") for d in plan.get("days") or [] for i in d.get("items") or []}
     used=set();out=[]
+    people=max(1,int(c.get("people") or 2));meal_allowance=40*people
     start=date.fromisoformat(c["start_date"])
     def source_hotel(ref,when):
         xs=[]
@@ -170,7 +177,7 @@ def compile_route_days(engine,plan,c):
         for key,p in candidates.items():
             if key not in meals or key not in photo or key in used:continue
             name=p.get("name","")
-            if any(x in name for x in ("美食广场","美食街","茶百道","蜜雪","沪上阿姨","茶饮","咖啡","茶芭蕾","旅拍","服务中心")):continue
+            if not meal_venue(p):continue
             if region and p.get("query_city")!=region:continue
             distance=tools.haversine_m(anchor["lng"],anchor["lat"],p["lng"],p["lat"])/1000
             if distance>maxkm:continue
@@ -186,7 +193,9 @@ def compile_route_days(engine,plan,c):
         when=(start+timedelta(days=i)).isoformat()
         stay=source_hotel(spec["hotel"],when) if spec.get("hotel") else None
         attr=sight(spec["sight"]) if spec.get("sight") else None
-        if (spec.get("hotel") and not stay) or (spec.get("sight") and not attr):return False
+        if (spec.get("hotel") and not stay) or (spec.get("sight") and not attr):
+            if hasattr(engine,"_trace"):engine._trace(f"自驾编译缺少第{i+1}天有据地点：酒店 {spec.get('hotel')}={bool(stay)}，景点 {spec.get('sight')}={bool(attr)}","validation")
+            return False
         items=[]
         for row in spec.get("events") or []:
             kind,a,b,anchor=row[:4];note=row[4] if len(row)>4 else ""
@@ -199,14 +208,18 @@ def compile_route_days(engine,plan,c):
             elif kind=="food":
                 p=meal(attr if anchor=="sight" else stay,maxkm=float(spec.get("meal_radius_km") or 35))
                 if p:items.append(as_item(p,"food",a,b,note))
-                else:items.append(dict(type="rest",name="沿途简餐与补给",start=a,end=b,cost=80,cost_basis="estimated",budget_item="food",transport="walking",note="不绑定虚构餐厅；在有正规停车条件的服务区或到达地选餐，两人预算预留"))
+                else:items.append(dict(type="rest",name="沿途简餐与补给",start=a,end=b,cost=meal_allowance,cost_basis="estimated",budget_item="food",transport="walking",note=f"不绑定虚构餐厅；在有正规停车条件的服务区或到达地选餐，{people}人预算预留"))
             elif kind=="meal_allowance":
-                items.append(dict(type="rest",name="行车休息与简餐" if anchor=="road" else "轻食与休息",start=a,end=b,cost=80,cost_basis="estimated",budget_item="food",transport="walking",note=note or "两人预算预留；在正规服务区或当晚酒店周边选餐。"))
+                items.append(dict(type="rest",name="行车休息与简餐" if anchor=="road" else "轻食与休息",start=a,end=b,cost=meal_allowance,cost_basis="estimated",budget_item="food",transport="walking",note=note or f"{people}人预算预留；在正规服务区或当晚酒店周边选餐。"))
             elif kind=="airport":
                 # Use actual airport coordinates rather than a made-up city-center point.
-                r=tools.search_poi(c["city"],"乌鲁木齐天山国际机场",5)
-                p=next((p for p in r.get("pois") or [] if p.get("name")=="乌鲁木齐天山国际机场"),None)
-                if not p:return False
+                p=(engine.state.get("adaptive_roadtrip") or {}).get("airport")
+                if not p or p.get("name")!="乌鲁木齐天山国际机场":
+                    r=tools.search_poi(c["city"],"乌鲁木齐天山国际机场",5)
+                    p=next((p for p in r.get("pois") or [] if p.get("name")=="乌鲁木齐天山国际机场"),None)
+                if not p:
+                    if hasattr(engine,"_trace"):engine._trace("自驾编译未取得真实机场点，停止编译","validation")
+                    return False
                 item=as_item(p,"transport",a,b,note);item.update(roadtrip_anchor=True,cost=0,cost_basis="free")
                 items.append(item)
         if not items:return False
@@ -214,6 +227,15 @@ def compile_route_days(engine,plan,c):
                         _publication_region=(attr or stay or {}).get("query_city","").removesuffix("市"),
                         _publication_stay_region=(stay or {}).get("query_city","").removesuffix("市")))
     plan["days"]=out
+    # Compiled actual visits/overnights are the source of truth, not the prior model prose.
+    visits=[item["name"] for d in out for item in d["items"] if item.get("type")=="attraction"]
+    actual_stays=list(dict.fromkeys(item.get("query_city") or c["city"] for d in out for item in d["items"] if item.get("type")=="hotel"))
+    plan["summary"]=f"{len(out)}天自驾，重点游览"+"、".join(visits)+"；沿线住宿安排在"+"、".join(actual_stays)+"，长距离驾驶日预留停车休息。"
+    plan["tips"]=[
+        "自驾出发前核对实际道路开放、天气与景区车辆管控公告；不依赖未确认开通的季节性道路。",
+        "取车时核查轮胎、灯光及保险；行驶约两小时在合法停车点休息，不夜间赶路。",
+        "远期酒店预算上限、航班参考与餐饮估算均非订单；按手册办理时间和真实入口确认价格后预订。"
+    ]
     plan["_publication_clustered"]=True
     plan["_roadtrip_compiled"]=True
     return True

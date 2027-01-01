@@ -15,6 +15,7 @@ SIGHT_CITY_HINTS = {
     "独山子大峡谷": "克拉玛依市", "独山子大峡谷景区": "克拉玛依市",
     "可可托海风景区": "富蕴县", "可可苏里景区": "富蕴县", "可可苏里湖": "富蕴县",
     "六星街": "伊宁市", "六星街景区": "伊宁市", "汉家公主纪念馆": "伊宁市", "黑油山": "克拉玛依市",
+    "乌伦古湖黄金海岸景区": "福海县", "可可托海国家矿山公园": "富蕴县", "可可托海国家矿山公园景区": "富蕴县",
 }
 _CITY_NAMES = {name.removesuffix("市"): name for cities in regions.PROVINCE_CITIES.values()
                for name in cities if name.endswith("市")}

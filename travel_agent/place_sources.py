@@ -126,7 +126,7 @@ def search_names(cities, when):
     result=[]
     for city in dict.fromkeys(cities):
         for r in RECORDS:
-            if "price" in r and any(k in city for k in r["regions"]) and (r["valid_from"]<=str(when)<=r["valid_to"] or (r.get("reference_season") and str(when)>r["valid_to"] and int(str(when)[5:7]) in r["reference_season"])):
+            if "price" in r and r["regions"][0] in city and (r["valid_from"]<=str(when)<=r["valid_to"] or (r.get("reference_season") and str(when)>r["valid_to"] and int(str(when)[5:7]) in r["reference_season"])):
                 result.append((city,r["names"][0]))
     return result
 
@@ -137,6 +137,18 @@ def editorial_cover(result):
     try:month=date.fromisoformat(when).month
     except ValueError:return None
     visits=[it for day in (result.get("itinerary") or {}).get("days") or [] for it in day.get("items") or [] if it.get("type")=="attraction"]
+    if month in (5,6,7,8,9,10):
+        # Editorial cover has its own distinct, credited summer reference
+        # photograph; it never repeats a venue or generates a fictitious view.
+        options=(
+            ("那拉提","cover_nalati.jpg","空中草原 · 那拉提夏季实景资料照 · Benjamin W. / CC BY-SA 3.0","https://commons.wikimedia.org/wiki/File:鸟览那拉提空中草原_-_panoramio.jpg"),
+            ("喀纳斯","cover_kanas.jpg","阿尔泰山湖光 · 喀纳斯夏季实景资料照 · Wang Xiaozhe and Meng Jie / CC BY-SA 3.0","https://commons.wikimedia.org/wiki/File:Lake_Kanas.jpg"),
+            ("乌伦古湖","cover_ulungur.jpg","戈壁湖滨 · 乌伦古湖东南岸实景资料照 · B_Aichner / CC BY-SA 4.0","https://commons.wikimedia.org/wiki/File:Ulungur_lake.jpg"),
+        )
+        for keyword,filename,caption,url in options:
+            if any(keyword in (it.get("name") or "") for it in visits):
+                p=ASSETS/filename
+                if p.is_file():return (caption,p.read_bytes(),url)
     if month in (5,6,7,8,9,10) and any("赛里木湖" in (it.get("name") or "") for it in visits):
         p=ASSETS/"cover_sayram.jpg"
         if p.is_file():return ("塞外湖光 · 赛里木湖实景资料照 · CatOnMars / CC BY 4.0",p.read_bytes(),"https://commons.wikimedia.org/wiki/File:DJI_-_Lake_Sayram_-_Lake_%26_Island_Drone_View.jpg")

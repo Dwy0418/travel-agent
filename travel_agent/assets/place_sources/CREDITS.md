@@ -26,3 +26,6 @@ Licenses: https://creativecommons.org/licenses/by/4.0/ ; https://creativecommons
 - yining-han-princess.jpg: HaziiDozen, 2025-10-10, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:汉家公主纪念馆.jpg, Wikimedia 1280 × 960; exterior.
 - license text: https://creativecommons.org/licenses/by-sa/4.0/ and https://creativecommons.org/publicdomain/zero/1.0/
 - Hotel photo URL references only (no copied commercial photos in source). Room/availability are not represented as confirmed. Refer to OTA property gallery, checked 2027-01-01.
+- cover_kanas.jpg: Wang Xiaozhe and Meng Jie, 2005-07-19, CC BY-SA 3.0, https://commons.wikimedia.org/wiki/File:Lake_Kanas.jpg (1280 x 960 Wikimedia thumbnail, scaled).
+- cover_nalati.jpg: Benjamin W., 2013-06-11, CC BY-SA 3.0, https://commons.wikimedia.org/wiki/File:鸟览那拉提空中草原_-_panoramio.jpg (1280 x 960).
+- cover_ulungur.jpg: B_Aichner, 2008-09-05, CC BY-SA 4.0, https://commons.wikimedia.org/wiki/File:Ulungur_lake.jpg (1280 x 721).
