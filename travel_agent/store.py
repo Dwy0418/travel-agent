@@ -85,14 +85,25 @@ def _trips() -> dict:
     return data
 
 
+def record_fingerprint(row):
+    """Exact local saved record token for a displayed open/remove action."""
+    return hashlib.sha256(json.dumps(row,ensure_ascii=False,sort_keys=True,default=str,separators=(",",":")).encode()).hexdigest()
+
+
 def list_trips() -> list[dict]:
     """已保存行程，新的在前；只返回预览需要的字段。"""
+    from . import journal
     rows = []
     for trip in _trips()["trips"]:
-        c = trip.get("constraints") or {}
+        if not isinstance(trip,dict) or not isinstance(trip.get("id"),str):continue
+        c = trip.get("constraints") or {};itinerary=trip.get("itinerary") or {}
+        if not isinstance(c,dict) or not isinstance(itinerary,dict):continue
+        days=itinerary.get("days") or []
+        if not isinstance(days,list) or any(not isinstance(d,dict) or not isinstance(d.get("items") or [],list) or any(not isinstance(x,dict) for x in d.get("items") or []) for d in days):continue
         state=trip.get("result_state") or {}
         rows.append({
             "id": trip.get("id"),
+            "record_fingerprint": record_fingerprint(trip),
             "name": trip.get("name") or f"{c.get('city','行程')} {c.get('days','')} 天",
             "city": c.get("city", ""),
             "days": c.get("days", 0),
@@ -101,6 +112,9 @@ def list_trips() -> list[dict]:
             "total": (trip.get("budget") or {}).get("total"),
             "saved_at": trip.get("saved_at", ""),
             "version_of": trip.get("version_of"),
+            "edition": journal.edition_id(trip) if isinstance(state,dict) and state.get("release_checked") is True else None,
+            "route_title": journal.route_title(trip) if isinstance(state,dict) and state.get("release_checked") is True else None,
+            "route_excerpt": list(dict.fromkeys(str(x.get("name")) for d in (trip.get("itinerary") or {}).get("days") or [] for x in d.get("items") or [] if x.get("type")=="attraction" and x.get("name")))[:6],
             "source": trip.get("source"),
             "recorded_release": isinstance(state,dict) and state.get("release_checked") is True,
             "locked": sum(1 for d in (trip.get("itinerary") or {}).get("days") or []
@@ -111,9 +125,14 @@ def list_trips() -> list[dict]:
     return rows
 
 
+def saved_records():
+    """Trusted local explicit save records; never automatic generation history."""
+    return deepcopy(_trips()["trips"])
+
+
 def get_trip(trip_id: str) -> dict | None:
     for trip in _trips()["trips"]:
-        if trip.get("id") == trip_id:
+        if isinstance(trip,dict) and trip.get("id") == trip_id:
             return deepcopy(trip)
     return None
 
@@ -149,7 +168,7 @@ def _result_state(result: dict) -> dict:
             "map_notice": str(result.get("map_notice") or "")}
 
 
-def restore_result(trip: dict) -> dict:
+def restore_result(trip: dict, *, render=True) -> dict:
     """Resume a local snapshot, rechecking its stored formal status without new bookings."""
     from . import agent, journal
     state = trip.get("result_state") or {}
@@ -174,7 +193,10 @@ def restore_result(trip: dict) -> dict:
         notice = "这份存档没有当前有效的正式校验记录；作为草稿查看，不代表可直接执行。"
         if notice not in result["issues"]:
             result["issues"].append(notice)
-    result["markdown"] = agent.render_markdown(result)
+    params=trip.get("params") or {}
+    parent=trip.get("version_of") or (params.get("revision_of") if isinstance(params,dict) else None)
+    if isinstance(parent,str) and parent:result["_version_of"]=parent
+    if render:result["markdown"] = agent.render_markdown(result)
     return result
 
 
@@ -272,9 +294,18 @@ def duplicate_trip(trip_id: str, name: str = "") -> tuple[bool, str]:
     return False, "没找到这份存档。"
 
 
-def delete_trip(trip_id: str) -> tuple[bool, str]:
+def delete_trip(trip_id: str, *, expected_fingerprint=None, expected_record=None) -> tuple[bool, str]:
     data = _trips()
-    left = [t for t in data["trips"] if t.get("id") != trip_id]
+    if expected_record is not None:
+        current=next((t for t in data['trips'] if isinstance(t,dict) and t.get('id')==trip_id),None)
+        if not current or record_fingerprint(current)!=expected_record:return False,"本机存档已变化，请刷新并重新确认；未删除。"
+    if expected_fingerprint is not None:
+        from . import execution
+        old=next((t for t in data['trips'] if isinstance(t,dict) and t.get('id')==trip_id),None)
+        if not old:return False,"这份本机存档已不在书架。"
+        current=restore_result(old,render=False)
+        if not current.get('release_checked') or execution.fingerprint(current)!=expected_fingerprint:return False,"本机原件已改变，请重新打开书架并确认要移除的版本；未删除。"
+    left = [t for t in data["trips"] if not isinstance(t,dict) or t.get("id") != trip_id]
     if len(left) == len(data["trips"]):
         return False, "没找到这份存档。"
     data["trips"] = left

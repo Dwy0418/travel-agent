@@ -124,10 +124,59 @@ def keep(reference):
             if current.get('release_checked') and execution.fingerprint(current)==reference['fingerprint']:
                 return {'saved':True}
             raise SourceUnavailable('本机已保存的同一版本已被其他页面更新；不会覆盖它。请重新打开最新正式行程。')
+        # A revision's history records its actual parent, not a new generic trip.
+        parent=(store.history_get(reference['id']) or {}).get('params') or {}
+        if isinstance(parent,dict) and parent.get('revision_of'):result['_version_of']=parent['revision_of']
         ok,why=store.save_trip(result)
     if not ok:raise SourceUnavailable('未能额外保存正式原件：'+str(why or '本机空间不足')+'；原行程未修改。')
     return {'saved':True}
 
+
+def saved_library():
+    """List only explicit, currently valid, local formal originals. No writes."""
+    stored=store.saved_records();history_parents={r.get('id'):(r.get('params') or {}).get('revision_of') for r in store.history() if isinstance(r,dict) and isinstance(r.get('params'),dict)}
+    cards=[];omitted=0
+    for row in stored:
+        if not isinstance(row,dict) or not isinstance(row.get('id'),str) or not 1<=len(row['id'])<=80:
+            omitted+=1;continue
+        if not isinstance(row.get('result_state'),dict) or not row['result_state'].get('release_checked'):
+            omitted+=1;continue
+        try:result=store.restore_result(row,render=False)
+        except (ValueError,TypeError,KeyError,AttributeError):omitted+=1;continue
+        if not result.get('release_checked'):
+            omitted+=1;continue
+        c=result.get('constraints') or {};v=journal.overview(result);key=row.get('id');parent=row.get('version_of') or history_parents.get(key)
+        cards.append({'reference':{'id':key,'fingerprint':execution.fingerprint(result)},'edition':journal.edition_id(result),'title':journal.route_title(result) or c.get('city') or '旅行',
+                      'name':row.get('name') or c.get('city') or '旅行','route_excerpt':list(dict.fromkeys(str(x.get('name')) for d in (result.get('itinerary') or {}).get('days') or [] for x in d.get('items') or [] if x.get('type')=='attraction' and x.get('name')))[:6],'city':c.get('city'),'start':c.get('start_date'),'date_label':journal.reference_date_label(result),'days':len(v['days']),'people':c.get('people'),
+                      'total':v['total'],'cap':v['cap'],'saved_at':row.get('saved_at'),'providers':result.get('map_sources') or [],'parent_id':parent})
+    by_id={card['reference']['id']:card for card in cards}
+    for card in cards:
+        parent=by_id.get(card['parent_id'])
+        card['parent_edition']=parent['edition'] if parent else None
+        card['parent_saved']=bool(parent)
+    return {'saved':cards,'omitted':omitted}
+
+
+def open_saved(reference):
+    """Fetch the exact SAVED edition; history is not an alternative on a stale click."""
+    if not isinstance(reference,dict) or not isinstance(reference.get('id'),str) or not 1<=len(reference['id'])<=80 or len(str(reference.get('fingerprint') or ''))!=64:
+        raise SourceUnavailable('缺少要打开的本机正式书架版本。')
+    row=store.get_trip(reference['id'])
+    if not row:raise SourceUnavailable('该正式存档已不在本机已保存书架。请刷新列表。')
+    try:result=store.restore_result(row)
+    except (ValueError,TypeError,KeyError,AttributeError) as exc:raise SourceUnavailable('本机原件结构无法复核，请从主规划器整理；未打开其他版本。') from exc
+    if not result.get('release_checked') or execution.fingerprint(result)!=reference['fingerprint']:
+        raise SourceUnavailable('本机正式原件已调整，请刷新书架后选择最新版本；不打开其他历史副本冒充。')
+    return result
+
+
+def remove_saved(reference,*,confirm=False):
+    if confirm is not True:raise SourceUnavailable('请明确确认只从本机已保存书架移除这份正式版本。')
+    with _guard:
+        open_saved(reference)
+        ok,why=store.delete_trip(reference['id'],expected_fingerprint=reference['fingerprint'])
+    if not ok:raise SourceUnavailable(why)
+    return {'removed':True,'history_removed':False}
 
 _photo_indexes={}
 

@@ -212,6 +212,13 @@ def handle(op,p):
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
         context['request']=str(p.get('idea') or '')[:500]
         return {'report':accessibility_evidence.checklist(context)}
+    if op in ('library_list','library_open','library_remove'):
+        try:
+            if op=='library_list':return wind_execution.saved_library()
+            if op=='library_open':
+                reference=p.get('reference');result=wind_execution.open_saved(reference);return {'plan':present(result,reference)}
+            return wind_execution.remove_saved(p.get('reference'),confirm=p.get('confirm') is True)
+        except revisions.Conflict as exc:return {'error':str(exc)}
     if op in ('preparation_read','preparation_mark','preparation_migrate'):
         try:
             result=wind_execution.source(p.get('reference'))

@@ -414,8 +414,9 @@ function stop(i){
  <div class="actions rule">${b('done',icon('check')+(x.done?'标为未去':'标为已去'),'inline')}${x.type==='transport'||x.long_haul||x.gateway_action?'<small>固定交通安排</small>':b('lock',icon('lock')+(x.locked?'解除锁定':'锁定时间'),'inline')}${(x.needs_booking||['hotel','accommodation'].includes(x.type))?b('booking',x.reserved?'取消已订标记':'我已订好','inline'):''}${b('amount','填写费用','linkbtn')}</div>
  <div class="actions" style="margin-top:20px">${isFixed(x)?'':b('swap','换一站','plain')}${!x.long_haul&&((x.navigation?.links||[]).length||hasCoord(x)||x.address||['attraction','hotel','food','shopping'].includes(x.type))?b('map','在地图中查看 ↗','cta'):''}</div>`)
 }
+function sameRef(a,b){return !!a&&!!b&&a.id===b.id&&a.fingerprint===b.fingerprint}
 function save(notify=true){
- let list=[copy(plan),...saved.filter(x=>x.id!==plan.id)].slice(0,20);
+ let list=[copy(plan),...saved.filter(x=>x.id!==plan.id&&(plan.localEdited||x.localEdited||!sameRef(x.source_ref,plan.source_ref)))].slice(0,20);
  if(write('saved',list)){saved.splice(0,saved.length,...list);if(notify)say('已存至这个浏览器的「我的行程」');return true}return false
 }
 function snapshot(){past=copy(plan)}
@@ -670,14 +671,38 @@ function exportView(){
  }
 }
 
-function tripRow(x,i){return '<div class="between rule">'+b('saved:'+i,'<h3>'+safe(x.city)+' · '+(Array.isArray(x.days)?x.days.length:x.days)+' 天</h3><small>'+safe(x.start||x.start_date)+'　'+safe(x.label||x.name)+'</small>','wide')+ib('remove:'+i,'close','移出我的行程')+'</div>'}
+let localShelf=[],shelfEpoch=0;
+function tripRow(x,i){return '<div class="shelf-row"><div>'+b('saved:'+i,'<h3>'+safe(x.route_title||x.city)+' · '+(Array.isArray(x.days)?x.days.length:x.days)+' 天</h3><small>'+safe(x.start||x.start_date)+'　'+safe(x.edition_id||x.label||x.name)+'</small>','wide')+'<small>浏览器副本 · '+(x.localEdited?'有独立手动改动':x.source_ref?'需本机原件才能严格重排':'城市样册或无本机正式来源')+'</small></div>'+ib('remove:'+i,'close','仅移除浏览器副本')+'</div>'}
+function shelfCard(x,i){
+ const mirror=saved.findIndex(p=>!p.localEdited&&sameRef(p.source_ref,x.reference)),parent=x.parent_id?(x.parent_saved?'独立修订 · 父版 '+safe(x.parent_edition)+' 仍在本机':'独立修订 · 父版未单独保存于当前书架'):'';
+ return `<article class="shelf-card"><div class="kicker">LOCAL EDITION / ${safe(x.edition)}</div><h2>${safe(x.title)}</h2>${x.name&&x.name!==x.title?'<p class="small">'+safe(x.name)+'</p>':''}${x.title===x.city&&x.route_excerpt?.length?'<p class="small shelf-route-excerpt">路线 · '+safe(x.route_excerpt.join(' · '))+'</p>':''}<p>${safe(x.date_label)} ${safe(x.start||'')} · ${safe(x.days)} 天 · ${safe(x.people||'人数未列明')} 人</p><div class="shelf-facts"><strong>${money(x.total)}</strong><small>全团参考费用${x.cap?' / 上限 '+money(x.cap):''} · 非订单</small></div><p class="small">来源 ${safe(x.providers.join(' / ')||'原件未列明')} · 保存于 ${safe(x.saved_at||'')}</p>${parent?'<p class="small">'+parent+'</p>':''}<div class="actions">${b('localOpen:'+i,'打开本机正式原件','cta')}${b('localRemove:'+i,'移出本机书架','plain')}</div>${mirror>=0?'<div class="small shelf-mirror">此浏览器也保存了同一正式版本。 '+b('remove:'+mirror,'仅移除浏览器副本','linkbtn')+'</div>':''}</article>`;
+}
+function renderBrowserShelf(){
+ const section=$('#browserShelf');if(!section)return;
+ const local=saved.map((p,i)=>({p,i})).filter(({p})=>p.localEdited||!localShelf.some(x=>sameRef(x.reference,p.source_ref)));
+ section.innerHTML=local.length?local.map(({p,i})=>tripRow(p,i)).join(''):'<p class="small">没有只存在于浏览器的副本。同一正式版本只在本机书架列一次。</p>';
+}
 async function mine(){
- view('mine',`<div class="screen">${nav('mine')}<section class="wrap"><div class="kicker">MY JOURNEYS &nbsp; / &nbsp; 旅行书架</div><div class="between"><h1>我的行程</h1>${b('home','＋ 新建计划','cta')}</div><p class="muted">最近 20 份保存在此浏览器。</p>
- ${plan?'<div class="between hint"><span>正在查看 · '+safe(plan.city)+'</span>'+b('trip','回到行程 →','red linkbtn')+'</div>':''}
- ${saved.length?saved.map((r,i)=>tripRow(r,i)).join(''):'<div class="rule">这里还没有手册。'+b('explore','去挑一条喜欢的路线 ↗','red linkbtn')+'</div>'}
+ const generation=++shelfEpoch;localShelf=[];
+ view('mine',`<div class="screen"><div>${nav('mine')}</div><section class="wrap"><div class="kicker">MY JOURNEYS / 旅行书架</div><div class="between"><h1>我的行程</h1>${b('home','＋ 新建计划','cta')}</div><p class="muted">本机正式原件与你主动保存的版本可在伴旅和主规划器中打开。不会同步任何第三方账户。</p>
+ ${plan?'<div class="between hint"><span>正在查看 · '+safe(plan.route_title||plan.city)+'</span>'+b('trip','回到行程 →','red linkbtn')+'</div>':''}
+ <section class="shelf-block"><h2>本机已保存 · 正式原件</h2><p class="small">仅展示你显式保存且当前验收通过的手册；自动历史、草稿或过期原件不自动迁入。</p><div id="localShelf" aria-live="polite">${live?'正在读取本机书架…':'当前没有连接本机规划服务。浏览器副本仍可查看。'}</div></section>
+ <section class="shelf-block"><h2>浏览器副本</h2><p class="small">此浏览器最多保留20份；移除它们不会删除本机原件或历史。无源副本可能无法严验、改时或导出。</p><div id="browserShelf"></div></section>
  ${paused?'<div class="hint"><b>上次规划已暂停</b><p>'+safe(paused.form.city||'目的地')+' · '+safe(paused.form.days)+' 天。条件已保留，可以重新开始。</p>'+b('resume','重新规划','plain')+' '+b('discardPaused','清除暂停记录','plain')+'</div>':''}
  <h2 style="margin:38px 0 24px">翻阅城市样册</h2><div class="library">${cities.map((c,i)=>'<article>'+book(i)+'</article>').join('')}</div></section></div>`);
+ renderBrowserShelf();if(!live)return;
+ try{const q=await api('library_list');if(page!=='mine'||generation!==shelfEpoch)return;localShelf=q.saved||[];$('#localShelf').innerHTML=localShelf.length?'<div class="shelf-grid">'+localShelf.map(shelfCard).join('')+'</div>':'<p class="small">暂没有显式保存且通过正式校验的原件。打开规划结果后选择保存。</p>';if(q.omitted)$('#localShelf').innerHTML+='<p class="small">另有 '+q.omitted+' 份草稿、示例或当前未通过验收的本机存档，不在正式书架展示。可在主规划器查看。</p>';renderBrowserShelf()}
+ catch(err){if(page==='mine'&&generation===shelfEpoch){$('#localShelf').innerHTML='<p class="hint">'+safe(err.message)+' · 仅显示浏览器副本。</p>';renderBrowserShelf()}}
 }
+async function openLocalSaved(i){
+ const row=localShelf[i];if(!row)return;const generation=shelfEpoch;
+ try{const res=await api('library_open',{reference:row.reference});if(page!=='mine'||generation!==shelfEpoch)return;const match=saved.find(p=>!p.localEdited&&sameRef(p.source_ref,row.reference));res.plan.id=match?.id||'local-'+row.reference.id+'-'+row.reference.fingerprint.slice(0,12);choices=[];enter(res.plan)}catch(err){modal('无法打开这份本机原件','<p>'+safe(err.message)+'</p>'+b('refreshShelf','刷新书架','cta wide'))}
+}
+function removeLocalSaved(i){
+ const row=localShelf[i];if(!row)return;
+ modal('从本机已保存书架移除？','<p>'+safe(row.title)+' · '+safe(row.edition)+'</p><p>只移除此正式版本的显式保存。不会清除自动历史、此浏览器副本、私人确认记录或任何外部订单；不影响其他版本。</p>'+b('confirmLocalRemove:'+i,'确认移除本机存档','plain wide')+b('close','保留原件','cta wide'));
+}
+async function confirmLocalSaved(i){const row=localShelf[i],button=sheet.querySelector('[data-a="confirmLocalRemove:'+i+'"]');if(!row||button?.disabled)return;if(button)button.disabled=true;try{await api('library_remove',{reference:row.reference,confirm:true});sheet.close();mine();say('已移出本机已保存书架；浏览器副本和历史保留。')}catch(err){modal('本机书架未移除','<p>'+safe(err.message)+'</p>'+b('refreshShelf','刷新书架','cta wide'))}}
 function cityQuiz(){
  const host=$('#city-quiz');
  const city=cities[Math.floor(Math.random()*cities.length)];
@@ -745,9 +770,13 @@ async function act(token){
  case 'resume':Object.assign(form,paused.form);home();confirmPlan();break;
  case 'discardPaused':paused=null;write('paused',null);mine();break;
  case 'mine':mine();break;
+ case 'localOpen':await openLocalSaved(n);break;
+ case 'localRemove':removeLocalSaved(n);break;
+ case 'confirmLocalRemove':await confirmLocalSaved(n);break;
+ case 'refreshShelf':sheet.close();mine();break;
  case 'saved':choices=[];enter(saved[n]);break;
  case 'remove':modal('移出旅行书架？','<p>只移除浏览器中这份「'+safe(saved[n].city)+'」手册。</p>'+b('delete:'+n,'确认移除','plain')+' '+b('close','取消','cta'));break;
- case 'delete':saved.splice(n,1);write('saved',saved);mine();break;
+ case 'delete':{const list=saved.filter((_,i)=>i!==n);if(write('saved',list)){saved.splice(0,saved.length,...list);sheet.close();mine();say('仅移除浏览器副本，本机书架未改变。')}else say('未能移除浏览器副本，请重试。');break}
  case 'save':if(live&&plan.source_ref&&!plan.localEdited){try{await api('execution_save',{reference:plan.source_ref});const savedOK=save(false);say(savedOK?'已保存浏览器副本及本机正式原件':'本机正式原件已保存；浏览器空间不足，可在主规划器的已保存行程中查看。')}catch(e){save(false);say(e.message)}}else save();break;
  case 'trip':trip();break;
  case 'day':day=n;active=firstStop();trip();break;

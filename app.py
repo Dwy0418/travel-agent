@@ -7427,6 +7427,9 @@ def _open_saved(row):
     if not trip:
         st.warning("这份存档已经找不到了。")
         return
+    if row.get("record_fingerprint") and store.record_fingerprint(trip)!=row["record_fingerprint"]:
+        st.warning("本机存档在另一入口发生变化，请刷新书架再打开；没有打开其他版本。")
+        return
     result = store.restore_result(trip)
     _reset_trip_controls()
     s["result"] = result
@@ -7522,7 +7525,7 @@ def _recent_trips():
                 if ok:
                     st.rerun()
 
-    st.caption("已保存（跨刷新、重启都在）")
+    st.caption("本机已保存（伴旅与主规划器共用；不会同步第三方账户）")
 
     rows = store.list_trips()
     if not rows:
@@ -7531,10 +7534,13 @@ def _recent_trips():
         with st.container(border=True):
             info, acts = st.columns([3, 2], vertical_alignment="center")
             money = f"¥{row['total']:,.0f}" if row["total"] is not None else "费用待核"
-            info.markdown(f"**{row['name']}**"+(" · 正式校验存档" if row.get("recorded_release") else " · 离线示例" if row.get("source")=="example" else " · 草稿或旧档"))
+            info.markdown(f"**{row['name']}**"+(" · 已记录正式校验，打开时复核" if row.get("recorded_release") else " · 离线示例" if row.get("source")=="example" else " · 草稿或旧档"))
             info.caption(f"{row['city']} · {row['days']} 天 · {row['start_date']} 出发 · "
                          f"{row['people']} 人 · {money} · 锁定 {row['locked']} 处 · 预约 {row['reserved']} 处"
                          f" · 保存于 {row['saved_at']}"+(" · 独立修订版" if row.get("version_of") else ""))
+            if row.get("edition"):
+                info.caption(str(row["edition"])+" · "+str(row.get("route_title") or ""))
+                if not row.get("route_title") and row.get("route_excerpt"):info.caption("路线 · "+" · ".join(row["route_excerpt"]))
             a, b, c = acts.columns(3)
             if a.button("打开", key=f"sopen_{row['id']}", width="stretch"):
                 _open_saved(row)
@@ -7547,7 +7553,8 @@ def _recent_trips():
             trip = store.get_trip(row["id"]) or {}
             parent = next((r for r in rows if r.get("id") == row.get("version_of")), None)
             if parent:
-                info.caption("从「"+parent["name"]+"」另存 · 原档仍可单独打开")
+                info.caption("从「"+parent["name"]+"」另存 · "+str(parent.get("edition") or "")+" · 原档仍可单独打开")
+            elif row.get("version_of"):info.caption("独立修订 · 父版未在当前已保存书架")
             payload = json.dumps(store.share_payload(trip), ensure_ascii=False, indent=1)
             c.download_button("导出副本", data=payload.encode("utf-8"),
                               file_name=f"{row['name'] or '行程'}-脱敏副本.json",
@@ -7560,9 +7567,9 @@ def _recent_trips():
                     (st.success if ok else st.warning)("已改名。" if ok else why)
                     if ok:
                         st.rerun()
-                sure = st.checkbox("确认删除这份存档（不可恢复）", key=f"sdel_ok_{row['id']}")
+                sure = st.checkbox("确认从本机已保存书架移除（历史和浏览器副本保留）", key=f"sdel_ok_{row['id']}")
                 if st.button("删除", key=f"sdel_{row['id']}", disabled=not sure):
-                    ok, why = store.delete_trip(row["id"])
+                    ok, why = store.delete_trip(row["id"],expected_record=row.get("record_fingerprint"))
                     (st.success if ok else st.warning)("已删除。" if ok else why)
                     if ok:
                         st.rerun()
