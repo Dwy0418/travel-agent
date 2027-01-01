@@ -274,7 +274,7 @@ def chapter_html(day, *, featured=None, embedded=None, extra=None, place_images=
     rows=[]
     for row,item in enumerate(day.get("items") or []):
         if accounting(item): continue
-        label=zh_labels.item_type(item.get("type")); value=price(item)
+        label=zh_labels.item_kind(item); value=price(item)
         detail=item_notes(item)
         mode=item_mode(item)
         extras=extra(item) if extra else ""
@@ -405,8 +405,9 @@ def release_problems(result):
     if c.get("strict_accessibility") or "无障碍" in (c.get("hard") or []):
         from .profile import accessibility_blocker
         problems.append(accessibility_blocker())
-    from . import food_safety
+    from . import food_safety,self_meals
     if (food_block:=food_safety.blocker(c)):problems.append(food_block)
+    problems.extend(self_meals.audit(result))
     if c.get("days") and len(v["days"])!=int(c["days"]): problems.append("日程天数不完整")
     if v["pending"]: problems.append(f"还有 {v['pending']} 项费用没有可靠金额")
     if v["missing_stays"]: problems.append(f"住宿缺少 {v['missing_stays']} 晚")

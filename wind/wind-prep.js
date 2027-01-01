@@ -1,14 +1,14 @@
 function tripAudit(p){
  const days=p.days||[],nights=Math.max(0,days.length-1),all=days.flatMap(d=>d.items||[]);
  const lodging=days.slice(0,nights).map((d,i)=>({day:i,items:(d.items||[]).filter(x=>['hotel','accommodation'].includes(x.type))}));
- const dining=days.map((d,i)=>({day:i,items:(d.items||[]).filter(x=>['food','meal','restaurant'].includes(x.type))}));
+ const dining=days.map((d,i)=>({day:i,items:(d.items||[]).filter(x=>['food','meal','restaurant'].includes(x.type)||!!x.self_arranged_meal)}));
  const longHaul=all.filter(x=>x.long_haul||x.type==='transport'&&/^(去程|返程|回程)：/.test(x.name||''));
  const transit=all.filter(x=>x.type==='transport'&&!longHaul.includes(x));
  const booking=days.flatMap((d,di)=>(d.items||[]).map((x,i)=>({x,di,i})).filter(v=>(v.x.needs_booking||['hotel','accommodation'].includes(v.x.type))&&!v.x.reserved));
  const unknown=days.flatMap((d,di)=>[...(d.items||[]),...(d.extra||[])].map((x,i)=>({x,di,i})).filter(v=>price(v.x)[1]===null));
  const unresolved=[];
  for(const entry of lodging)if(!entry.items.length)unresolved.push('第 '+(entry.day+1)+' 晚缺少具体住宿');
- for(const entry of dining)if(!entry.items.length)unresolved.push('第 '+(entry.day+1)+' 天缺少具体餐厅');
+ for(const entry of dining)if(!entry.items.length)unresolved.push('第 '+(entry.day+1)+' 天缺少用餐安排');
  if(p.origin&&p.origin!==p.city){
   if(!longHaul.some(x=>x.long_haul==='outbound'||/^去程：/.test(x.name||'')))unresolved.push('去程交通尚未列明');
   if(!longHaul.some(x=>x.long_haul==='inbound'||/^(返程|回程)：/.test(x.name||'')))unresolved.push('返程交通尚未列明');
@@ -107,9 +107,9 @@ function renderPrep(){
  const rideRows=a.days.map((d,di)=>(d.items||[]).map((x,i)=>({x,di,i})).filter(v=>v.x.type==='transport').map(v=>prepLine(v.x,v.di,v.i)).join('')).join('');
  view('prep','<div class="screen">'+nav('')+'<main class="wrap prep"><div class="between prep-head"><div><div class="kicker">BEFORE YOU GO &nbsp; / &nbsp; 行前总览</div><h1>'+safe(plan.city)+'，准备好了吗？</h1><p class="muted">'+safe(plan.days.length)+' 天 · '+safe(plan.people)+' 人 · '+safe(short(plan.start))+' 出发</p></div>'+b('trip','返回每天行程 →','plain')+'</div>'+sample+
  (q?readyMarkup(q)+(plan._legacyPrepPending?.length?'<div class="hint"><p>这台浏览器还有 '+plan._legacyPrepPending.length+' 项旧的自行确认尚未同步。只在本机账本尚未初始化时可明确迁移，不会覆盖其他界面的新确认。</p><button id="prepMigrate" class="plain wide">同步旧浏览器确认</button></div>':'')+(plan._legacyPrepArchive?.length?'<small>旧浏览器确认记录仍保留，但不会覆盖本机共享状态；请逐项重新确认。</small>':'')+'<div id="prepSyncStatus" aria-live="polite" class="small"></div>':'')+'<details class="prep-resources" '+(!q?'open':'')+'><summary>参考信息 · 住宿、餐食、交通与费用</summary>'+
- '<div class="prep-stats"><div><strong>'+included+' / '+a.nights+'</strong><span>晚住宿已列出</span></div><div><strong>'+eaten+' / '+a.days.length+'</strong><span>'+(plan.demo?'天用餐区域示意':'天餐食已列出')+'</span></div><div><strong>'+a.unknown.length+'</strong><span>项费用待核实</span></div></div>'+
+ '<div class="prep-stats"><div><strong>'+included+' / '+a.nights+'</strong><span>晚住宿已列出</span></div><div><strong>'+eaten+' / '+a.days.length+'</strong><span>'+(plan.demo?'天用餐区域示意':plan.self_arranged_meals?'天自主餐食时段':'天餐食已列出')+'</span></div><div><strong>'+a.unknown.length+'</strong><span>项费用待核实</span></div></div>'+
  '<div class="prep-grid"><section class="prep-section"><div class="between"><h2>住在哪里</h2>'+b('hotel','只看住宿','prep-link')+'</div>'+hotelRows+'</section>'+
- '<section class="prep-section"><div class="between"><h2>吃什么</h2>'+b('food','只看餐食','prep-link')+'</div>'+mealRows+'</section>'+
+ '<section class="prep-section"><div class="between"><h2>'+(plan.self_arranged_meals?'自主餐食':'吃什么')+'</h2>'+b('food','只看餐食','prep-link')+'</div>'+mealRows+'</section>'+
  '<section class="prep-section"><h2>怎么走</h2>'+(!rideRows?'<p class="prep-gap">行程没有单列交通条目。步行路线或车费请在每天行程中核实。</p>':rideRows)+'</section>'+
  '<section class="prep-section"><h2>预算参考</h2><p class="red"><b>'+safe(summary.description)+'</b></p><p>'+safe(summary.amount)+'</p>'+b('cost','打开费用明细 →','prep-link')+'</section></div></details></main></div>');
  if(q)document.querySelectorAll('[data-prep-task-id]').forEach(input=>input.onchange=async()=>{
@@ -123,8 +123,8 @@ function renderPrep(){
 
 function food(){
  if(!plan)return;
- const rows=plan.days.map((d,di)=>'<h3>第 '+(di+1)+' 天</h3>'+(d.items||[]).map((x,i)=>['food','meal','restaurant'].includes(x.type)?prepLine(x,di,i):'').join('')).join('');
- modal('吃什么','<p>已安排的餐厅会按天列在这里。点店名可查看位置、菜单和费用来源。</p>'+rows+b('prep','查看行前总览','cta wide'))
+ const rows=plan.days.map((d,di)=>'<h3>第 '+(di+1)+' 天</h3>'+(d.items||[]).map((x,i)=>(['food','meal','restaurant'].includes(x.type)||x.self_arranged_meal)?prepLine(x,di,i):'').join('')).join('');
+ modal(plan.self_arranged_meals?'自主餐食':'吃什么',(plan.self_arranged_meals?'<p>仅保留午晚餐时段和本人确认的预算预留，实际食品、地点及安全由本人落实。</p>':'<p>已安排的餐厅会按天列在这里。点店名可查看位置、菜单和费用来源。</p>')+rows+b('prep','查看行前总览','cta wide'))
 }
 async function copyPrep(){
  const lines=[plan.city+' · '+plan.days.length+' 天 · 行前清单',...prepTaskText(plan)].filter(Boolean);

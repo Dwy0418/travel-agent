@@ -834,7 +834,7 @@ def validate(
         if rest_limit and (attractions or not transport_only_boundary):
             actual_rest = max(
                 (max(0, min(end, 14*60+30) - max(start, 11*60+30))
-                 for item in items if item.get("type") == "rest"
+                 for item in items if item.get("type") == "rest" and not item.get("self_arranged_meal")
                  for start, end in [(parse_hm(item.get("start")), parse_hm(item.get("end")))]
                  if start is not None and end is not None), default=0)
             if actual_rest < rest_limit:
@@ -855,7 +855,7 @@ def validate(
                 for _, name in dining.invalid_main_meals({"days":[day]}):
                     issues.append(f"{label}「{name}」不能作为正餐；请选择有具体门店、营业及价格依据的餐厅")
             def is_meal(item):
-                return ((str(item.get("type") or "") in ("food","meal","restaurant") and (not constraints.get("_publication") or dining.main_meal_venue(item))) or (roadtrip and item.get("budget_item")=="food")) and (_item_cost(item)>0 or item.get("price_pending"))
+                return ((str(item.get("type") or "") in ("food","meal","restaurant") and (not constraints.get("_publication") or dining.main_meal_venue(item))) or ((roadtrip or constraints.get("self_arranged_meals") is True and item.get("self_arranged_meal")) and item.get("budget_item")=="food")) and (_item_cost(item)>0 or item.get("price_pending"))
             meals=[item for item in items if is_meal(item)]
             if not meals and not (roadtrip and idx in (0,total_days-1)):
                 issues.append(f"{label}没有任何餐饮花费，请补一条带 cost 的正餐（再便宜也要写实际金额）")

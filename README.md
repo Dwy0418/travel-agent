@@ -268,7 +268,7 @@ Agent 自纠错 / 迭代上限 / 同组问题连续不改善的提前止损、
 
 ### 饮食硬条件 · 先避免误导
 
-普通饮食偏好（素食、不吃辣等）和明确食物过敏/医学无麸质要求分开处理，只使用用户自己说明的条件，不推断病史。当前没有逐店具体餐食所有配料、制备与交叉接触的独立核对证据，因此明确食物过敏的正式餐厅行程不自动发布，也不偷偷删除该要求。主规划器与伴旅在模型/实际地图请求之前提供饮食安全核对资料，出发前需向实际门店说明具体要求、确认菜品及制备；地图类别、餐厅评分或菜单不等于过敏安全承诺。来源为 [新疆市场监管局旅游餐饮提示](https://scjgj.xinjiang.gov.cn/xjaic/tzgg/202604/c972a12c99e4439f8d9df19383ed8103.shtml)、[英国食品标准局中餐过敏原操作指南](https://www.food.gov.uk/sites/default/files/media/document/fsa-sfbb-chinese-cuisine-cross-contamination-food-allergies_0.pdf) 与 [FDA 食物过敏资料](https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies)，2027-01-02 查阅。仅作资料核对，不替代个人专业指导或店家实际确认。
+普通饮食偏好（素食、不吃辣等）和明确食物过敏/医学无麸质要求分开处理，只使用用户自己说明的条件，不推断病史。当前没有逐店具体餐食所有配料、制备与交叉接触的独立核对证据，因此明确食物过敏的正式餐厅行程不自动发布，也不偷偷删除该要求。主规划器与伴旅在模型/实际地图请求之前提供饮食安全核对资料，出发前需向实际门店说明具体要求、确认菜品及制备；地图类别、餐厅评分或菜单不等于过敏安全承诺。来源为 [新疆市场监管局旅游餐饮提示](https://scjgj.xinjiang.gov.cn/xjaic/tzgg/202604/c972a12c99e4439f8d9df19383ed8103.shtml)、[英国食品标准局中餐过敏原操作指南](https://www.food.gov.uk/sites/default/files/media/document/fsa-sfbb-chinese-cuisine-cross-contamination-food-allergies_0.pdf) 与 [FDA 食物过敏资料](https://www.fda.gov/food/nutrition-food-labeling-and-critical-foods/food-allergies)，2027-01-02 查阅。仅作资料核对，不替代个人专业指导或店家实际确认。若你明确选择「本次自行安排餐食」，填写每人每日餐食预算预留，当前可在同城全日非自驾范围内生成完整真实路线：不推荐餐厅，不写未经证实的食品安全；单独午/晚用餐窗口和独立午休、连接真实地图地点的实测路程、预算均由正式门槛校验，食物和实际用餐地点由你自行落实。跨城、指定到返时刻、自驾、单日重新生成暂不自动支持此范围。
 
 ### 规划进行中 · 短时重连
 

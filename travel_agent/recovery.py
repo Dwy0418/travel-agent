@@ -335,6 +335,7 @@ def ensure_publication_rest(plan,c):
     for day in plan.get("days") or []:
         items=day.get("items") or []
         def adequate(it):
+            if it.get("self_arranged_meal"):return False
             a,b=validator.parse_hm(it.get("start")),validator.parse_hm(it.get("end"))
             if requested:
                 return it.get("type")=="rest" and a is not None and b is not None and min(b,870)-max(a,690)>=requested

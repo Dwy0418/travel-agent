@@ -453,7 +453,9 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         **trip_needs,
         "daily_hours": min(10 if local_self_drive else config.DAILY_HOURS, trip_needs["max_daily_hours"])
             if trip_needs["max_daily_hours"] else (10 if local_self_drive else config.DAILY_HOURS),
-        "food_per_person_per_day": tools._to_float(raw.get("food_per_person_per_day")),
+        "food_per_person_per_day": tools._to_float(raw.get("food_per_person_per_day")),
+        "self_arranged_meals": raw.get("self_arranged_meals") is True,
+        "self_meal_budget_pp_day": tools._to_float(raw.get("self_meal_budget_pp_day")),
         "hotel_per_night": tools._to_float(raw.get("hotel_per_night")),
         **selected,
         "budget_custom": bool(raw.get("budget_custom") or nat["budget"] or nat["per_person"]),
@@ -588,7 +590,9 @@ def constraint_lines(c: dict[str, Any]) -> str:
         lines.append(f"- 想吃的当地美食：{'、'.join(c['foods'])}（至少安排一顿相关餐厅）")
     if c.get("styles"):
         lines.append(f"- 想看的景观类型：{'、'.join(c['styles'])}")
-    if c.get("dietary"):
+    if c.get("self_arranged_meals"):
+        lines.append("- 用户明确自行安排餐食：只预留午餐、晚餐时间（type=rest，名称写午餐·自行安排或晚餐·自行安排），不要推荐餐厅、菜品或编造食物安全承诺；预算由程序按确认的日人均额度预留。")
+    if c.get("dietary") and not c.get("self_arranged_meals"):
         lines.append(f"- 饮食要求：{c['dietary']}；餐厅菜单无法从地点搜索核实时，必须标注待确认并提供可替换选择")
     lines.append(f"- 住宿需要 {c['rooms']} 间房，程序按入住日期查询，缺价时请勿猜测")
     if c.get("origin") and not _same_city_name(c.get("origin"), c.get("city")):
@@ -1136,8 +1140,12 @@ class TravelAgent:
         days = itinerary.get("days") or []
         issues = []
         used = set()
+        from . import self_meals
+        if c.get("self_arranged_meals"):
+            try:self_meals.ensure(itinerary,c)
+            except ValueError as exc:raise AgentError(str(exc)) from exc
         priced_food = []
-        if c.get("complete_meals") and c.get("city") and c.get("people") and c.get("rooms") and not c.get("edit_day"):
+        if c.get("complete_meals") and not c.get("self_arranged_meals") and c.get("city") and c.get("people") and c.get("rooms") and not c.get("edit_day"):
             options = sorted(pools["food"],key=lambda p: not bool(p.get("website") or p.get("menu") or p.get("cost")))
             priced_food = pricing.priced_restaurants(options[:12],c,self.state.setdefault("price_cache",{}))
         reserved_sights = {it.get("name") for d in days for it in d.get("items", [])
@@ -1168,7 +1176,7 @@ class TravelAgent:
                 dinner = kind == "food" and start == dinner_start
                 if kind == "hotel" and index == len(days) - 1:
                     continue
-                if kind == "food" and itinerary.get("_roadtrip_compiled"):continue
+                if kind == "food" and (itinerary.get("_roadtrip_compiled") or c.get("self_arranged_meals")):continue
                 if kind == "food" and not c.get("complete_meals") and dinner:
                     continue
                 if kind == "food" and index == len(days) - 1 and c.get("return_time"):
@@ -2287,6 +2295,8 @@ class TravelAgent:
             for city,name in place_sources.search_names([c["city"],*extra_cities],c.get("start_date")):
                 if not any(args.get("city")==city and args.get("keyword")==name for _,args in requested_tasks):
                     requested_tasks.append(("search_poi",{"city":city,"keyword":name,"count":3}))
+        if c.get("self_arranged_meals"):
+            keywords=[(kw,n) for kw,n in keywords if kw not in ("美食","餐厅","餐饮")]
         tasks += requested_tasks
         tasks += [
             ("search_poi", {"city": c["city"], "keyword": kw, "count": n})
@@ -2354,7 +2364,7 @@ class TravelAgent:
             def fetch_nearby(row):
                 city,p=row;result=tools.search_poi(city,"美食",10,center=(p["lng"],p["lat"]),radius_m=10000)
                 return city,p,result
-            if anchors:
+            if anchors and not c.get("self_arranged_meals"):
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(3,len(anchors))) as pool:
                     for city,p,result in pool.map(fetch_nearby,anchors):
                         if not result.get("success"):continue
@@ -2545,7 +2555,8 @@ class TravelAgent:
             # Stop early rather than let the model assert unsupported accessibility or spend retry tokens.
             from . import accessibility_evidence
             raise AgentError(accessibility_evidence.blocker(c))
-        from . import food_safety
+        from . import food_safety,self_meals
+        if (scope_block:=self_meals.scope_issue(c)):raise AgentError(scope_block)
         if (food_block:=food_safety.blocker(c)):raise AgentError(food_block)
         c["_publication"]=self.publication
         self.state = {
@@ -2608,16 +2619,16 @@ class TravelAgent:
             self.state["publication_hotel_rates"]=rates
             if int(c["days"]) > 1:
                 self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，仅用有来源参考金额的地点","prepare")
-            self._trace("正在并行验证餐厅参考价与各地点真实高清图","prepare")
+            self._trace("正在验证景点与住宿实景；自主餐食不查询餐厅" if c.get("self_arranged_meals") else "正在并行验证餐厅参考价与各地点真实高清图","prepare")
             photos,food_rates=publication_inventory.venue_inventory(self,c,rates)
             self._check_cancelled()
-            photos,food_rates=publication_inventory.recover_meal_inventory(self,c,rates,photos,food_rates)
+            if not c.get("self_arranged_meals"):photos,food_rates=publication_inventory.recover_meal_inventory(self,c,rates,photos,food_rates)
             self._check_cancelled()
             self.state["publication_photos"]=photos;self.state["publication_food_rates"]=food_rates
             self._trace(f"真实高清图通过 {len(photos)} 处，餐厅已查价 {len(food_rates)} 家","prepare")
         if self.publication and not c.get("edit_day"):
             from . import publication_inventory
-            blocked=publication_inventory.meal_evidence_blocker(self,c)
+            blocked=None if c.get("self_arranged_meals") else publication_inventory.meal_evidence_blocker(self,c)
             if blocked:raise AgentError(blocked)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": SYSTEM_PROMPT},
@@ -2659,6 +2670,8 @@ class TravelAgent:
                 )},
                 {"role":"user","content":f"{c['city']}，{c['days']}天，{c['request']}\n{constraint_lines(c)}\n{self._prefetch_block(c)}"}
             ]
+        if c.get("self_arranged_meals"):
+            messages[0]["content"]+=" 本次用户明确自行安排餐食，不推荐任何餐厅、菜品或医疗安全保证。午餐和晚餐仅用type=rest的独立时间，实际餐食由用户落实。不要写店名。请遵守独立午休及所有出行条件。"
         itinerary: dict[str, Any] | None = None
         issues: list[str] = []
         iterations = 0
@@ -2766,6 +2779,10 @@ class TravelAgent:
                         if isinstance(number,int) and 1<=number<=int(c.get("days") or 0):
                             day["date"]=(date.fromisoformat(c["start_date"])+timedelta(days=number-1)).isoformat()
             self._normalize_publication_venues(parsed,c)
+            if c.get("self_arranged_meals"):
+                from . import self_meals
+                try:self_meals.ensure(parsed,c)
+                except ValueError as exc:raise AgentError(str(exc)) from exc
             duplicated_meals=recovery.limit_redundant_meals(parsed,c)
             if duplicated_meals:
                 self._trace("严格活动时长下精简未指定的重复餐次（保留正常餐食与用户点名餐厅）："+"、".join(duplicated_meals),"validation")
@@ -3472,7 +3489,7 @@ def render_markdown(result: dict[str, Any], *, include_diagnostics: bool = False
         if photos: lines.extend([f'本日影像：{photos[0][0]}（地图地点配图见 PDF/随身版）',""])
         for item in day.get("items") or []:
             if journal.accounting(item): continue
-            kind=zh_labels.item_type(item.get("type"))
+            kind=zh_labels.item_kind(item)
             lines.append(f'**{journal.span(item)} · {journal.text(item.get("name"),"未命名地点")}**  ·  {kind}  ·  {journal.price(item)}')
             note=journal.item_notes(item)
             mode=journal.item_mode(item)

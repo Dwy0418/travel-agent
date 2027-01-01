@@ -33,6 +33,8 @@ def number(value, default=0):
 
 def limit_minutes(c):
     cap = number(c.get("max_daily_hours"))
+    if cap <= 0 and c.get("self_arranged_meals"):
+        cap=number(c.get("daily_hours"),config.DAILY_HOURS)
     if cap <= 0:
         return 0
     return int(min(cap, number(c.get("daily_hours"), cap) or cap)*60)
@@ -155,16 +157,16 @@ def _slots(items, day, c, index, total, rest_id=None, rest_minutes=0, durations=
             dom=_clamp(dom,min(540,a),max(1260,b)-dur)
         else:
             dom=[(min(540,a),max(1260,b)-dur)]
-        if kind in MEALS:
-            if 660<=a<960:
+        if kind in MEALS or item.get("self_arranged_meal"):
+            if item.get("self_arranged_meal")=="lunch" or (not item.get("self_arranged_meal") and 660<=a<960):
                 dom=_clamp(dom,660,930 if c.get("local_self_drive") else 870)
-            elif a>=960:
+            elif item.get("self_arranged_meal")=="dinner" or a>=960:
                 dom=_clamp(dom,960,1440-dur)
             else:
                 dom=_clamp(dom,0,659)
         if rest_id==id(item):
             # Actual overlap with 11:30–14:30 must meet the independent rest requirement.
-            if kind!="rest" or dur<rest_minutes:
+            if kind!="rest" or item.get("self_arranged_meal") or dur<rest_minutes:
                 raise ScheduleConflict("午间独立休息时长不足")
             dom=_clamp(dom,MIDDAY[0]+rest_minutes-dur,MIDDAY[1]-rest_minutes)
         if (active or phys) and not item.get("long_haul"):
@@ -282,7 +284,7 @@ def _rest_variants(items, need):
         yield items,None,{},False
         return
     # Prefer an existing independent rest, extending a flexible one if necessary.
-    rests=[it for it in items if it.get("type")=="rest"]
+    rests=[it for it in items if it.get("type")=="rest" and not it.get("self_arranged_meal")]
     for it in sorted(rests,key=lambda x:(not _fixed(x),-min(_duration(x),need))):
         duration=_duration(it)
         if duration>=need or not _fixed(it):
@@ -312,7 +314,7 @@ def audit_day(day,c,index=0,total=None):
     valid_rest=None
     if rest:
         for it in items:
-            if it.get("type")!="rest":
+            if it.get("type")!="rest" or it.get("self_arranged_meal"):
                 continue
             a,b=v.parse_hm(it.get("start")),v.parse_hm(it.get("end"))
             if a is not None and b is not None and min(b,870)-max(a,690)>=rest:

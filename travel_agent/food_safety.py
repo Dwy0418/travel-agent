@@ -63,11 +63,12 @@ def requirements(c):
 
 
 def report(c):
-    labels=requirements(c)
+    from . import self_meals
+    labels=requirements(c);own=self_meals.enabled(c) and not self_meals.scope_issue(c)
     return {"required":bool(labels),"labels":labels,"checked_at":CHECKED,
             "scope":"饮食过敏资料核对 · 不是某道菜、门店或医疗安全证明",
-            "release_allowed":not labels,
-            "reason":("明确饮食过敏条件需要逐店、逐菜品核对配料、制备与交叉接触；当前没有独立证据闭合完整餐饮安排。" if labels else "本次未识别明确的食物过敏或医学饮食条件；普通偏好仍按实际公开餐厅信息安排，不作过敏安全保证。"),
+            "release_allowed":not labels or own,
+            "reason":(self_meals.NOTICE if own else "明确饮食过敏条件需要逐店、逐菜品核对配料、制备与交叉接触；当前没有独立证据闭合完整餐饮安排。" if labels else "本次未识别明确的食物过敏或医学饮食条件；普通偏好仍按实际公开餐厅信息安排，不作过敏安全保证。"),
             "rows":[
                 {"title":"先明确本次饮食条件","ask":"具体需要避开的食物是什么？同行人是否另有独立要求？无需上传病历或个人证明。"},
                 {"title":"预订或出发前核对具体门店","ask":"向餐厅说明需避开的食物，请其确认计划日期可提供的具体菜品、全部配料、酱汁及烹调用油。"},
@@ -77,6 +78,8 @@ def report(c):
 
 
 def blocker(c):
+    from . import self_meals
+    if self_meals.enabled(c):return self_meals.scope_issue(c)
     r=report(c)
     if not r["required"]:return ""
     return ("本次明确的饮食安全条件（"+"、".join(r["labels"])+"）尚无完整餐饮证据："

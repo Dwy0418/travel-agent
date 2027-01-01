@@ -426,6 +426,8 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     for key, value in profile.DEFAULTS.items():
         s.setdefault("f_" + key, value)
     s.setdefault("f_dietary", "")
+    s.setdefault("f_self_arranged_meals",False)
+    s.setdefault("f_self_meal_budget_pp_day",80.0)
     s.setdefault("f_must_do", "")
     s.setdefault("f_hotel_requirements", "")
     s.setdefault("f_scenarios", [])
@@ -563,8 +565,14 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             st.button("保存以上限制为我的常用值",key="save_common_needs",on_click=save_common_needs,width="stretch",
                       help="只在明确点击后保存四项操作性限制到本机；不保存个人身份或病史，不变更原消费偏好。")
             st.text_input("忌口或饮食要求", key="f_dietary", placeholder="例如：素食、不吃辣、花生过敏", max_chars=80)
-            from . import food_safety
-            food_context={"dietary":s.get("f_dietary"),"request":s.get("f_idea")}
+            from . import food_safety,self_meals
+            st.checkbox("本次自行安排餐食（不推荐餐厅）",key="f_self_arranged_meals",
+                        help="显式选择后仅保留午晚餐时间及预算预留，不证实餐食或过敏原安全；目前支持同城全日非自驾行程。")
+            if s.get("f_self_arranged_meals"):
+                st.number_input("日人均自主餐食预算（元）",min_value=1.0,max_value=10000.0,step=10.0,key="f_self_meal_budget_pp_day")
+                st.caption(self_meals.NOTICE)
+            food_context={"dietary":s.get("f_dietary"),"request":s.get("f_idea"),"city":s.get("f_city"),"origin":s.get("f_origin"),"local_only":local,
+                          "self_arranged_meals":s.get("f_self_arranged_meals") is True,"self_meal_budget_pp_day":s.get("f_self_meal_budget_pp_day")}
             food_report=food_safety.report(food_context)
             if food_report["required"]:
                 with st.container(key="food_safety_guide"):
@@ -667,7 +675,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             elif s.get("f_strict_accessibility") or "无障碍" in (from_text.get("hard") or []):
                 from . import accessibility_evidence
                 s["_form_hint"] = accessibility_evidence.blocker(access_context)
-            elif (food_block:=food_safety.blocker({"dietary":s.get("f_dietary"),"request":s.get("f_idea")})):
+            elif (food_block:=food_safety.blocker(food_context)):
                 s["_form_hint"]=food_block
             elif not missing:
                 s["_run_now"] = True

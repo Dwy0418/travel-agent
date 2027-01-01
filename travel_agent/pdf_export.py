@@ -681,7 +681,7 @@ def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact
     _kicker(pdf,"FIELD NOTES  /  TIMELINE")
     for row,item in enumerate(items):
         if journal.accounting(item):continue
-        kind=zh_labels.item_type(item.get("type"))
+        kind=zh_labels.item_kind(item)
         detail=journal.item_notes(item,include_price=False)
         mode=journal.item_mode(item)
         if mode and mode!="无需移动":
@@ -925,35 +925,34 @@ def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False, show_
         if stay_requirement and any(t["category"]=="hotel" for t in prep["tasks"]):
             _text(pdf,"向所选酒店逐一确认住宿条件："+stay_requirement,9,INK,4.7)
         x=pdf.l_margin;right=x+29;width=pdf.epw-29
+        title_h,status_h,note_h,stage_h,gap=(4.7,4,3.9,5.3,.7) if continuous else (5.1,4.4,4.2,6,1.4)
         for stage in preparation.STAGES:
             stage_tasks=[t for t in prep["tasks"] if t["stage"]==stage]
             if not stage_tasks: continue
             if pdf.will_page_break(30): pdf.add_page();_kicker(pdf,"PREPARATION / CONT.")
-            pdf.ln(1.4)
-            _text(pdf,stage,11,RUST,6,family="serif")
+            pdf.ln(gap)
+            _text(pdf,stage,11,RUST,stage_h,family="serif")
             for task in stage_tasks:
                 title=f"{task['title']}（{task['when']}）"
                 status=("办理建议 · "+task["action"].removeprefix("已") if prep.get("private_hidden") else "已自行确认" if task["done"] else "未标记 · "+task["action"].removeprefix("已"))
                 note=task.get("source_note") or (task["detail"] if task["category"] in ("dietary","comfort") else "")
                 pdf.set_font("noto",size=9.7)
-                lines=pdf.multi_cell(width,5.1,_clean(title),dry_run=True,output="LINES")
+                lines=pdf.multi_cell(width,title_h,_clean(title),dry_run=True,output="LINES")
                 pdf.set_font("noto",size=8)
-                note_lines=pdf.multi_cell(width,4.2,_clean(note),dry_run=True,output="LINES") if note else []
-                height=5.1*max(1,len(lines))+4.4+4.2*len(note_lines)+2
+                note_lines=pdf.multi_cell(width,note_h,_clean(note),dry_run=True,output="LINES") if note else []
+                height=title_h*max(1,len(lines))+status_h+note_h*len(note_lines)+2
                 if pdf.will_page_break(height):
                     pdf.add_page();_kicker(pdf,"PREPARATION / CONT.");_text(pdf,stage,10,RUST,5.5)
                 y=pdf.get_y()
-                _text(pdf,task["due"] or "日期确定后",9,MUTED,5.1,x,27)
+                _text(pdf,task["due"] or "日期确定后",9,MUTED,title_h,x,27)
                 pdf.set_xy(right,y)
-                _text(pdf,title,9.7,INK,5.1,right,width)
-                _text(pdf,status,8,MUTED,4.4,right,width)
-                if note:_text(pdf,note,8,MUTED,4.2,right,width)
+                _text(pdf,title,9.7,INK,title_h,right,width)
+                _text(pdf,status,8,MUTED,status_h,right,width)
+                if note:_text(pdf,note,8,MUTED,note_h,right,width)
                 pdf.ln(.6)
         _text(pdf,"每日行程中的来源链接可供办理参考；在随风行前准备页标记实际完成情况。",8,MUTED,4.2)
         pdf.ln(2)
         _rule(pdf)
-    if pdf.will_page_break(24):pdf.add_page()
-    _kicker(pdf,"TRAVEL NOTES")
     tips=list(dict.fromkeys(str(t).strip() for t in v["tips"] if str(t).strip()))
     # The model's day-by-day recap predates final venue selection. It duplicates the
     # authoritative itinerary and can refer to superseded hotels; never publish it.
@@ -969,8 +968,19 @@ def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False, show_
         elif entry:
             relevant=preparation.filter_execution_tip(result,str(entry))
             if relevant:tips.append(relevant)
+    # The self-arranged meal condition already appears in the timeline, cost
+    # ledger and preparation task. Keep safety/weather notes without repeating
+    # identical scope text as a separate mostly-empty page.
+    if (result.get("constraints") or {}).get("self_arranged_meals"):
+        tips=[t for t in tips if not t.startswith(("本次餐食由你自行落实","按真实地点导航。用餐内容和地点由本人决定"))]
+    tips=list(dict.fromkeys(tips))
+    if tips:
+        pdf.set_font("noto",size=9)
+        first_lines=pdf.multi_cell(pdf.epw-13,4.3,_clean(tips[0]),dry_run=True,output="LINES")
+        if pdf.will_page_break(6+4.3*max(1,len(first_lines))+3.2):pdf.add_page()
+        _kicker(pdf,"TRAVEL NOTES")
     # A short numbered checklist, not a separate repeated title for every sentence.
-    for n,tip in enumerate(dict.fromkeys(tips),1):
+    for n,tip in enumerate(tips,1):
         # Preflight the full copy column before drawing the number. Otherwise the
         # number auto-breaks, the saved previous-page y creates an orphan page.
         pdf.set_font("noto",size=9)

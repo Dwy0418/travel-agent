@@ -263,7 +263,14 @@ def build(result, *, today=None):
 
     meal_items = [item for _,_,item in flat if item.get("type") in MEALS]
     dietary = _s(c.get("dietary"))
-    if dietary:
+    if c.get("self_arranged_meals") is True:
+        from . import self_meals
+        meals=[item for d in days for item in d.get("items") or [] if item.get("self_arranged_meal")]
+        add("dietary",STAGES[1],"落实自主餐食",
+            "实际食品、用餐地点及安全由本人按适用专业指导与店家确认；日人均额度已预留，不代办。" ,
+            "全程午晚餐",_due(start,-2),("self-arranged",c.get("self_meal_budget_pp_day"),[_timing(x) for x in meals]),
+            meals,"我已按本人条件落实实际餐食")
+    elif dietary:
         names = "、".join(dict.fromkeys(_s(x.get("name")) for x in meal_items if x.get("name")))
         add("dietary",STAGES[1],"确认饮食要求",
             "按实际餐厅逐一确认能否满足「"+dietary+"」；有过敏需求时，以餐厅确认的食材及交叉接触情况为准。"

@@ -86,7 +86,7 @@ def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=Fal
             _fail("跨城途中简餐已经列入前序，无法可靠估计剩余车程；抵达后再调整")
     cap=schedule.limit_minutes(c) or int(max(1,schedule.number(c.get("daily_hours"),10))*60)
     need=ceil(schedule.number(c.get("min_rest_minutes")))
-    rest_ids=[id(it) for it in items if it.get("type")=="rest" and schedule._duration(it)>=need] if need else [None]
+    rest_ids=[id(it) for it in items if it.get("type")=="rest" and not it.get("self_arranged_meal") and schedule._duration(it)>=need] if need else [None]
     if not rest_ids:_fail("原安排没有可保留的独立午休")
     flexible=[it for it in items[index:] if allow_shorten and it.get("type")=="attraction"
               and not schedule._fixed(it) and not v.required_place(it,c) and schedule._duration(it)>60]

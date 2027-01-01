@@ -231,6 +231,23 @@ class Interface(TestCase):
             self.assertEqual(payload["budget"], 4600)
             self.assertEqual(payload["origin"], payload["city"])
 
+    def test_explicit_self_arranged_meals_reach_agent(self):
+        a = self.a
+        a.text_area(key="f_idea").set_value("乌鲁木齐当地一日游，两个人预算1500元").run()
+        a.selectbox(key="f_origin").set_value(studio.LOCAL).run()
+        a.text_input(key="f_dietary").set_value("花生过敏").run()
+        a.checkbox(key="f_self_arranged_meals").set_value(True).run()
+        a.number_input(key="f_self_meal_budget_pp_day").set_value(80.0).run()
+        with patch.object(config, "require_keys", return_value=[]), patch.object(
+            agent.TravelAgent, "run_two_stage", side_effect=agent.AgentError("离线界面测试不调用正式修复")
+        ) as run:
+            self.click("trip_go")
+            self.assertTrue(run.called)
+            payload = run.call_args.args[1]
+            self.assertTrue(payload["self_arranged_meals"])
+            self.assertEqual(payload["self_meal_budget_pp_day"], 80)
+            self.assertEqual(payload["origin"], payload["city"])
+
     def test_luxury_choices_and_manual_budget(self):
         a = self.a
         a.selectbox(key="f_budget_style").set_value("品质奢华").run()

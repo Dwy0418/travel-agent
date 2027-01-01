@@ -109,6 +109,10 @@ def item_type(value: Any) -> str:
     return ITEM_TYPE_LABELS.get(_clean(value), "其他")
 
 
+def item_kind(item: dict[str,Any]) -> str:
+    return "自主用餐" if item.get("self_arranged_meal") else item_type(item.get("type"))
+
+
 def transport(value: Any) -> str:
     """行程表「交通」列。空值 / none 显示「无需移动」。"""
     return TRANSPORT_LABELS.get(_clean(value), "无需移动")

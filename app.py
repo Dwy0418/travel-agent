@@ -5260,6 +5260,8 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
     st.session_state["f_rooms"] = int(payload.get("rooms") or (st.session_state["f_people"] + 1) // 2)
     st.session_state["f_rooms_custom"] = payload.get("rooms") is not None
     st.session_state["f_hotel_requirements"] = str(payload.get("hotel_requirements") or "")
+    st.session_state["f_self_arranged_meals"]=payload.get("self_arranged_meals") is True
+    st.session_state["f_self_meal_budget_pp_day"]=float(payload.get("self_meal_budget_pp_day") or 80)
     for key, value in profile.normalize_needs(payload).items():
         if key in payload:
             st.session_state["f_" + key] = value
@@ -8945,6 +8947,8 @@ def _state_snapshot() -> dict[str, Any]:
         "transport_priority": st.session_state.get("f_transport_priority", profile.DEFAULTS["transport_priority"]),
         "pace": st.session_state.get("f_pace", profile.DEFAULTS["pace"]),
         "dietary": st.session_state.get("f_dietary", ""),
+        "self_arranged_meals": st.session_state.get("f_self_arranged_meals") is True,
+        "self_meal_budget_pp_day": st.session_state.get("f_self_meal_budget_pp_day",80),
         "must_do": st.session_state.get("f_must_do", ""),
         "transport_mode": st.session_state.get(
             "f_transport_mode",
@@ -8995,6 +8999,8 @@ def _payload_from_state() -> dict[str, Any]:
         "transport_priority": snap["transport_priority"],
         "pace": snap["pace"],
         "dietary": snap["dietary"],
+        "self_arranged_meals": snap["self_arranged_meals"],
+        "self_meal_budget_pp_day": snap["self_meal_budget_pp_day"],
         "must_do": snap["must_do"],
         "transport_mode": _transport_mode_code(snap.get("transport_mode")),
         "start_date": start.isoformat(),
@@ -9123,6 +9129,7 @@ AGENT_PAYLOAD_KEYS = (
     "transport_priority",
     "pace",
     "dietary",
+    "self_arranged_meals","self_meal_budget_pp_day",
     "must_do",
     "transport_mode",
     "start_date",
@@ -9692,7 +9699,7 @@ def _finish_plan_job(job: _PlanJob) -> None:
         # 多套方案：先进对比页，用户挑一套才落到结果页
         for item in job.results:
             item.setdefault("guide_tips",
-                            tips.collect_from_text(str(job.payload.get("idea") or "")))
+                            [] if job.payload.get("self_arranged_meals") else tips.collect_from_text(str(job.payload.get("idea") or "")))
         st.session_state["_plan_choices"] = list(job.results)
         return
     result = (job.results[0] if len(job.results)==1 else job.result) or {}
@@ -9708,7 +9715,7 @@ def _finish_plan_job(job: _PlanJob) -> None:
     if not (result.get("itinerary") or {}).get("days"):
         st.session_state["_plan_error"] = "没有收到完整的行程，请保留条件重试。"
         return
-    result.setdefault("guide_tips", tips.collect_from_text(str(job.payload.get("idea") or "")))
+    result.setdefault("guide_tips", [] if job.payload.get("self_arranged_meals") else tips.collect_from_text(str(job.payload.get("idea") or "")))
     _reset_trip_controls()
     st.session_state["result"] = result
     if job.outline:

@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety, self_meals
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -76,8 +76,8 @@ def build():
 def take(d,keys):
     return {k:d[k] for k in keys.split() if k in d and isinstance(d[k],(str,float,int,bool))}
 
-PREP_CONTEXT = "rooms local_only transport_mode hotel_requirements hotel_style dietary max_walk_km min_rest_minutes max_daily_hours strict_accessibility"
-PREP_ROW = "name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul roadtrip_rental lat lng"
+PREP_CONTEXT = "rooms local_only transport_mode hotel_requirements hotel_style dietary max_walk_km min_rest_minutes max_daily_hours strict_accessibility self_arranged_meals self_meal_budget_pp_day"
+PREP_ROW = "name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul roadtrip_rental lat lng self_arranged_meal"
 
 
 def prepare_current_plan(p):
@@ -112,7 +112,7 @@ def present(r, reference=None):
         rows=[]
         for index,row in enumerate(day.get('items') or []):
             if not row.get('name'): continue
-            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source gateway_action roadtrip_anchor long_haul_mode reference_budget_cap activity_buffer_before coordinate_system query_city')
+            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source gateway_action roadtrip_anchor long_haul_mode reference_budget_cap activity_buffer_before coordinate_system query_city self_arranged_meal')
             if row.get('type') in ('hotel','accommodation'):x['hotel_quality']=hotel_quality.public(row)
             x['source_index']=index
             x['navigation']=navigation.links_for(r,day_number-1,index)
@@ -153,7 +153,7 @@ def present(r, reference=None):
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),source_ref=reference,
                 route_title=journal.route_title(r),cover_title=journal.cover_title(r),edition_id=journal.edition_id(r),date_label=journal.reference_date_label(r),editorial_cover=editorial,
-                comparison=profile,route_atlas=atlas,hotel_quality=hotel_quality.summary(r),
+                comparison=profile,route_atlas=atlas,hotel_quality=hotel_quality.summary(r),self_arranged_meals=self_meals.enabled(c),
                 formal_budget={'total':overview['total'],'cap':overview['cap'],'pending':overview['pending'],'missing_stays':overview['missing_stays'],'caption':journal.budget_caption(overview)} if r.get('release_checked') else None,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
                 preparation=prep,prep_warning=prep_warning,visit_progress=visit,visit_warning=visit_warning,
@@ -212,6 +212,10 @@ def payload(p):
     if d['rooms']>d['people']:raise ValueError
     if d.get('strict_accessibility') or '无障碍' in d.get('hard',[]):
         raise FormIssue(accessibility_evidence.blocker(d))
+    if 'self_arranged_meals' in p and type(p['self_arranged_meals']) is not bool:raise FormIssue('请明确是否自行安排餐食。')
+    d['self_arranged_meals']=p.get('self_arranged_meals') is True
+    d['self_meal_budget_pp_day']=p.get('self_meal_budget_pp_day')
+    if (scope_block:=self_meals.scope_issue(d)):raise FormIssue(scope_block)
     if (food_block:=food_safety.blocker({**d,'request':text})):raise FormIssue(food_block)
     if p.get('companion'):d['companions']=[str(p['companion'])[:20]]
     d.update(confirmed=True,request=text,budget_custom=p.get('budget_custom') is True,per_person=None)
@@ -271,7 +275,7 @@ def _expired_job():
     return {'error':'刚才的规划已暂停、失效或不在本机服务中。原旅行条件保留；重新开始需要再次确认。','code':'JOB_EXPIRED'}
 
 def handle(op,p):
-    if op=='food_safety':return {'report':food_safety.report({'dietary':p.get('dietary'),'idea':p.get('idea')})}
+    if op=='food_safety':return {'report':food_safety.report(p)}
     if op=='accessibility':
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
         context['request']=str(p.get('idea') or '')[:500]
