@@ -93,6 +93,50 @@ def fill_days(plan, c, candidates, weather):
     return sorted(filled)
 
 
+def limit_redundant_meals(plan,c):
+    """Do not let unrequested repeated lunch/dinner venues consume an explicit slow-day cap.
+
+    Preserve every explicitly named/locked venue and one normal meal per slot.
+    This runs before the actual venue/route lookup, so any later route and price
+    calculation is based only on the retained itinerary, never stale legs.
+    """
+    if not c.get("max_daily_hours") or c.get("edit_day"):
+        return []
+    request=str(c.get("request") or "")
+    if any(w in request for w in ("美食之旅","专门逛吃","吃遍","美食巡游","小吃巡游","逐家尝","多家餐厅")):
+        return []
+    removed=[]
+    for day in plan.get("days") or []:
+        items=day.get("items") or []
+        groups={}
+        for item in items:
+            if item.get("type") not in ("food","meal","restaurant"):continue
+            start=validator.parse_hm(item.get("start"))
+            if start is None:continue
+            group="breakfast" if start<660 else "lunch" if start<960 else "dinner"
+            groups.setdefault(group,[]).append(item)
+        drop=set()
+        for group,rows in groups.items():
+            if len(rows)<=1:continue
+            protected=[x for x in rows if validator.required_place(x,c)
+                       or (str(x.get("name") or "").strip() and str(x["name"]).strip() in request)]
+            if protected:
+                keep={id(x) for x in protected}
+            else:
+                def score(x):
+                    t=validator.parse_hm(x.get("start"))
+                    meal_clock=720 if group=="lunch" else 960 if group=="dinner" else 480
+                    return (abs(t-meal_clock),items.index(x))
+                keep={id(min(rows,key=score))}
+            for item in rows:
+                if id(item) not in keep:
+                    drop.add(id(item))
+                    removed.append(str(item.get("name") or "重复餐次"))
+        if drop:
+            day["items"]=[x for x in items if id(x) not in drop]
+    return removed
+
+
 def limit_visits(plan, constraints, candidates):
     """慢节奏行程删减超量的可选景点，保留预约、点名景点和用餐住宿。"""
     limit = constraints.get("max_attractions")

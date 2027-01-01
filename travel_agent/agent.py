@@ -2688,7 +2688,10 @@ class TravelAgent:
                 )
                 continue
             self.state.pop("truncated", None)
-            self._normalize_publication_venues(parsed,c)
+            self._normalize_publication_venues(parsed,c)
+            duplicated_meals=recovery.limit_redundant_meals(parsed,c)
+            if duplicated_meals:
+                self._trace("严格活动时长下精简未指定的重复餐次（保留正常餐食与用户点名餐厅）："+"、".join(duplicated_meals),"validation")
             if self.publication:
                 recovery.canonical_required_sights(parsed,c,self._attraction_pool())
             if c.get("local_self_drive"):

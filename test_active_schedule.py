@@ -216,6 +216,19 @@ class ActiveSchedule(unittest.TestCase):
             changed=publication_routes.repair_walking_budget([pair],routes,plan,cons,lambda _pair:quote,skip=skip)
             self.assertFalse(changed);self.assertEqual(routes,[walk])
 
+    def test_redundant_unrequested_lunches_pruned_before_route_lookup(self):
+        from travel_agent import recovery
+        d=day(1,False)
+        d["items"].insert(3,venue("模型多塞的午餐","food","13:15","14:00"))
+        d["items"].insert(4,venue("点名餐厅","food","14:00","14:30"))
+        q={"days":[d]}
+        removed=recovery.limit_redundant_meals(q,c(1,request="必去馆1，点名餐厅"))
+        self.assertIn("模型多塞的午餐",removed)
+        self.assertFalse(any(x["name"]=="模型多塞的午餐" for x in d["items"]))
+        self.assertTrue(any(x["name"]=="点名餐厅" for x in d["items"]))
+        self.assertTrue(any(x["name"]=="晚餐1" for x in d["items"]))
+        self.assertTrue(any(x["name"]=="必去馆1" for x in d["items"]))
+
     def test_final_release_gate_detects_stale_status(self):
         r=dict(status="ok",constraints=c(1),itinerary=dict(days=[day(1,False)]))
         faults=journal.release_problems(r)
