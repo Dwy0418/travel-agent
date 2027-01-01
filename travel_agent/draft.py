@@ -7,7 +7,7 @@ import re
 import time
 from datetime import date, timedelta
 
-from . import agent, llm, tools
+from . import agent, llm, profile, tools
 
 NOTICE = "市内草稿 · 时间和费用是建议值。未核实营业时间、票价、天气和交通，不含住宿和往返费用。"
 SYSTEM = """你是国内市内旅行选点助手。只输出一个 JSON 对象，按已确认字段逐日给出建议。
@@ -92,6 +92,8 @@ def parse(raw, c):
 def generate(payload, cancelled=lambda: False):
     start = time.monotonic()
     c = agent.build_constraints(payload)
+    if c.get("strict_accessibility"):
+        raise agent.AgentError(profile.accessibility_blocker())
     fields = {
         k: c.get(k)
         for k in (
@@ -102,6 +104,8 @@ def generate(payload, cancelled=lambda: False):
             "budget",
             "companions",
             "preferences",
+            "budget_style", "hotel_style", "food_style", "pace", "transport_priority",
+            "max_walk_km", "min_rest_minutes", "max_daily_hours", "daily_hours", "dietary", "hotel_requirements",
             "avoid",
             "hard",
             "foods",

@@ -335,6 +335,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
             raw["companions"] = [saved["companion"]]
     nat = natural.extract_all(request)
     selected = profile.normalize(raw, text=request)
+    trip_needs = profile.normalize_needs({**profile.infer_needs(request), **raw})
     must_do_nat = natural.extract_all(selected["must_do"])
 
     # 冲突规则：原话写明的天数 / 人数 / 预算优先于下拉框，与前端填写口径一致。
@@ -381,6 +382,10 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
 
     avoid = _merge_tags(raw.get("avoid"), nat["avoid"])
     hard = _merge_tags(raw.get("hard"), nat["hard"])
+    if "无障碍" in hard:
+        trip_needs["strict_accessibility"] = True
+    if trip_needs["strict_accessibility"] and "无障碍" not in hard:
+        hard.append("无障碍")
     foods = _merge_tags(_merge_tags(raw.get("foods"), nat["foods"]), must_do_nat["foods"])
     styles = _merge_tags(_merge_tags(raw.get("styles"), nat["styles"]), must_do_nat["styles"])
 
@@ -445,7 +450,9 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         "companions": companions,
         "preferences": preferences,
         "start_date": start.isoformat(),
-        "daily_hours": 10 if local_self_drive else config.DAILY_HOURS,
+        **trip_needs,
+        "daily_hours": min(10 if local_self_drive else config.DAILY_HOURS, trip_needs["max_daily_hours"])
+            if trip_needs["max_daily_hours"] else (10 if local_self_drive else config.DAILY_HOURS),
         "food_per_person_per_day": tools._to_float(raw.get("food_per_person_per_day")),
         "hotel_per_night": tools._to_float(raw.get("hotel_per_night")),
         **selected,
@@ -466,7 +473,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         "slow_pace": slow_pace,
         "max_attractions": 2 if slow_pace else config.MAX_ATTRACTIONS_PER_DAY,
         "dwell_hours": 4 if slow_pace else 5,
-        "rest_required": slow_pace,
+        "rest_required": bool(slow_pace or trip_needs["min_rest_minutes"]),
         # 全维度抽取的其余维度：避雷 / 硬需求 / 美食 / 风格，validator 会硬校验其中可判定的部分。
         "avoid": avoid,
         "hard": hard,
@@ -601,6 +608,13 @@ def constraint_lines(c: dict[str, Any]) -> str:
         lines.append(f"- 一定要安排：{c['must_do']}；若无法查到真实地点，明确说明未满足，不要杜撰")
     if c.get("budget_conflict"):
         lines.append("- 消费档次与明确预算有冲突：预算上限优先；在上限内尽量保留用户看重的品质，做不到的项目要如实说明")
+    if c.get("max_walk_km"):
+        lines.append(f"- 单日步行估算总上限 {c['max_walk_km']:g} 公里（含园内步行及已查点间步行）；"
+                     "不得通过缩改数字假装达标，路线不足则减少非必去点或明示无法证明。")
+    if c.get("min_rest_minutes"):
+        lines.append(f"- 必须在 11:30–14:30 窗口留下实际休息至少 {c['min_rest_minutes']} 分钟，type=rest；餐食不抵扣独立休息需求。")
+    if c.get("max_daily_hours"):
+        lines.append(f"- 用户确认单日活动上限 {c['daily_hours']:g} 小时；不包括睡眠，包含餐饮、游览、接驳。首站至最后一项活动的时间跨度不得超过上限；短日可推迟第一站、提前晚餐至16:00之后或减少景点。")
     if c.get("slow_pace"):
         lines.append(
             f"- 体力与节奏（必须执行）：每天最多 {c['max_attractions']} 个景点，"
@@ -1142,23 +1156,27 @@ class TravelAgent:
                         slot = validator._free_slot([x for x in items if x is not stay], 30, (19*60+30, 23*60))
                         if slot[0]:
                             stay["start"], stay["end"] = slot
-            for kind, start, end in (("food", "12:00", "13:00"), ("food", "18:00", "19:00"),
+            # A short active day should not be forced into the normal 18:00 dinner slot.
+            dinner_start = "16:00" if c.get("max_daily_hours") and c["daily_hours"] <= 7.5 else "18:00"
+            dinner_end = "17:00" if dinner_start == "16:00" else "19:00"
+            for kind, start, end in (("food", "12:00", "13:00"), ("food", dinner_start, dinner_end),
                                      ("hotel", "19:30", "20:00")):
+                dinner = kind == "food" and start == dinner_start
                 if kind == "hotel" and index == len(days) - 1:
                     continue
                 if kind == "food" and itinerary.get("_roadtrip_compiled"):continue
-                if kind == "food" and not c.get("complete_meals") and start == "18:00":
+                if kind == "food" and not c.get("complete_meals") and dinner:
                     continue
                 if kind == "food" and index == len(days) - 1 and c.get("return_time"):
                     if validator.parse_hm(c["return_time"]) <= validator.parse_hm(end):
                         continue
                 matches = [it for it in items if it.get("type") == kind and
-                           (kind == "hotel" or ((validator.parse_hm(it.get("start")) or 0) >= 960) == (start == "18:00"))]
+                           (kind == "hotel" or ((validator.parse_hm(it.get("start")) or 0) >= 960) == dinner)]
                 if matches:
                     continue
                 if kind == "food":
                     rest = next((it for it in items if it.get("type") == "rest" and
-                                 "午餐" in str(it.get("name")) and start == "12:00"), None)
+                                 "午餐" in str(it.get("name")) and start == "12:00" and not c.get("min_rest_minutes")), None)
                     if rest:
                         rest.update(type="food", name="", cost=0)
                         continue
@@ -1965,6 +1983,7 @@ class TravelAgent:
             f"{request or '按默认偏好规划'}\n\n"
             "用户确认后的城市、天数、人数、日期和预算优先于原句。\n"
             "【从大致想法提取的约束（必须执行，不能只把原话抄一遍）】\n"
+            f"{constraint_lines(c)}\n"
             f"- 同行人：{'、'.join(c.get('companions') or []) or '无'}\n"
             f"- 偏好：{c.get('preferences') or '无'}\n"
             f"- 消费档次：{c['budget_style']}；住宿：{c['hotel_style']}；餐饮：{c['food_style']}；"
@@ -2450,6 +2469,10 @@ class TravelAgent:
         payload = dict(constraints)
         payload["request"] = request or payload.get("request") or ""
         c = build_constraints(payload)
+        if c.get("strict_accessibility"):
+            # Current map/price providers have no complete verified accessible route and venue inventory.
+            # Stop early rather than let the model assert unsupported accessibility or spend retry tokens.
+            raise AgentError(profile.accessibility_blocker())
         c["_publication"]=self.publication
         self.state = {
             "user_constraints": c,
@@ -2521,7 +2544,7 @@ class TravelAgent:
                  and not c.get("must_do") and not c.get("hotel_requirements")
                  and not c.get("arrive_time") and not c.get("return_time")
                  and (not c.get("origin") or _same_city_name(c["origin"], c["city"])))
-        if (c.get("complete_meals") or ready) and not c.get("edit_day") and not c.get("visit_targets") and sights:
+        if (c.get("complete_meals") or ready) and not c.get("edit_day") and not c.get("visit_targets") and sights and not any(c.get(k) for k in ("max_daily_hours","min_rest_minutes","max_walk_km")):
             c["complete_meals"] = True
             self.state["prefetched_plan"] = True
             messages = [
@@ -2709,6 +2732,7 @@ class TravelAgent:
             # Reserve meals before assigning venues. For simple round trips the
             # first morning and last evening must also fit the intercity legs.
             if (c.get("complete_meals") and not any(c.get(k) for k in ("edit_day","must_do","arrive_time","return_time"))
+                    and not any(c.get(k) for k in ("max_daily_hours","min_rest_minutes","max_walk_km"))
                     and len(parsed["days"]) > 1 and c.get("origin") and not _same_city_name(c["origin"], c["city"])
                     and c.get("transport_mode") in ("train","high_speed")
                     and not any(x.get("locked") or x.get("reserved") or validator.required_place(x,c)

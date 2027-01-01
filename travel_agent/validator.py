@@ -502,9 +502,10 @@ def autofix_walk_limit(itinerary: dict[str, Any], constraints: dict[str, Any]) -
     返回给用户看的提示；空列表表示当天本来就没超限。
     """
     companions = " ".join(constraints.get("companions") or [])
-    if not (constraints.get("relaxed") or any(w in companions for w in ELDER_WORDS + CHILD_WORDS)):
+    explicit = _to_positive(constraints.get("max_walk_km"), 0)
+    if not (explicit or constraints.get("relaxed") or any(w in companions for w in ELDER_WORDS + CHILD_WORDS)):
         return []
-    limit = config.ELDER_WALK_KM_LIMIT
+    limit = explicit or config.ELDER_WALK_KM_LIMIT
     must_do = str(constraints.get("must_do") or "")
     notices: list[str] = []
     for index, day in enumerate(itinerary.get("days") or []):
@@ -520,14 +521,15 @@ def autofix_walk_limit(itinerary: dict[str, Any], constraints: dict[str, Any]) -
             if total <= limit:
                 break
             name = str(item.get("name") or "").strip()
-            if item.get("reserved") or (name and name in must_do):
+            if required_place(item, constraints) or (name and name in must_do):
                 continue
             items.remove(item)
             attrs.remove(item)
             total -= walk.pop(id(item), 0.0)
             removed.append(name or "景点")
         scaled = False
-        if total > limit and attrs:
+        # 自定义体力限制不能通过改写同一段路程的估算值来伪造满足。
+        if total > limit and attrs and not explicit:
             factor = limit / total
             for item in attrs:
                 item["walk_km"] = round(max(0.1, walk[id(item)] * factor), 1)
@@ -540,11 +542,13 @@ def autofix_walk_limit(itinerary: dict[str, Any], constraints: dict[str, Any]) -
                 note = str(item.get("note") or "").strip()
                 hint = f"园内步行按 {limit:.0f} 公里上限折算，只走精华段"
                 item["note"] = f"{note} · {hint}".strip(" ·") if hint not in note else note
-        parts = [f"第 {index + 1} 天园内步行 {before:.1f} 公里超过同行人 {limit:.0f} 公里上限"]
+        parts = [f"第 {index + 1} 天园内步行 {before:.1f} 公里超过 {limit:g} 公里上限"]
         if removed:
             parts.append(f"已去掉步行量大的「{'」与「'.join(removed)}」")
         if scaled:
             parts.append("其余景点按上限折算园内步行，建议只走精华段、多用摆渡车")
+        elif explicit and total > limit:
+            parts.append("保留必去地点，不篡改步行距离，需重新规划真实可行路线")
         notices.append("；".join(parts))
     return notices
 
@@ -801,6 +805,41 @@ def validate(
                     "请加一条 type=rest 的条目（不少于 45 分钟），并相应减少景点或缩短停留"
                 )
 
+        # 用户明确设置步行或休息硬约束时，独立于人物身份/节奏验证。
+        if _to_positive(constraints.get("max_daily_hours"), 0):
+            # Unlike generic dwell estimations, a user's explicit active-day cap
+            # also covers actual meal and separate rest windows and transfer gaps.
+            active = [item for item in items if item.get("type") in ("attraction", "food", "meal", "rest")]
+            times = [(parse_hm(it.get("start")), parse_hm(it.get("end"))) for it in active]
+            times = [(a, b) for a, b in times if a is not None and b is not None and b > a]
+            span = max((b for _, b in times), default=0) - min((a for a, _ in times), default=0)
+            if span > daily_limit * 60:
+                issues.append(f"{label}实际日程（含餐饮、休息与活动之间接驳）从首站到末站跨越"
+                              f"{span/60:.1f} 小时，超过用户明确的 {daily_limit:g} 小时上限")
+        walk_limit = _to_positive(constraints.get("max_walk_km"), 0)
+        if walk_limit:
+            venue_walk = sum(_park_walk_km(it) for it in attractions)
+            route_walk = 0.0
+            for item in items:
+                route = item.get("route") or {}
+                if route.get("mode") == "walking":
+                    distance = _to_positive(route.get("distance_m"), 0)
+                    route_walk += distance / 1000
+                    if not distance:
+                        issues.append(f"{label}有未核实的点间步行距离，不能确认满足用户步行上限")
+            if venue_walk + route_walk > walk_limit + 1e-6:
+                issues.append(f"{label}园内及已查点间步行估算 {venue_walk + route_walk:.1f} 公里，"
+                              f"超过用户明确的 {walk_limit:g} 公里上限；减少非必去活动或换实际更短路线，勿改写距离数字")
+        rest_limit = _to_positive(constraints.get("min_rest_minutes"), 0)
+        if rest_limit and (attractions or not transport_only_boundary):
+            actual_rest = max(
+                (max(0, min(end, 14*60+30) - max(start, 11*60+30))
+                 for item in items if item.get("type") == "rest"
+                 for start, end in [(parse_hm(item.get("start")), parse_hm(item.get("end")))]
+                 if start is not None and end is not None), default=0)
+            if actual_rest < rest_limit:
+                issues.append(f"{label}应在 11:30–14:30 安排至少 {rest_limit:g} 分钟的独立休息，"
+                              f"当前休息 {actual_rest:g} 分钟；请实际留出休息条目而非将吃饭计为休息")
         for item in attractions:
             seen.setdefault(item.get("name") or "", []).append(label)
 
@@ -903,6 +942,8 @@ def validate(
                     f"用户要带宠物，「{item.get('name')}」属于室内场馆，通常不允许宠物入内；"
                     "请全部换成公园、广场、街区等户外点位（室内馆不能靠备注绕过）"
                 )
+    if constraints.get("strict_accessibility"):
+        issues.append("无障碍硬需求缺少全程可达性可靠证据，不能判定此行程可执行。")
     if constraints.get("accessibility"):
         for item in all_attrs:
             text = f"{item.get('name') or ''} {item.get('note') or ''}"

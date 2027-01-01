@@ -147,9 +147,28 @@ def apply_idea(parse, city_to_region):
     elif found.get("budget"):
         s["f_budget"] = round(found["budget"])
         s["f_budget_custom"] = True
-    for key, value in profile.infer(text).items():
+    for key, value in {**profile.infer(text), **profile.infer_needs(text)}.items():
         s["f_" + key] = value
+        mark_preference_touched("f_" + key)
     s.pop("_form_hint", None)
+
+
+def apply_scenario_suggestions():
+    """明确采用时只补齐未修改的默认项，不覆盖已有预算/具体偏好。"""
+    s = st.session_state
+    defaults = {**profile.DEFAULTS, **profile.NEED_DEFAULTS}
+    for key, value in profile.scenarios_suggestions(s.get("f_scenarios") or []).items():
+        widget_key = "f_" + key
+        if key == "budget_style" and s.get("f_budget_custom"):
+            continue
+        if s.get(widget_key, defaults.get(key)) == defaults.get(key) and widget_key not in (s.get("_preference_touched") or []):
+            s[widget_key] = value
+    s["_scenario_applied"] = True
+
+
+def mark_preference_touched(key):
+    s = st.session_state
+    s["_preference_touched"] = list(set(s.get("_preference_touched") or []) | {key})
 
 
 def mark_budget_custom():
@@ -331,6 +350,8 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 restored = _revive_form_value(key, value)
                 if restored is not None:
                     s[key] = restored
+                    if key[2:] in profile.DEFAULTS or key[2:] in profile.NEED_DEFAULTS:
+                        mark_preference_touched(key)
     for name in ("idea", "people", "days", "budget"):
         s.setdefault("f_" + name, defaults[name])
     s.setdefault("f_start", date.today() + timedelta(days=1))
@@ -343,6 +364,10 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     s.setdefault("f_dietary", "")
     s.setdefault("f_must_do", "")
     s.setdefault("f_hotel_requirements", "")
+    s.setdefault("f_scenarios", [])
+    for key, value in profile.NEED_DEFAULTS.items():
+        s.setdefault("f_" + key, value)
+    s["f_scenarios"] = [name for name in s["f_scenarios"] if name in profile.SCENARIOS]
     if not s["f_rooms_custom"]:
         s["f_rooms"] = max(1, (int(s["f_people"] or 2) + 1) // 2)
     if not s["f_budget_custom"]:
@@ -415,14 +440,26 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                     )
         voice_panel()
         with st.expander("按我的习惯安排 · 可选", expanded=False):
-            st.caption("这些选择会影响酒店、餐饮、交通和每天的节奏；不选就按均衡性价比安排。")
+            st.caption("先准备旅行需求，不必透露年龄、职业、收入或病史。场景只是建议，可组合、可跳过。")
+            st.multiselect("这次更在意什么？", list(profile.SCENARIOS), key="f_scenarios",
+                           placeholder="可选多个场景")
+            suggestions = profile.scenarios_suggestions(s.get("f_scenarios") or [])
+            if suggestions:
+                labels = {"budget_style": "消费", "pace": "节奏", "hotel_style": "住宿",
+                          "food_style": "餐饮", "transport_priority": "交通",
+                          "max_walk_km": "单日步行估算上限（公里）", "min_rest_minutes": "中午休息（分钟）"}
+                st.caption("建议：" + " · ".join(f"{labels.get(k, k)} {v}" for k, v in suggestions.items())
+                           + "。组合时冲突项由你决定，已填的个性化条件不会覆盖。")
+                st.button("采用建议，补齐默认项", key="apply_scenarios", on_click=apply_scenario_suggestions)
+            if s.get("_scenario_applied"):
+                st.caption("已应用可兼容建议，下方条件均可自由修改。")
             row = st.columns(3)
             with row[0]:
-                st.selectbox("消费档次", profile.BUDGET_STYLES, key="f_budget_style")
+                st.selectbox("消费档次", profile.BUDGET_STYLES, key="f_budget_style", on_change=mark_preference_touched, args=("f_budget_style",))
             with row[1]:
-                st.selectbox("住宿偏好", profile.HOTEL_STYLES, key="f_hotel_style")
+                st.selectbox("住宿偏好", profile.HOTEL_STYLES, key="f_hotel_style", on_change=mark_preference_touched, args=("f_hotel_style",))
             with row[2]:
-                st.selectbox("吃饭偏好", profile.FOOD_STYLES, key="f_food_style")
+                st.selectbox("吃饭偏好", profile.FOOD_STYLES, key="f_food_style", on_change=mark_preference_touched, args=("f_food_style",))
             row = st.columns([1, 3])
             with row[0]:
                 st.number_input("房间数", min_value=1, max_value=100, step=1,
@@ -432,9 +469,26 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                               placeholder="例如：电梯、禁烟、两张床、近地铁", max_chars=100)
             row = st.columns(2)
             with row[0]:
-                st.selectbox("市内交通优先考虑", profile.TRANSPORT_PRIORITIES, key="f_transport_priority")
+                st.selectbox("市内交通优先考虑", profile.TRANSPORT_PRIORITIES, key="f_transport_priority", on_change=mark_preference_touched, args=("f_transport_priority",))
             with row[1]:
-                st.selectbox("旅行节奏", profile.PACES, key="f_pace")
+                st.selectbox("旅行节奏", profile.PACES, key="f_pace", on_change=mark_preference_touched, args=("f_pace",))
+            limits = st.columns(3)
+            with limits[0]:
+                st.number_input("单日步行估算上限（公里）", min_value=0.0, max_value=30.0, step=0.5,
+                                key="f_max_walk_km", help="0 表示按默认节奏；计入景区估算与已查点间步行，并非实测路程。",
+                                on_change=mark_preference_touched, args=("f_max_walk_km",))
+            with limits[1]:
+                st.number_input("中午至少休息（分钟）", min_value=0, max_value=180, step=15,
+                                key="f_min_rest_minutes", help="0 表示按默认节奏；指定后排入实际休息条目。",
+                                on_change=mark_preference_touched, args=("f_min_rest_minutes",))
+            with limits[2]:
+                st.number_input("每日活动时长上限（小时）", min_value=0.0, max_value=12.0, step=0.5,
+                                key="f_max_daily_hours", help="0 表示按默认时长；含游览、餐饮及市内接驳。",
+                                on_change=mark_preference_touched, args=("f_max_daily_hours",))
+            st.checkbox("硬需求：全程无台阶 / 无障碍通行", key="f_strict_accessibility",
+                        help="只有真实可达性证据才能满足。目前没有完整证据时不会生成冒充可执行的行程。")
+            if s.get("f_strict_accessibility"):
+                st.warning(profile.accessibility_blocker())
             st.text_input("忌口或饮食要求", key="f_dietary", placeholder="例如：素食、不吃辣、花生过敏", max_chars=80)
             st.text_input("一定要安排", key="f_must_do", placeholder="例如：看日落、吃客家菜、住在老城区", max_chars=120)
             s.setdefault("f_multi", False)
@@ -445,7 +499,10 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             )
         st.caption(
             f"已按「{s['f_budget_style']} · {s['f_hotel_style']} · {s['f_food_style']} · "
-            f"{s['f_transport_priority']}」准备方案；预算 ¥{cap:,.0f}，可以直接开始规划。"
+            f"{s['f_transport_priority']}」准备方案；全程 {people} 人，总预算 ¥{cap:,.0f}（人均 ¥{cap/max(1,people):,.0f}）。"
+            + (f" 单日步行估算 ≤{s['f_max_walk_km']:g} 公里。" if s["f_max_walk_km"] else "")
+            + (f" 中午至少休息 {s['f_min_rest_minutes']} 分钟。" if s["f_min_rest_minutes"] else "")
+            + (f" 单日活动 ≤{s['f_max_daily_hours']:g} 小时。" if s["f_max_daily_hours"] else "")
         )
         if overseas_dest:
             st.caption(
@@ -487,6 +544,8 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             elif s.get("_adjusted_input"):
                 s.pop("_adjusted_input", None)
                 s["_form_hint"] = "部分输入超出允许范围，请确认自动调整后的值，再点击开始规划。"
+            elif s.get("f_strict_accessibility") or "无障碍" in (from_text.get("hard") or []):
+                s["_form_hint"] = profile.accessibility_blocker()
             elif not missing:
                 s["_run_now"] = True
                 st.rerun()
@@ -512,8 +571,10 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             ] + companions
             st.caption("　·　".join(parts))
     # Widget keys disappear on pages that don't render them. Retain the draft separately.
+    # 当前旅行的可达性需求与场景选择只保留在会话；不写入全局本地历史。
     s["_form_draft"] = {k: s[k] for k in list(s) if k.startswith("f_")}
-    _persist_form(s["_form_draft"])
+    _persist_form({k:v for k,v in s["_form_draft"].items()
+                   if k not in ("f_scenarios", "f_strict_accessibility")})
 
 
 def open_detail(card):

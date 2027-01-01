@@ -5257,6 +5257,9 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
     st.session_state["f_rooms"] = int(payload.get("rooms") or (st.session_state["f_people"] + 1) // 2)
     st.session_state["f_rooms_custom"] = payload.get("rooms") is not None
     st.session_state["f_hotel_requirements"] = str(payload.get("hotel_requirements") or "")
+    for key, value in profile.normalize_needs(payload).items():
+        if key in payload:
+            st.session_state["f_" + key] = value
     st.session_state["f_budget"] = int(float(payload.get("budget") or CONSTRAINT_DEFAULTS["budget"]))
     st.session_state["f_budget_custom"] = payload.get("budget") is not None
     selected_profile = profile.normalize(payload, text=str(payload.get("idea") or payload.get("request") or ""))
@@ -8879,6 +8882,7 @@ def _state_snapshot() -> dict[str, Any]:
         "people": st.session_state.get("f_people", CONSTRAINT_DEFAULTS["people"]),
         "rooms": st.session_state.get("f_rooms"),
         "hotel_requirements": st.session_state.get("f_hotel_requirements", ""),
+        **profile.normalize_needs({key: st.session_state.get("f_" + key) for key in profile.NEED_DEFAULTS}),
         "budget": st.session_state.get("f_budget", CONSTRAINT_DEFAULTS["budget"]),
         "budget_custom": bool(st.session_state.get("f_budget_custom")),
         "budget_style": st.session_state.get("f_budget_style", profile.DEFAULTS["budget_style"]),
@@ -8928,6 +8932,7 @@ def _payload_from_state() -> dict[str, Any]:
         "people": int(snap["people"] or CONSTRAINT_DEFAULTS["people"]),
         "rooms": int(snap["rooms"] or 1),
         "hotel_requirements": snap["hotel_requirements"],
+        **profile.normalize_needs(snap),
         "budget": float(snap["budget"] or CONSTRAINT_DEFAULTS["budget"]),
         "budget_custom": snap["budget_custom"],
         "budget_style": snap["budget_style"],
@@ -9049,6 +9054,7 @@ def _idea_input(key: str) -> str:
 
 
 AGENT_PAYLOAD_KEYS = (
+    *profile.NEED_DEFAULTS,
     "origin",
     "city",
     "days",
@@ -9435,6 +9441,9 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         return False
     if not payload.get("city") or not _clean_origin(payload.get("origin")):
         st.session_state["_form_hint"] = "请选择目的地和出发地，已在当地可选「仅规划市内」。"
+        return False
+    if payload.get("strict_accessibility") or "无障碍" in (payload.get("hard") or []):
+        st.session_state["_form_hint"] = profile.accessibility_blocker()
         return False
     if not payload.get("edit_day"):
         st.session_state["_last_payload"] = dict(payload)

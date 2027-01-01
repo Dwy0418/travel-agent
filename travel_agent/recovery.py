@@ -52,7 +52,8 @@ def fill_days(plan, c, candidates, weather):
                     or (c.get("pet") and indoor)
                     or (c.get("no_mountain") and any(w in name for w in validator.MOUNTAIN_WORDS))):
                 continue
-            for begin, end in (("09:30", "11:00"), ("14:30", "16:00")):
+            visit_windows = (("10:00", "11:15"), ("14:00", "15:15")) if c.get("max_daily_hours") and c.get("daily_hours",8)<=7.5 else (("09:30", "11:00"), ("14:30", "16:00"))
+            for begin, end in visit_windows:
                 a, b = validator.parse_hm(begin), validator.parse_hm(end)
                 if number == 1 and (a < (validator.parse_hm(c.get("arrive_time")) or 0)
                                     or (cross and len(days) > 1 and a < 720)):
@@ -282,12 +283,15 @@ def canonical_required_sights(plan,c,candidates):
 
 
 def ensure_publication_rest(plan,c):
-    if not c.get("_publication") or not (c.get("slow_pace") or c.get("relaxed")) or c.get("edit_day"):return 0
+    requested=int(c.get("min_rest_minutes") or 0)
+    if (not c.get("_publication") and not requested) or not (c.get("slow_pace") or c.get("relaxed") or requested) or c.get("edit_day"):return 0
     count=0
     for day in plan.get("days") or []:
         items=day.get("items") or []
         def adequate(it):
             a,b=validator.parse_hm(it.get("start")),validator.parse_hm(it.get("end"))
+            if requested:
+                return it.get("type")=="rest" and a is not None and b is not None and min(b,870)-max(a,690)>=requested
             return it.get("type") in ("food","meal","rest") and a is not None and b is not None and b-a>=45 and a<=870 and b>=690
         if any(map(adequate,items)) or not any(it.get("type")=="attraction" for it in items):continue
         blocked=list(items);last=None
@@ -298,7 +302,15 @@ def ensure_publication_rest(plan,c):
             else:a=validator.parse_hm(last.get("end")) if last else None
             if a is not None and minutes>0:blocked.append({"start":validator.fmt_hm(a),"end":validator.fmt_hm(min(1440,a+minutes))})
             if it.get("type") in ("attraction","food","hotel"):last=it
-        a,b=validator._free_slot(blocked,45,(690,870))
+        if requested:
+            busy=[(validator.parse_hm(it.get("start")),validator.parse_hm(it.get("end"))) for it in blocked]
+            # 只使用实际空档，既不占用景点/餐饮也不占用已核实的接驳。
+            start=next((minute for minute in range(690,871-requested)
+                        if all(lo is None or hi is None or minute+requested<=lo or minute>=hi
+                               for lo,hi in busy)),None)
+            a,b=(validator.fmt_hm(start),validator.fmt_hm(start+requested)) if start is not None else ("","")
+        else:
+            a,b=validator._free_slot(blocked,45,(690,870))
         if a and b:
             items.append({"type":"rest","name":"午间休息","start":a,"end":b,"cost":0,"cost_basis":"free","transport":"walking"});items.sort(key=lambda x:validator.parse_hm(x.get("start")) or 1440);count+=1
     return count

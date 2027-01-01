@@ -1,6 +1,7 @@
 """Simple, optional choices that turn a vague travel idea into usable constraints."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 BUDGET_STYLES = ("省钱优先", "均衡性价比", "舒适优先", "品质奢华")
@@ -25,6 +26,68 @@ SUGGESTED_PER_PERSON_DAY = {
     "舒适优先": 1500,
     "品质奢华": 3500,
 }
+
+
+# 预设是用户自己选择的旅行需求，不是年龄、职业、收入或身体能力推断。
+SCENARIOS = {
+    "陪伴长辈 / 轻松出游": {"pace": "轻松慢游", "transport_priority": "少折腾", "hotel_style": "安静休息", "min_rest_minutes": 60},
+    "学生 / 省钱旅行": {"budget_style": "省钱优先", "hotel_style": "省钱实用", "food_style": "省钱简餐"},
+    "上班族 / 短假高效": {"transport_priority": "时间优先", "hotel_style": "交通方便"},
+    "少走路 / 无障碍关注": {"pace": "轻松慢游", "max_walk_km": 3.0, "min_rest_minutes": 60, "transport_priority": "舒适优先"},
+    "品质度假 / 私享体验": {"budget_style": "品质奢华", "hotel_style": "品质酒店", "food_style": "精致餐饮", "transport_priority": "舒适优先"},
+    "亲子 / 全家出游": {"pace": "轻松慢游", "hotel_style": "安静休息", "min_rest_minutes": 60},
+}
+NEED_DEFAULTS = {"max_walk_km": 0.0, "min_rest_minutes": 0, "max_daily_hours": 0.0,
+                 "strict_accessibility": False}
+
+
+def scenarios_suggestions(scenarios: list[str]) -> dict[str, Any]:
+    """各场景可组合；冲突维度不擅自决定，需用户自己选择。"""
+    choices: dict[str, set] = {}
+    for scenario in scenarios:
+        for key, value in SCENARIOS.get(scenario, {}).items():
+            choices.setdefault(key, set()).add(value)
+    return {k: next(iter(v)) for k, v in choices.items() if len(v) == 1}
+
+
+def infer_needs(text: str) -> dict[str, Any]:
+    """只抽取明确的数字需求，供控件预填；不从身份猜测体力。"""
+    patterns = {
+        "max_walk_km": r"(?:每天|每日|单日)\s*(?:最多|不超过|控制在|步行不超过|步行最多|步行控制在|走路不超过|走路最多)\s*(?:走路?|步行)?\s*(\d+(?:\.\d+)?)\s*(?:公里|千米|km)",
+        "min_rest_minutes": r"(?:中午|午间|午休)\s*(?:至少|最少)?\s*(?:休息|午休)?\s*(\d+(?:\.\d+)?)\s*(分钟|小时)",
+        "max_daily_hours": r"(?:每天|每日|单日)\s*(?:活动|出游|游玩)\s*(?:最多|不超过|控制在)\s*(\d+(?:\.\d+)?)\s*小时",
+    }
+    found = {}
+    for key, pattern in patterns.items():
+        match = re.search(pattern, str(text or ""), re.I)
+        if match:
+            number = float(match.group(1))
+            if key == "min_rest_minutes" and match.group(2) == "小时":
+                number *= 60
+            found[key] = number
+    valid = normalize_needs(found)
+    return {key: value for key, value in valid.items() if key in found and value}
+
+
+def normalize_needs(raw: dict[str, Any] | None = None) -> dict[str, Any]:
+    raw = raw or {}
+    result = dict(NEED_DEFAULTS)
+    for key, cap in (("max_walk_km", 30), ("min_rest_minutes", 180), ("max_daily_hours", 12)):
+        value = raw.get(key)
+        try:
+            value = float(value or 0)
+            if 0 <= value <= cap:
+                result[key] = int(value) if key == "min_rest_minutes" else value
+        except (ValueError, TypeError):
+            pass
+    result["strict_accessibility"] = raw.get("strict_accessibility") is True
+    return result
+
+
+def accessibility_blocker() -> str:
+    return ("本次需要全程无台阶 / 无障碍通行。当前地图与酒店数据不能可靠证明入口、内部路线、"
+            "无障碍卫生间、客房及接驳交通全部满足要求。为避免交付无法执行的路线，已停止正式规划；"
+            "后续需逐项取得场馆、酒店与交通运营方的官方可达性资料。")
 
 
 def suggested_budget(style: str, people: int, days: int) -> int:
