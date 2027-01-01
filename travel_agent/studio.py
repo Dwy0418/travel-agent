@@ -628,7 +628,7 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                 start=st.button("生成草稿" if config.draft_only() else "开始规划",key="trip_go",type="primary",width="stretch")
         if start:
             s.pop("_form_hint", None)
-                    absent = [
+            absent = [
                 x for x in ("目的地" if not dest else "", "出发地" if not origin else "") if x
             ]
             if absent:
