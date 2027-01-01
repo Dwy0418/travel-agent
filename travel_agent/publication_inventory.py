@@ -1,6 +1,6 @@
 """Live price inventory for publication. Only dated provider offers may enter the hotel shortlist."""
 from datetime import date,timedelta
-from . import pricing
+from . import pricing, dining
 
 
 def key(p):
@@ -91,7 +91,7 @@ def venue_inventory(engine,c,rates):
     for kw,p in engine._poi_candidates():
         kind=str(p.get("type") or "").lower()
         if kw=="美食" or any(w in kind for w in ("餐饮","餐厅","restaurant","catering")):
-            if not any(w in kind for w in ("咖啡","奶茶","cafe","bar","茶饮")):food[key(p)]=p
+            if dining.main_meal_venue(p):food[key(p)]=p
         elif key(p) in rates or key(p) in attractions:selected[key(p)]=p
     items=[dict(type="food",name=p["name"],lng=p["lng"],lat=p["lat"],query_city=p.get("query_city")) for p in food.values()]
     pricing.apply({"days":[{"items":items}]},c,[("美食",p) for p in food.values()],engine.state.setdefault("price_cache",{}))

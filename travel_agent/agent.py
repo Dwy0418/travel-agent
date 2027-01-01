@@ -10,7 +10,7 @@ import time
 from datetime import date, timedelta
 from typing import Any, Callable
 
-from . import config, destinations, geo_map, hotels, llm, long_haul, natural, pricing, profile, recovery, schemas, tools, validator, zh_labels
+from . import config, destinations, dining, geo_map, hotels, llm, long_haul, natural, pricing, profile, recovery, schemas, tools, validator, zh_labels
 from .store import prefs as _prefs
 
 #: 技术明细（原始参数、坐标、耗时）只进后台日志文件，不上屏。
@@ -1126,10 +1126,11 @@ class TravelAgent:
             if any(t in category for t in ("酒店", "住宿", "宾馆", "民宿", "hotel", "accommodation", "hostel")):
                 pools["hotel"].append(poi)
             elif any(t in category for t in ("餐饮", "餐厅", "美食", "小吃", "restaurant", "catering")):
-                if not any(t in category for t in ("咖啡", "奶茶", "cafe", "bar", "茶饮")):
+                if dining.main_meal_venue(poi):
                     pools["food"].append(poi)
             elif not category and keyword in ("酒店", "美食"):
-                pools["hotel" if keyword == "酒店" else "food"].append(poi)
+                if keyword == "酒店" or dining.main_meal_venue(poi):
+                    pools["hotel" if keyword == "酒店" else "food"].append(poi)
         days = itinerary.get("days") or []
         issues = []
         used = set()
@@ -1212,7 +1213,11 @@ class TravelAgent:
                     current = validator.day_date(day, c, index)
                     pool = [p for p in pool if current.weekday() not in validator.closed_weekdays(p.get("open_time") or "")]
                 match = next((p for p in pool if name == p["name"] or (name and name == p.get("requested")) or name.startswith(p["name"] + "（")
-                              or name.startswith(p["name"] + " ")), None)
+                              or name.startswith(p["name"] + " ")), None)
+                if self.publication and kind=="food" and not match and name and not dining.main_meal_venue(item):
+                    if item.get("locked") or item.get("reserved") or name in str(c.get("request") or ""):
+                        issues.append(f"指定或已固定的「{name}」不具备正餐资格；保留该要求，请将其作为单独茶歇或选择有正餐依据的门店。")
+                        continue
                 if kind == "attraction" and not match:
                     if validator.required_place(item, c):
                         continue
@@ -1338,8 +1343,10 @@ class TravelAgent:
                 if changed or not _item_cost(item):
                     item["cost"] = 0
                     item["note"] = "办理入住" if kind == "hotel" else ("午餐" if validator.parse_hm(item["start"]) < 960 else "晚餐")
-                if kind == "food" and match.get("cuisine"):
-                    item["cuisine"] = match["cuisine"]
+                if kind == "food":
+                    item["venue_type"] = match.get("type") or ""
+                    if match.get("cuisine"):
+                        item["cuisine"] = match["cuisine"]
                 item["cost_basis"] = "estimated"
                 item["indoor"] = True
                 item["walk_km"] = 0
@@ -1383,7 +1390,7 @@ class TravelAgent:
                 elif kind in ("food", "meal"):
                     pool = [
                         poi for keyword, poi in cands
-                        if ("美食" in keyword
+                        if dining.main_meal_venue(poi) and ("美食" in keyword
                             or any(w in str(poi.get("type") or "") for w in ("餐饮", "餐厅", "美食", "小吃")))
                     ]
                 else:
@@ -1448,6 +1455,7 @@ class TravelAgent:
                 if match:
                     k,p=match
                     it.update(name=p["name"],type=category(k,p),lng=p["lng"],lat=p["lat"],query_city=p.get("query_city") or c["city"])
+                    if it["type"]=="food": it["venue_type"]=p.get("type") or ""
     @staticmethod
     def _publication_repair_draft(plan):
         """Keep the verified draft in repair context without images or provider payloads."""

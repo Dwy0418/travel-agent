@@ -343,6 +343,8 @@ def release_problems(result):
             if it.get("type") in ("attraction","food","meal","restaurant","hotel","accommodation"):
                 venues[it.get("name")]=it
                 previous=it
+    from . import dining
+    problems.extend(f"第{day}天「{name}」不能作为正餐" for day,name in dining.invalid_main_meals({"days":v["days"]}))
     seen=set()
     restaurants=[it for day in v["days"] for it in day.get("items") or [] if it.get("type") in ("food","meal","restaurant")]
     for it in visits+restaurants:

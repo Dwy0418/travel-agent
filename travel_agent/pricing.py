@@ -286,6 +286,8 @@ def apply(itinerary, constraints, candidates, cache=None):
 
 def priced_restaurants(candidates, constraints, cache):
     """Quote nearby eligible venues once per request, before route calculation."""
+    from . import dining
+    candidates = [p for p in candidates if dining.main_meal_venue(p)]
     if not candidates:
         return []
     items = [dict(name=p["name"],lng=p["lng"],lat=p["lat"],type="food") for p in candidates]

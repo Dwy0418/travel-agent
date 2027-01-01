@@ -133,8 +133,8 @@ HOTEL_PHOTOS.update(northwest_evidence.HOTEL_PHOTOS)
 
 def meal_venue(p):
     """Filter establishments that cannot plausibly satisfy a main meal."""
-    text=str(p.get("name") or "")+" "+str(p.get("type") or "")
-    return not any(x in text for x in ("美食广场","美食街","茶百道","蜜雪","沪上阿姨","茶饮","奶茶","冰淇淋","甜品","蛋糕","面包店","面包房","烘焙","茶姬","茗茶","茶馆","饮品","奶品","果茶","酸奶","咖啡","茶芭蕾","旅拍","服务中心","冷饮店","糕饼店"))
+    from .dining import main_meal_venue
+    return main_meal_venue(p)
 
 
 def compile_route_days(engine,plan,c):
@@ -188,7 +188,7 @@ def compile_route_days(engine,plan,c):
     def as_item(p,kind,a,b,note=""):
         return dict(type=kind,name=p["name"],lng=p["lng"],lat=p["lat"],address=p.get("address") or "",
                     query_city=p.get("query_city") or c["city"],open_time=p.get("open_time") or "",
-                    start=a,end=b,transport="driving",cost=0,cost_basis="unknown",note=note,photos=([photo[publication_inventory.key(p)]] if publication_inventory.key(p) in photo else []))
+                    venue_type=p.get("type") or "",start=a,end=b,transport="driving",cost=0,cost_basis="unknown",note=note,photos=([photo[publication_inventory.key(p)]] if publication_inventory.key(p) in photo else []))
     for i,spec in enumerate(specs):
         when=(start+timedelta(days=i)).isoformat()
         stay=source_hotel(spec["hotel"],when) if spec.get("hotel") else None

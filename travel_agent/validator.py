@@ -845,13 +845,17 @@ def validate(
 
     # 检查餐食和住宿安排；已查询但缺价的项目由预算明细单独列出。
     if days:
+        from . import dining
         total_days = len(days)
         for idx, day in enumerate(days):
             label = f"第 {idx + 1} 天"
             items = day.get("items") or []
             roadtrip=bool(constraints.get("local_self_drive"))
+            if constraints.get("_publication"):
+                for _, name in dining.invalid_main_meals({"days":[day]}):
+                    issues.append(f"{label}「{name}」不能作为正餐；请选择有具体门店、营业及价格依据的餐厅")
             def is_meal(item):
-                return (str(item.get("type") or "") in ("food","meal") or (roadtrip and item.get("budget_item")=="food")) and (_item_cost(item)>0 or item.get("price_pending"))
+                return ((str(item.get("type") or "") in ("food","meal","restaurant") and (not constraints.get("_publication") or dining.main_meal_venue(item))) or (roadtrip and item.get("budget_item")=="food")) and (_item_cost(item)>0 or item.get("price_pending"))
             meals=[item for item in items if is_meal(item)]
             if not meals and not (roadtrip and idx in (0,total_days-1)):
                 issues.append(f"{label}没有任何餐饮花费，请补一条带 cost 的正餐（再便宜也要写实际金额）")
