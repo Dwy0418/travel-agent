@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -344,6 +344,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_swap_photo()
         if self.path.startswith('/api/photo?'):
             return self.send_photo()
+        if self.path.startswith('/api/html?'):
+            return self.send_portable('html')
+        if self.path.startswith('/api/ics?'):
+            return self.send_portable('ics')
         if self.path.startswith('/api/pdf'):
             return self.send_pdf()
         if self.path!='/':return self.send_error(404)
@@ -364,6 +368,26 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,KeyError):data=None
         if not data:return self.send_error(404,'Verified replacement photograph unavailable')
         self.send_response(200);self.send_header('Content-Type','image/jpeg');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','private, max-age=120');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data)
+
+    def send_portable(self,kind):
+        qs=parse_qs(urlparse(self.path).query)
+        try:
+            res=wind_execution.source({'id':(qs.get('reference') or [''])[0],'fingerprint':(qs.get('fingerprint') or [''])[0]})
+            if kind=='html':
+                if qs.get('prep')==['1']:
+                    allowed={t['id'] for t in preparation.build(res)['tasks']}
+                    res['itinerary'][preparation.CHECKED_KEY]={k:True for k in qs.get('checked',[])[:64] if k in allowed}
+                data=now.carry_on_html(res,strict=True,today=date.today()).encode('utf8');mime='text/html; charset=utf-8';suffix='-离线旅行手册.html'
+            else:
+                data=calendar_export.build(res);mime='text/calendar; charset=utf-8';suffix='-暂定行程.ics'
+        except (revisions.Conflict,journal.ReleaseError,calendar_export.CalendarError) as exc:
+            data=json.dumps({'error':str(exc)},ensure_ascii=False).encode('utf8')
+            self.send_response(409);self.send_header('Content-Type','application/json; charset=utf-8');self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.end_headers();return self.wfile.write(data)
+        except Exception as exc:
+            print('Portable export failed',type(exc).__name__)
+            return self.send_error(500,'Portable export failed')
+        city=(res.get('constraints') or {}).get('city') or '旅行'
+        self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Disposition',f"attachment; filename*=UTF-8''{quote(city+suffix)}");self.send_header('Content-Length',str(len(data)));self.send_header('Cache-Control','no-store');self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(data)
 
     def send_pdf(self):
         qs=parse_qs(urlparse(self.path).query)

@@ -210,13 +210,31 @@ def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos:
     from html import escape
     from base64 import b64encode
     from pathlib import Path
-    from . import journal
-    from .pdf_export import fetch_journal_photos, fetch_place_photos
+    from . import journal,navigation
+    from .pdf_export import fetch_journal_photos, fetch_place_photos, photo_locations
+    if strict:
+        from copy import deepcopy
+        result=deepcopy(result)
     v=journal.overview(result)
+    def licensed_photo(item):
+        credit=str(item.get("photo_credit") or "")
+        source=str(item.get("photo_source") or "")
+        # A portable HTML is easily forwarded. Only explicitly reusable sources
+        # may be copied into it. Map reviews and property galleries remain links
+        # to the exact previously checked source, not claimed CC photographs.
+        import re
+        return bool(source.startswith("https://") and re.search(r"\b(?:CC0(?:\s+\d+(?:\.\d+)?)?|CC BY(?:-SA)?\s+\d+(?:\.\d+)?|Public Domain)(?=\s|$|[（(])",credit,re.I))
     if strict:
         journal.require_release(result)
-        place_photos, missing=fetch_place_photos(v["days"],v["city"]) if include_photos else ({},["图片"])
-        if missing: raise journal.ReleaseError("地点照片未达到出稿标准")
+        if result.get("release_checked") and any(x.get("photo_checked") is not True or not journal.image_url(x.get("journal_photo")) for _,_,x in photo_locations(v["days"])):
+            raise journal.ReleaseError("原手册缺少可复用的已验照片，请重新生成正式手册")
+        photo_days=deepcopy(v["days"])
+        if result.get("release_checked"):
+            for day in photo_days:
+                for item in day.get("items") or []:
+                    if item.get("type") in ("attraction","food","meal","restaurant","hotel","accommodation") and not licensed_photo(item):item["type"]="other"
+        place_photos, missing=fetch_place_photos(photo_days,v["city"],record_selected=True) if include_photos else ({},["图片"])
+        if missing: raise journal.ReleaseError("已获许可的地点照片未达到出稿标准")
         photos={}
     else:
         place_photos=None
@@ -227,20 +245,38 @@ def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos:
         return (p[0],"") if p else None
     cover=None
     parts=[journal.cover_html(result,featured=feature(cover),embedded=embedded(cover))]
+    has_stay=v["count"]>1 or any(True for _ in journal.stays(v["days"]))
     day_links="".join(f'<a href="#travel-day-{int(day.get("day") or i+1)}">第 {int(day.get("day") or i+1)} 天</a>' for i,day in enumerate(v["days"]))
-    parts.append('<nav class="mag-nav">'+day_links+'<a href="#preparation">行前准备</a><a href="#stays">住宿</a><a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
+    parts.append('<nav class="mag-nav">'+day_links+'<a href="#preparation">行前准备</a>'+('<a href="#stays">住宿</a>' if has_stay else '')+'<a href="#expenses">费用</a><a href="#guide">攻略</a></nav>')
     for i,d in enumerate(v["days"]):
         photo=photos.get(i)
         images={j:embedded(p) for (n,j),p in place_photos.items() if n==i} if place_photos is not None else None
-        parts.append(journal.chapter_html(d,featured=feature(photo),embedded=embedded(photo),place_images=images,published=strict))
-    parts.extend(('<section id="preparation">'+journal.preparation_html(result)+'</section>',
-                  '<section id="stays">'+journal.lodging_html(result)+'</section>',
-                  '<section id="expenses">'+journal.expense_html(result)+'</section>',
+        ids={id(item):j for j,item in enumerate(d.get("items") or [])}
+        def map_handoff(item):
+            if not strict:return ""
+            n=navigation.links_for(result,i,ids[id(item)])
+            point=n.get("point") or {};links=n.get("links") or []
+            coordinate=(f'{point["lng"]:.6f}, {point["lat"]:.6f} ({point["coordinate_system"]})' if point else '')
+            detail=' · '.join(filter(None,(coordinate,n.get("note"))))
+            anchors=''.join(f'<a href="{escape(link["url"],quote=True)}" rel="noreferrer noopener" target="_blank">{escape(link["label"])}</a>' for link in links)
+            maps='<div class="offline-map"><small>'+escape(detail)+'</small><div>'+anchors+'</div><small>地图链接需联网，地址与坐标已随文件保存。</small></div>' if links else ''
+            source=str(item.get("photo_source") or item.get("journal_photo") or "")
+            credit=str(item.get("photo_credit") or "")
+            photo_note=''
+            if item.get("photo_checked") and source.startswith("https://"):
+                embedded_photo=ids[id(item)] in images if images is not None else False
+                text=(credit or '已验照片来源') if embedded_photo else '地点照片原来源 · 未取得明确再分发许可，仅链接'
+                photo_note=f'<small class="offline-credit">{escape(text)} <a href="{escape(source,quote=True)}" target="_blank" rel="noreferrer noopener">原图与许可／来源</a></small>'
+            return photo_note+maps
+        parts.append(journal.chapter_html(d,featured=feature(photo),embedded=embedded(photo),place_images=images,published=strict,extra=map_handoff))
+    parts.append('<section id="preparation">'+journal.preparation_html(result)+'</section>')
+    if has_stay:parts.append('<section id="stays">'+journal.lodging_html(result)+'</section>')
+    parts.extend(('<section id="expenses">'+journal.expense_html(result)+'</section>',
                   '<section id="guide">'+journal.guide_html(result)+'</section>'))
     title=v["city"]+" · 私人旅行杂志"
     css=(Path(__file__).parent/"assets"/"journal.css").read_text(encoding="utf-8")
-    css+="""body{margin:0;background:#f2eee5;color:#232b26;font-family:system-ui,"Microsoft YaHei",sans-serif}main{max-width:1050px;margin:auto;padding:22px 16px}.mag-nav{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0 25px}.mag-nav a{color:#a24431;text-decoration:none;border-bottom:1px solid #a2443160;padding:4px 0;font-size:13px}.journal-chapter{scroll-margin-top:15px}.mag-foot{font-size:12px;color:#68695f;line-height:1.7;margin:15px 0 35px}@media print{body{background:white}main{max-width:none;padding:0}.mag-nav{display:none}.journal-chapter,.journal-panel{break-inside:auto}.journal-stop{break-inside:avoid}.journal-cover{break-after:auto}.journal-hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}}"""
+    css+="""body{margin:0;background:#f2eee5;color:#232b26;font-family:system-ui,"Microsoft YaHei",sans-serif}main{max-width:1050px;margin:auto;padding:22px 16px}.mag-nav{display:flex;gap:12px;flex-wrap:wrap;margin:14px 0 25px}.offline-credit{display:block;font-size:12px;color:#64675f;margin:5px 0}.offline-credit a{color:#a24431}.offline-map{margin-top:8px;border-left:2px solid #a24431;padding-left:8px}.offline-map small{display:block;font-size:12px;color:#64675f;line-height:1.5}.offline-map a{display:inline-block;margin:5px 12px 4px 0;color:#a24431;font-size:13px}.mag-nav a{color:#a24431;text-decoration:none;border-bottom:1px solid #a2443160;padding:4px 0;font-size:13px}.journal-chapter{scroll-margin-top:15px}.mag-foot{font-size:12px;color:#68695f;line-height:1.7;margin:15px 0 35px}@media print{body{background:white}main{max-width:none;padding:0}.mag-nav{display:none}.journal-chapter,.journal-panel{break-inside:auto}.journal-stop{break-inside:avoid}.journal-cover{break-after:auto}.journal-hero{-webkit-print-color-adjust:exact;print-color-adjust:exact}}"""
     return ("<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{escape(title)}</title><style>{css}</style></head><body><main>"
-            +"".join(parts)+f"<p class='mag-foot'>随风 · 私人旅行杂志 / 离线保存版 · {escape(today.isoformat() if today else '')}。不联网也能看时间、地点、住宿、费用及攻略。照片为已获取的地点配图，缺图不杜撰；营业、天气、票价与路况须在出发前核实。离线文件不可直接修改线上行程，请在助手里调整后重新导出。</p></main></body></html>")
+            +"".join(parts)+f"<p class='mag-foot'>随风 · 私人旅行杂志 / 离线保存版 · {escape(today.isoformat() if today else '')}。不联网也能看时间、地点、住宿、费用及攻略。便携版只内嵌有明确再使用许可的地点照片；商家/地图实拍保留已验来源链接，不冒称获得分发许可。营业、天气、票价与路况须在出发前核实。离线文件不可直接修改线上行程，请在助手里调整后重新导出。</p></main></body></html>")

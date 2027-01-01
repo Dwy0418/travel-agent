@@ -10669,129 +10669,11 @@ def apply_share_params() -> None:
 # ci-export v1
 
 
-def _export_hhmm(text):
-    """把 09:30 / 9：30 这类时间搓成 (时, 分)；搓不出返回 None。"""
-    m = re.match(r'\s*(\d{1,2})\s*[:：]\s*(\d{1,2})', str(text or ''))
-    if not m:
-        return None
-    hour, minute = int(m.group(1)), int(m.group(2))
-    if 0 <= hour <= 23 and 0 <= minute <= 59:
-        return hour, minute
-    return None
-
-
-def _export_day_date(c, day, index):
-    """某天的日历日期：优先用当天自己的 date，其次用出发日 + 偏移；都没有返回 None。"""
-    raw = str((day or {}).get('date') or '').strip()
-    if raw:
-        try:
-            return date.fromisoformat(raw[:10])
-        except ValueError:
-            pass
-    start_raw = str((c or {}).get('start_date') or '').strip()
-    if start_raw:
-        try:
-            return date.fromisoformat(start_raw[:10]) + timedelta(days=index)
-        except ValueError:
-            pass
-    return None
-
-
-def _export_ics_escape(text):
-    """RFC 5545 文本转义：反斜杠、分号、逗号、换行。"""
-    s = str(text or '')
-    s = s.replace('\\', '\\\\')
-    s = s.replace(';', '\\;')
-    s = s.replace(',', '\\,')
-    s = s.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\\n')
-    return s
-
-
-def _export_ics_fold(line):
-    """RFC 5545 折行：单行不超过 75 个八位组，续行以 CRLF + 空格开头。"""
-    if len(line.encode('utf-8')) <= 75:
-        return line
-    chunks = []
-    cur = ''
-    for ch in line:
-        limit = 75 if not chunks else 74
-        if len((cur + ch).encode('utf-8')) > limit:
-            chunks.append(cur)
-            cur = ch
-        else:
-            cur += ch
-    chunks.append(cur)
-    return chunks[0] + ''.join('\r\n ' + c for c in chunks[1:])
-
-
-def _export_ics_dt(day_date, pair):
-    hour, minute = pair
-    return '%04d%02d%02dT%02d%02d00' % (day_date.year, day_date.month, day_date.day, hour, minute)
-
-
 def build_itinerary_ics(result):
-    """把行程导出成 iCalendar(.ics) 字节串；没有可用日期 / 没有安排时返回 None。"""
-    c = (result or {}).get('constraints') or {}
-    itinerary = (result or {}).get('itinerary') or {}
-    city = str(itinerary.get('city') or c.get('city') or '行程')
-    stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
-    lines = [
-        'BEGIN:VCALENDAR',
-        'VERSION:2.0',
-        'PRODID:-//Travel Agent//Itinerary//CN',
-        'CALSCALE:GREGORIAN',
-        'METHOD:PUBLISH',
-        'X-WR-CALNAME:' + _export_ics_escape(city + '行程'),
-    ]
-    seq = 0
-    for index, day in enumerate(itinerary.get('days') or []):
-        day_date = _export_day_date(c, day, index)
-        if day_date is None:
-            continue
-        for item in (day or {}).get('items') or []:
-            name = str(item.get('name') or '').strip()
-            if not name:
-                continue
-            start = _export_hhmm(item.get('start'))
-            if start is None:
-                continue
-            end = _export_hhmm(item.get('end'))
-            if end is None:
-                end = (start[0] + 1, start[1]) if start[0] < 23 else (23, 59)
-            seq += 1
-            kind = str(item.get('type') or 'attraction')
-            label = TYPE_LABEL.get(kind, '')
-            title = (label + '：' + name) if label else name
-            desc = [str(item["address"])] if item.get("address") else []
-            note = str(item.get('note') or '').strip()
-            if note:
-                desc.append(note)
-            try:
-                cost = float(item.get('cost') or 0)
-            except (TypeError, ValueError):
-                cost = 0.0
-            if cost:
-                desc.append('预计花费 ¥%g' % cost)
-            if result.get("draft"):
-                desc.append(draft.NOTICE)
-            desc.append('由 AI 旅行规划师生成')
-            lines += [
-                'BEGIN:VEVENT',
-                'UID:ta-%04d%02d%02d-%d@travel-agent'
-                % (day_date.year, day_date.month, day_date.day, seq),
-                'DTSTAMP:' + stamp,
-                'DTSTART:' + _export_ics_dt(day_date, start),
-                'DTEND:' + _export_ics_dt(day_date, end),
-                'SUMMARY:' + _export_ics_escape(title),
-                'LOCATION:' + _export_ics_escape(name),
-                'DESCRIPTION:' + _export_ics_escape('；'.join(desc)),
-                'END:VEVENT',
-            ]
-    if seq == 0:
-        return None
-    lines.append('END:VCALENDAR')
-    text = '\r\n'.join(_export_ics_fold(x) for x in lines) + '\r\n'
-    return text.encode('utf-8')
+    """Shared source-backed calendar export; unavailable returns None."""
+    from travel_agent import calendar_export
+    try:return calendar_export.build(result)
+    except calendar_export.CalendarError:return None
 
 
 def _export_coord_points(items, context=None, *, formal=False):
@@ -10865,11 +10747,15 @@ def _render_export_hub(result, c, days):
             st.caption('这个链接包含城市、日期和人数。分享具体行程和修改结果，请下载 PDF。')
 
         st.markdown('**加入日历**')
+        from travel_agent import calendar_export
+        calendar_issue=""
         try:
-            ics = build_itinerary_ics(result)
+            ics=calendar_export.build(result)
+        except calendar_export.CalendarError as exc:
+            ics=None;calendar_issue=str(exc)
         except Exception:  # noqa: BLE001 - 导出失败不能把结果页整页打崩
             logging.getLogger('travel_agent.detail').exception('ics_export_failed')
-            ics = None
+            ics=None;calendar_issue="暂时无法生成日历，请保留离线手册。"
         if ics:
             _day_count = int(c.get('days') or 0) or len(days)
             full_width_download(
@@ -10878,9 +10764,9 @@ def _render_export_hub(result, c, days):
                 file_name='%s-%s天行程.ics' % (c.get('city') or '行程', _day_count),
                 mime='text/calendar',
             )
-            st.caption('下载后双击导入手机 / 电脑日历，每条安排会成为一段带时间的日程。')
+            st.caption('日历使用当地时区换算的准确时间，均为暂定计划而非预约。下载后自行选择导入；修订版使用独立事件编号，请核对旧版。')
         else:
-            st.caption('这份行程缺少出行日期，暂时无法生成日历文件；设置出发日期后重新规划即可导出。')
+            st.caption(calendar_issue)
 
         if result.get("draft") or result.get("example"):
             return

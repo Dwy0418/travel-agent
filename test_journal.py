@@ -70,6 +70,21 @@ class PublicationTest(unittest.TestCase):
             self.assertEqual(html.count("data:image/jpeg;base64,"),2)
             self.assertNotIn("https://example.test",html)
 
+    def test_formal_portable_embeds_explicit_license_only_and_preserves_source(self):
+        from copy import deepcopy
+        r=self.result();a=self.img();r['release_checked']=True
+        first,second=r['itinerary']['days'][0]['items']
+        first.update(photo_checked=True,journal_photo='https://example.test/a',photo_credit='Photographer / CC BY 4.0',photo_source='https://example.test/license',lat=43.8,lng=87.5,coordinate_system='GCJ-02',query_city='乌鲁木齐')
+        second.update(photo_checked=True,journal_photo='https://example.test/b',photo_credit='Merchant gallery / CC BY-NC 4.0',photo_source='https://example.test/merchant')
+        before=deepcopy(r)
+        with patch('travel_agent.pdf_export._fetch_photo',return_value=a) as fetch:
+            html=now.carry_on_html(r,strict=True)
+        self.assertEqual(r,before);self.assertEqual(html.count('data:image/jpeg;base64,'),1)
+        self.assertIn('Photographer / CC BY 4.0',html);self.assertIn('https://example.test/license',html)
+        self.assertIn('未取得明确再分发许可',html);self.assertIn('https://example.test/merchant',html)
+        self.assertIn('87.500000, 43.800000 (GCJ-02)',html);self.assertNotIn('id="stays"',html)
+        self.assertNotIn('<script',html);fetch.assert_called_once_with('https://example.test/a')
+
     def test_short_no_cover_photo_uses_inline_opening_and_no_empty_stay_page(self):
         import re
         r=self.result()
