@@ -311,7 +311,15 @@ def canonical_required_sights(plan,c,candidates):
     from . import destinations,place_sources
     if c.get("edit_day"):return 0
     changed=0
-    for target in c.get("visit_targets") or []:
+    targets=list(c.get("visit_targets") or [])
+    # A confirmed comma-separated must-do field may be richer than the
+    # natural-language target parser. Only exact named map candidates qualify.
+    import re
+    for token in re.split(r"[、，,；;\n]",str(c.get("must_do") or "")):
+        token=token.strip()
+        if token and not any(t.get("name")==token for t in targets) and any(p.get("name")==token for p in candidates):
+            targets.append({"name":token,"kind":"sight","city":c.get("city")})
+    for target in targets:
         if target.get("kind")!="sight":continue
         name=str(target.get("name") or "")
         exact=[p for p in candidates if p.get("name") in (name,name+"风景区",name+"景区",name+"景点") and destinations.matches(target,p)]
@@ -324,6 +332,10 @@ def canonical_required_sights(plan,c,candidates):
                         and (any(x in old for x in ("-","—","·")) or any(x in old[len(name):] for x in ("取票处","售票处","停车场","出入口","卫生间","暂停营业")))
                         and old not in c.get("request","") and not it.get("locked") and not it.get("reserved")):
                     it.update(name=parent["name"],lng=parent["lng"],lat=parent["lat"],query_city=parent.get("query_city"),address=parent.get("address") or "",open_time=parent.get("open_time") or "")
+                    # The old child is NOT the parent's photo or price evidence.
+                    for k in ("journal_photo","photo_checked","photo_source","photo_credit","price_source","price_url","price_note","cost_basis","booking_required","booking_url","opening_url"):
+                        it.pop(k,None)
+                    it["photos"]=list(parent.get("photos") or []);it["price_pending"]=True
                     changed+=1
     return changed
 

@@ -318,7 +318,7 @@ async function fillPhotos(){
  }
 }
 function routeText(x){
- let r=x.route||{};const mode=x.display_mode!==undefined?x.display_mode:(modes[r.mode]||r.mode||'');return [mode,r.from?'从'+r.from:'',r.depart_at?'建议 '+r.depart_at+' 出发':'',r.minutes?'接驳约 '+r.minutes+' 分钟':'',r.driving_distance_m?'自驾约 '+Math.round(r.driving_distance_m/1000)+' 公里':r.dist||(r.distance_m?Math.round(r.distance_m)+' 米':''),r.summary||'',r.mode==='transit'&&r.walking_distance_m!=null&&Number.isFinite(Number(r.walking_distance_m))?'公交接驳步行约 '+Math.round(r.walking_distance_m)+' 米':''].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' · ')
+ let r=x.route||{};const mode=x.display_mode!==undefined?x.display_mode:(modes[r.mode]||r.mode||'');return [mode,r.from?(r.overnight_access?'从前夜住宿':'从')+r.from:'',r.depart_at?'建议 '+r.depart_at+' 出发':'',r.minutes?'接驳约 '+r.minutes+' 分钟':'',r.driving_distance_m?'自驾约 '+Math.round(r.driving_distance_m/1000)+' 公里':r.dist||(r.distance_m?Math.round(r.distance_m)+' 米':''),r.summary||'',r.overnight_access?'酒店为参考出发点，实际退房寄存按本人安排':'',r.mode==='transit'&&r.walking_distance_m!=null&&Number.isFinite(Number(r.walking_distance_m))?'公交接驳步行约 '+Math.round(r.walking_distance_m)+' 米':''].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' · ')
 }
 const hasCoord=x=>x&&x.lat!=null&&x.lng!=null&&x.lat!==''&&x.lng!==''&&Number.isFinite(Number(x.lat))&&Number.isFinite(Number(x.lng))&&Math.abs(Number(x.lat))<=90&&Math.abs(Number(x.lng))<=180;
 function safeMapLink(link){try{const u=new URL(link.url);return u.protocol==='https:'&&['uri.amap.com','www.amap.com','www.google.com','map.baidu.com'].includes(u.hostname)}catch{return false}}

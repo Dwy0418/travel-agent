@@ -1834,7 +1834,9 @@ class TravelAgent:
             tuple[int, dict[str, Any], dict[str, Any], str, tuple[Any, Any], tuple[Any, Any]]
         ] = []
         previous_hotel = None
-        cross_day = set()
+        cross_day = set()
+        overnight_indices=set()
+        from . import overnight_access
         travel_constraints = self.state.get("user_constraints") or {}
         from . import walk_evidence
         no_car=self.publication and walk_evidence.car_forbidden(travel_constraints)
@@ -1855,13 +1857,22 @@ class TravelAgent:
                     if travel_constraints.get("lng") is not None:
                         anchor = {"name": travel_constraints["city"] + "出发点", "lng": travel_constraints["lng"], "lat": travel_constraints["lat"]}
                 first = stops[0]
-                if anchor and tools.haversine_m(anchor["lng"], anchor["lat"], first["lng"], first["lat"]) > 25000:
+                if anchor and tools.haversine_m(anchor["lng"], anchor["lat"], first["lng"], first["lat"]) > 25000 and not (day_index and travel_constraints.get("_overnight_access_v1") and overnight_access.anchors({"items":[anchor]},day,travel_constraints)):
                     cross_day.add(len(pairs))
                     intercity_mode="driving" if travel_constraints.get("local_self_drive") else "transit" if self.publication else "driving"
                     pairs.append((day_index, dict(anchor, end="07:00"), first, intercity_mode,
                                   (anchor["lng"], anchor["lat"]), (first["lng"], first["lat"])))
-                previous_hotel = next((it for it in reversed(stops) if it.get("type") == "hotel"), None)
-            for prev, cur in zip(stops, stops[1:]):
+            if day_index and stops and previous_hotel and travel_constraints.get("_overnight_access_v1") and not any(pairs[j][0]==day_index for j in cross_day):
+                anchor_pair=overnight_access.anchors({"items":[previous_hotel]},day,travel_constraints)
+                if anchor_pair:
+                    a,z=anchor_pair
+                    if a.get("lng") is not None and a.get("lat") is not None and z.get("lng") is not None and z.get("lat") is not None:
+                        overnight_mode=z.get("transport") if z.get("transport") in ("walking","driving","transit") else "driving"
+                        if only_walk:overnight_mode="walking"
+                        elif no_car and overnight_mode=="driving":overnight_mode="transit"
+                        overnight_indices.add(len(pairs));pairs.append((day_index,dict(a,end="00:00"),z,overnight_mode,(self._num(a["lng"]),self._num(a["lat"])),(self._num(z["lng"]),self._num(z["lat"]))))
+            previous_hotel=next((it for it in reversed(stops) if it.get("type")=="hotel"),None)
+            for prev, cur in zip(stops, stops[1:]):
                 mode = cur.get("transport")
                 mode = mode if mode in ("driving", "walking", "transit", "bicycle") else "driving"
                 if travel_constraints.get("local_self_drive") and mode!="walking":
@@ -1976,7 +1987,11 @@ class TravelAgent:
                 arrival = validator.parse_hm(cur.get("start"))
                 if arrival is not None:
                     cur["route"]["depart_at"] = validator.fmt_hm(max(0, arrival - minutes))
-            if route.get("summary"):
+            if route_index in overnight_indices:
+                cur["route"].update(from_previous_night=True,overnight_access=True,origin_lng=_origin[0],origin_lat=_origin[1],dest_lng=_dest[0],dest_lat=_dest[1])
+                arrival=validator.parse_hm(cur.get("start"))
+                if arrival is not None:cur["route"]["depart_at"]=validator.fmt_hm(max(0,arrival-minutes))
+            if route.get("summary"):
                 # 海外公交的真实换乘链（如「步行 3 分 → 地铁 E 2 分」），结果页直接展示
                 cur["route"]["summary"] = str(route["summary"])
             if rest_buffer:cur["route"]["summary"]="；".join(filter(None,[cur["route"].get("summary"),f"含途中安全停车休息预留{rest_buffer}分钟"]))
@@ -1986,8 +2001,8 @@ class TravelAgent:
             if end is not None and start is not None and start - end < minutes:
                 begin = validator.parse_hm(prev.get("start"))
                 shortened = start - minutes
-                if route_index in cross_day:
-                    self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，跨城接驳时间不足")
+                if route_index in cross_day or route_index in overnight_indices:
+                    self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，前夜住宿或跨城接驳时间不足")
                 elif travel_constraints.get("max_daily_hours"):
                     self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，交通时间不足")
                 elif (prev.get("type") == "attraction" and begin is not None and shortened - begin >= 60
@@ -2002,7 +2017,7 @@ class TravelAgent:
                     cur["start"] = f"{arrival//60:02d}:{arrival%60:02d}"
                 else:
                     self.state["route_issues"].append(f"第{day_index + 1}天「{prev['name']}→{cur['name']}」需要{minutes}分钟，交通时间不足")
-            if mode == "walking" or (day_index in paid_days and not any(pairs[idx][0] == day_index for idx in cross_day)):
+            if mode == "walking" or (day_index in paid_days and not any(pairs[idx][0] == day_index for idx in cross_day|overnight_indices)):
                 continue
             cost = self._num(route.get("cost_yuan")) or 0.0
             if travel_constraints.get("local_self_drive") and mode=="driving":
@@ -2014,8 +2029,8 @@ class TravelAgent:
             total += cost
             by_day[day_index] = round(by_day.get(day_index, 0.0) + cost, 1)
             notes.append(f"{prev.get('name') or '?'}→{cur.get('name') or '?'} {cost:.0f} 元")
-        if travel_constraints.get("visit_targets"):
-            cross_days = {pairs[idx][0] for idx in cross_day}
+        if travel_constraints.get("visit_targets") or overnight_indices:
+            cross_days = {pairs[idx][0] for idx in cross_day|overnight_indices}
             for day_index, day in enumerate(itinerary.get("days") or []):
                 if day_index not in cross_days:
                     continue
@@ -2030,7 +2045,7 @@ class TravelAgent:
                 if travel_constraints.get("local_self_drive") and daily_drive_minutes.get(day_index,0)>480:
                     self.state["route_issues"].append(f"第{day_index+1}天驾车预计超过8小时，请拆分行程、不要夜间赶路")
                 if total_min > float(travel_constraints.get("daily_hours") or config.DAILY_HOURS) * 60:
-                    self.state["route_issues"].append(f"第{day_index+1}天计入跨城接驳后总耗时约{total_min/60:.1f}小时，超过每日可用时间；请减少可选景点或改为合理过夜安排")
+                    self.state["route_issues"].append(f"第{day_index+1}天计入前夜住宿或跨城接驳后总耗时约{total_min/60:.1f}小时，超过每日可用时间；请减少可选景点或改为合理过夜安排")
         self.state["leg_by_day"] = by_day if total > 0 else {}
         return round(total, 1), notes
 
@@ -2571,6 +2586,7 @@ class TravelAgent:
         c["_publication"]=self.publication
         if self.publication:
             c["_local_transport_evidence"]=True
+            if not c.get("local_self_drive") and not config.is_overseas(c.get("city") or ""):c["_overnight_access_v1"]=True
             if c.get("max_walk_km"):c["_walk_evidence_v2"]=True
         self.state = {
             "user_constraints": c,

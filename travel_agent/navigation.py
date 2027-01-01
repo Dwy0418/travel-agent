@@ -104,7 +104,7 @@ def _route_is_verified(route):
 def _previous(items,index,days,day_index,route,context,formal):
     name=route.get('from')
     if not name:return None
-    if route.get('cross_city_access') and route.get('from_previous_night'):
+    if route.get('from_previous_night') and (route.get('cross_city_access') or route.get('overnight_access')):
         pool=[it for it in (days[day_index-1].get('items') or []) if it.get('type') in ('hotel','accommodation')] if day_index>0 else []
     else:pool=items[:index]
     exact=[exact_point(row,context,formal=formal) for row in pool if row.get('name')==name and row.get('type') in VENUES]

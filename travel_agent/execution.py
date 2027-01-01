@@ -33,17 +33,17 @@ def _verified_legs(items, previous_day):
         if schedule._accounting(it) or not schedule._venue(it):
             continue
         route=it.get("route") or {}
-        if previous is not None or route.get("cross_city_access"):
+        if previous is not None or route.get("cross_city_access") or route.get("overnight_access"):
             if not route.get("provider") or route.get("estimated") or route.get("provider") in ("estimate","estimated","fallback"):
                 _fail(f"「{it.get('name')}」缺少可复用的真实地图接驳，需重新测路")
             try:schedule._route_minutes(it,previous)
             except schedule.ScheduleConflict as exc:_fail(str(exc))
             if schedule.number(route.get("distance_m"))<=0:
                 _fail(f"「{it.get('name')}」接驳距离没有可靠记录")
-            if route.get("cross_city_access") and route.get("from_previous_night"):
+            if route.get("from_previous_night") and (route.get("cross_city_access") or route.get("overnight_access")):
                 prior_hotel=next((p for p in reversed((previous_day or {}).get("items") or []) if p.get("type") in schedule.HOTELS),None)
                 if not prior_hotel or prior_hotel.get("name")!=route.get("from"):
-                    _fail("跨城接驳起点与原定前夜住宿不一致")
+                    _fail("接驳起点与原定前夜住宿不一致")
         previous=it
 
 
@@ -138,7 +138,7 @@ def preview(result,day_no,index,ready_at,*,from_previous=False,allow_shorten=Fal
                 it["note"]=" · ".join([*parts,f"行中调整：可选停留{slot.duration}分钟"])
             changes.append({"name":it.get("name"),"old":f"{v.fmt_hm(old_start)}–{v.fmt_hm(old_end)}",
                             "new":f"{it['start']}–{it['end']}","shortened":old_end-old_start-slot.duration})
-        if seq==index and from_previous and route.get("cross_city_access"):
+        if seq==index and from_previous and (route.get("cross_city_access") or route.get("overnight_access")):
             # Same physical route. Move its reference departure only when the
             # traveler explicitly reports not having departed yet.
             depart=v.fmt_hm(start-schedule._route_minutes(it,None))

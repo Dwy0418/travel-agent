@@ -122,7 +122,7 @@ def present(r, reference=None):
             display=journal.price(row)
             label=('待核实' if journal.price_pending(row) else '预算上限' if '预算上限' in display else '估算' if '估算' in display else '免费' if display=='免费' else '¥0' if amount==0 else '来源价格')
             x['source_price']={'amount':amount,'pending':journal.price_pending(row),'label':label,'display':display}
-            x['route']=take(row.get('route') or {},'from mode minutes distance_m walking_distance_m driving_distance_m driving_minutes drive_rest_buffer_minutes scenic_shuttle estimated provider summary depart_at cross_city_access from_previous_night self_drive')
+            x['route']=take(row.get('route') or {},'from mode minutes distance_m walking_distance_m driving_distance_m driving_minutes drive_rest_buffer_minutes scenic_shuttle estimated provider summary depart_at cross_city_access overnight_access from_previous_night self_drive')
             x['journal_photo']=str(row.get('journal_photo') or '')
             x['photo_checked']=bool(row.get('photo_checked'))
             if journal.image_url(x['journal_photo']):x['photo_key']=hashlib.sha256(x['journal_photo'].encode('utf8')).hexdigest()[:32]

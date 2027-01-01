@@ -150,13 +150,14 @@ def item_notes(item, *, include_price=True, include_hotel_quality=False):
     note=[]
     if item.get("route_minutes"):
         route=item.get("route") or {}
-        head=f"从{route.get('from')} · " if route.get("from") else ""
+        head=(f"从前夜住宿{route.get('from')} · " if route.get("overnight_access") else f"从{route.get('from')} · ") if route.get("from") else ""
         note.append(head+f"接驳约 {item['route_minutes']} 分钟"+(f" · 建议 {route['depart_at']} 出发" if route.get("depart_at") else ""))
         if route.get("driving_distance_m") is not None and route.get("driving_distance_m")>0:
             note.append(f"自驾约 {float(route['driving_distance_m'])/1000:.0f} 公里")
         elif route.get("self_drive") and route.get("distance_m"):
             note.append(f"自驾约 {float(route['distance_m'])/1000:.0f} 公里")
         if route.get("summary"):note.append(text(route["summary"]))
+        if route.get("overnight_access"):note.append("酒店为参考出发点；实际退房、寄存和出发地点按本人安排")
         if route.get("mode")=="transit" and (meters:=number(route.get("walking_distance_m"))) is not None and meters>=0:
             note.append(f"公交接驳步行约 {meters:.0f} 米")
     if item.get("address"): note.append(text(item["address"]))
@@ -451,7 +452,8 @@ def release_problems(result):
             if it.get("type") in ("attraction","food","meal","restaurant","hotel","accommodation"):
                 venues[it.get("name")]=it
                 previous=it
-    from . import airport_gateway,dining
+    from . import airport_gateway,dining,overnight_access
+    problems.extend(overnight_access.audit(result))
     problems.extend(airport_gateway.audit(result.get("itinerary") or {},c))
     problems.extend(f"第{day}天「{name}」不能作为正餐" for day,name in dining.invalid_main_meals({"days":v["days"]}))
     seen=set()

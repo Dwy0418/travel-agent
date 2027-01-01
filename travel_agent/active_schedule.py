@@ -176,11 +176,14 @@ def _slots(items, day, c, index, total, rest_id=None, rest_minutes=0, durations=
         gap=0
         if phys:
             if prior_phys is not None:
-                if route.get("cross_city_access"):
-                    raise ScheduleConflict("跨城首站接驳来源与当前顺序不一致")
+                if route.get("cross_city_access") or route.get("overnight_access"):
+                    raise ScheduleConflict("前夜住宿/跨城首站接驳来源与当前顺序不一致")
                 if interposed_transport:
                     raise ScheduleConflict("有独立定时交通条目，无法可靠拆分该段接驳")
                 gap=_route_minutes(item,prior_phys)
+            elif route.get("overnight_access"):
+                gap=_route_minutes(item,None)
+                dom=_clamp(dom,gap,1440-dur)
             elif route.get("cross_city_access"):
                 gap=_route_minutes(item,None)
                 depart=v.parse_hm(route.get("depart_at"))
@@ -228,6 +231,9 @@ def _fit(slots, cap, prefer_early=False):
     anchors=active[:1] or [0]
     first=anchors[0]
     first_dom=slots[first].domain
+    # When the first activity follows a known hotel transfer, its planned
+    # departure is part of the explicit daily activity span.
+    first_access=slots[first].gap if (slots[first].item.get("route") or {}).get("overnight_access") else 0
     candidates=sorted({n for a,b in first_dom for n in range(a,b+1)},
                       key=lambda n:(abs(n-slots[first].original),n))
     best=None
@@ -238,11 +244,11 @@ def _fit(slots, cap, prefer_early=False):
             if i==first:
                 dom=[(anchor,anchor)]
             elif s.active and active:
-                dom=_clamp(dom,anchor,anchor+cap-s.duration)
+                dom=_clamp(dom,anchor,anchor+cap-first_access-s.duration)
             if not dom:
                 break
             # First active duration must itself fit.
-            if s.active and i==first and s.duration>cap:
+            if s.active and i==first and s.duration+first_access>cap:
                 break
             domains.append(dom)
         if len(domains)!=len(slots):
@@ -330,7 +336,14 @@ def audit_day(day,c,index=0,total=None):
             actual=[_interval(s.item) for s in slots]
             if cap and _route_capacity(slots)>cap:
                 faults.append(f"游览、实测接驳和预留午餐的合计耗时超过 {cap/60:g} 小时")
-            active=[(a,b) for s,(a,b) in zip(slots,actual) if s.active]
+            active=[]
+            for s,(a,b) in zip(slots,actual):
+                if not s.active:continue
+                route=s.item.get("route") or {}
+                if route.get("overnight_access"):
+                    depart=v.parse_hm(route.get("depart_at"))
+                    a=min(a-s.gap,depart) if depart is not None else a-s.gap
+                active.append((a,b))
             if cap and active and max(b for a,b in active)-min(a for a,b in active)>cap:
                 faults.append(f"首末活动实际跨度超过 {cap/60:g} 小时")
             for i,(s,(a,b)) in enumerate(zip(slots,actual)):
@@ -429,7 +442,7 @@ def repair(plan,c):
                 if id(s.item) in reduced:
                     item["dwell_fixed"]=True
                     item["note"]=" · ".join(filter(None,(item.get("note"),f"可选景点停留缩至{s.duration}分钟，以满足每日活动上限")))
-                if (item.get("route") or {}).get("cross_city_access"):
+                if (item.get("route") or {}).get("cross_city_access") or (item.get("route") or {}).get("overnight_access"):
                     item["route"]["depart_at"]=v.fmt_hm(start-_route_minutes(item,None))
             trial["items"]=trial_items
             post=audit_day(trial,c,index,len(days))

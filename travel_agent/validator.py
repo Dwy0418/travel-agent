@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import re
+import math
 from datetime import date, datetime, timedelta
 from typing import Any, Callable
 
@@ -465,10 +466,54 @@ def autofix_hours(itinerary: dict[str, Any]) -> int:
     return fixed
 
 
+def _dedupe_required_occurrences(itinerary, constraints):
+    """At-least-once required sights do not require every model duplicate.
+
+    Only unpublished, exact same named coordinate/city instances; never alter
+    a user's locked visit, explicit repeated/day-specific intent, or leave a
+    day below its minimum. Prefer removing from the most crowded day.
+    """
+    if not constraints.get("_publication"):return 0
+    request=str(constraints.get("request") or "")
+    if re.search(r"第[一二三四五六七八九十\d]+天|(?:每日|每天|每晚)[^。；，,]{0,10}(?:去|参观|游览|打卡)|再去|再次|重复|两次|多次|二次|[2-9]次",request):return 0
+    days=itinerary.get("days") or [];groups={};counts=[]
+    try:daily_min=max(1,int(constraints.get("min_attractions_per_day") or 1));total_min=max(1,int(constraints.get("min_attractions") or 1))
+    except (ValueError,TypeError):return 0
+    for di,d in enumerate(days):
+        attrs=[x for x in d.get("items") or [] if x.get("type")=="attraction"];counts.append(len(attrs))
+        for i,item in enumerate(attrs):
+            name=str(item.get("name") or "").strip();city=str(item.get("query_city") or constraints.get("city") or "").removesuffix("市")
+            lng,lat=item.get("lng"),item.get("lat")
+            try:lng,lat=float(lng),float(lat)
+            except (TypeError,ValueError):continue
+            if not name or not city or not math.isfinite(lng) or not math.isfinite(lat) or not (lng or lat):continue
+            groups.setdefault((name,city,lng,lat),[]).append((di,i,item))
+    removed=0
+    for occurrences in groups.values():
+        if len(occurrences)<2 or not any(required_place(x,constraints) for _,_,x in occurrences) or any(x.get("locked") or x.get("reserved") for _,_,x in occurrences):continue
+        pending=list(occurrences)
+        def invalid(di,item):
+            desc=str(item.get("open_time") or "");day=day_date(days[di],constraints,di);start,end=parse_hm(item.get("start")),parse_hm(item.get("end"));windows=opening_windows(desc)
+            return bool((day and day.weekday() in closed_weekdays(desc)) or (windows and start is not None and end is not None and not any(lo<=start<end<=hi for lo,hi in windows)))
+        while len(pending)>1 and sum(counts)>total_min:
+            choices=[]
+            for di,i,x in pending:
+                if counts[di]<=daily_min:continue
+                bad=invalid(di,x)
+                if not bad and all(invalid(d,o) for d,_,o in pending if o is not x):continue
+                choices.append((int(bad),counts[di],di,i,x))
+            if not choices:break
+            _,_,di,i,item=max(choices,key=lambda row:row[:4])
+            pending.remove((di,i,item))
+            items=days[di]["items"];items.pop(next(j for j,x in enumerate(items) if x is item));counts[di]-=1;removed+=1
+            if item.get("_required_city_representative"):pending[0][2]["_required_city_representative"]=True
+    return removed
+
+
 def autofix_duplicates(itinerary: dict[str, Any], constraints=None) -> int:
     """同一景点被排进多天时删掉后面重复的那条（仅当该天删完还剩至少 1 个景点）。"""
     seen: set[str] = set()
-    removed = 0
+    removed = _dedupe_required_occurrences(itinerary,constraints or {})
     for day in itinerary.get("days") or []:
         items = day.get("items") or []
         attrs = [it for it in items if it.get("type") == "attraction"]
