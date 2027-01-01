@@ -220,7 +220,51 @@ jobs={}
 owners={}
 cancelled_clients={}
 last_seen={}
+job_requests={}
+attachments={}
+finished_seen={}
+detached_clients={}
+ORPHAN_SECONDS=15
+RECONNECT_SECONDS=30
 lock=threading.RLock()
+
+
+def _remove_job(key,*,cancel=False):
+    """Called under the job lock. Remove every reference to this exact task."""
+    entry=jobs.pop(key,None)
+    if entry and cancel:entry[0].cancelled.set()
+    last_seen.pop(key,None);job_requests.pop(key,None);attachments.pop(key,None);finished_seen.pop(key,None)
+    for client,owned in list(owners.items()):
+        if owned==key:
+            owners.pop(client,None);detached_clients.pop(client,None)
+            if cancel:cancelled_clients[client]=time.monotonic()+120
+
+
+def _sweep_jobs(now=None):
+    """Expire detached/unattended running tasks, without touching finished results."""
+    now=time.monotonic() if now is None else now
+    with lock:
+        for owner,deadline in list(cancelled_clients.items()):
+            if deadline<now:cancelled_clients.pop(owner,None)
+        for client,deadline in list(detached_clients.items()):
+            if deadline>now:continue
+            key=owners.get(client)
+            if key in jobs:
+                if not jobs[key][0].finished.is_set():
+                    _remove_job(key,cancel=True);cancelled_clients[client]=now+120
+            else:
+                cancelled_clients[client]=now+120
+            detached_clients.pop(client,None)
+        for key,(job,started) in list(jobs.items()):
+            if job.finished.is_set():
+                if now-finished_seen.setdefault(key,now)>900:_remove_job(key)
+            elif now-last_seen.get(key,now)>ORPHAN_SECONDS:
+                _remove_job(key,cancel=True)
+
+
+def _expired_job():
+    return {'error':'刚才的规划已暂停、失效或不在本机服务中。原旅行条件保留；重新开始需要再次确认。','code':'JOB_EXPIRED'}
+
 def handle(op,p):
     if op=='accessibility':
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
@@ -299,6 +343,34 @@ def handle(op,p):
         try:payload(p)
         except FormIssue as exc:return {'error':str(exc)}
         return {'ready':True}
+    if op in ('detach','resume'):
+        client=str(p.get('client') or '')[:100]
+        requested=str(p.get('job') or '')
+        attachment=str(p.get('attachment') or '')[:100]
+        if not client:return _expired_job() if op=='resume' else {'detached':False}
+        with lock:
+            now=time.monotonic();_sweep_jobs(now)
+            key=owners.get(client)
+            if client in cancelled_clients or (requested and key!=requested):
+                return _expired_job() if op=='resume' else {'detached':False}
+            if op=='detach':
+                # A page can disappear just before its plan POST returns. A
+                # pending lease preserves that exact owner, never launches work.
+                if key and key not in jobs:return {'detached':False}
+                if key and attachments.get(key) and attachments[key]!=attachment:return {'detached':False}
+                if key and jobs[key][0].finished.is_set():return {'detached':True}
+                if not key and len(detached_clients)>=100:return {'detached':False}
+                deadline=now+RECONNECT_SECONDS
+                detached_clients[client]=deadline
+                if key:last_seen[key]=deadline-ORPHAN_SECONDS
+                return {'detached':True,'grace_seconds':RECONNECT_SECONDS}
+            if not key:
+                return {'pending':True} if client in detached_clients else _expired_job()
+            if key not in jobs:return _expired_job()
+            if attachments.get(key) and not attachment:return _expired_job()
+            if attachment:attachments[key]=attachment
+            detached_clients.pop(client,None);last_seen[key]=now
+            return {'job':key,'resumed':True,'finished':jobs[key][0].finished.is_set()}
     if op=='plan':
         try:d=payload(p)
         except FormIssue as exc:return {'error':str(exc)}
@@ -307,20 +379,18 @@ def handle(op,p):
         if not config.llm_candidates(): return {'error':'原项目还没有可用的模型配置。你可以先打开城市样册。'}
         with lock:
             client=str(p.get('client') or '')[:100]
+            attachment=str(p.get('attachment') or '')[:100]
             now=time.monotonic()
-            for owner,deadline in list(cancelled_clients.items()):
-                if deadline<now:cancelled_clients.pop(owner,None)
+            _sweep_jobs(now)
             if client and client in cancelled_clients:
-                return {'error':'这次规划已暂停，条件已保留。'}
-            for key,(j,started) in list(jobs.items()):
-                if j.finished.is_set() and time.monotonic()-started>900:
-                    jobs.pop(key);last_seen.pop(key,None)
+                return _expired_job()
+            signature=hashlib.sha256(json.dumps([d,count],sort_keys=True,ensure_ascii=False,default=str).encode('utf8')).hexdigest()
+            prior=owners.get(client) if client else None
+            if prior in jobs:
+                if job_requests.get(prior)==signature:return {'job':prior,'resumed':True}
+                return {'error':'当前任务标识已属于另一组条件，请重新确认旅行需求。'}
             for old_key,(old_job,_) in list(jobs.items()):
-                if not old_job.finished.is_set():
-                    old_job.cancelled.set()
-                    jobs.pop(old_key,None)
-                    last_seen.pop(old_key,None)
-            owners.clear()
+                if not old_job.finished.is_set():_remove_job(old_key,cancel=True)
             key=secrets.token_urlsafe(18)
             origin='仅规划市内' if d.get('local_only') else f"从{d['origin']}出发"
             rules=f"{origin}，目的地{d['city']}，{d['start_date']}开始，{d['days']}天，{d['people']}人，总预算{d['budget']}元。"
@@ -329,7 +399,9 @@ def handle(op,p):
                 req+='其他旅行想法（如有冲突，以已确认的日期、地点、人数、预算和偏好为准）'+d['request']
             job=base._PlanJob(req,d,variants=count)
             jobs[key]=(job,time.monotonic())
-            last_seen[key]=time.monotonic()
+            last_seen[key]=detached_clients.get(client,now+ORPHAN_SECONDS)-ORPHAN_SECONDS
+            job_requests[key]=signature
+            if attachment:attachments[key]=attachment
             if client: owners[client]=key
             job.start()
             return {'job':key}
@@ -339,14 +411,21 @@ def handle(op,p):
                 client=str(p.get('client') or '')[:100]
                 if client:cancelled_clients[client]=time.monotonic()+120
                 key=owners.get(client) if client else p.get('job')
-                if key and key in jobs:
-                    jobs.pop(key)[0].cancelled.set()
-                    last_seen.pop(key,None)
-                if client: owners.pop(client,None)
+                if key and key in jobs:_remove_job(key,cancel=True)
+                if client:
+                    owners.pop(client,None);detached_clients.pop(client,None)
             return {'cancelled':True}
         with lock:
-            job,_=jobs[p['job']]
-            last_seen[p['job']]=time.monotonic() + (600 if p.get('background') is True else 0)
+            now=time.monotonic();_sweep_jobs(now)
+            key=p.get('job')
+            if key not in jobs:return _expired_job()
+            job,_=jobs[key]
+            client=str(p.get('client') or '')[:100]
+            if any(owned==key for owned in owners.values()) and owners.get(client)!=key:return _expired_job()
+            if attachments.get(key) and attachments[key]!=str(p.get('attachment') or '')[:100]:return _expired_job()
+            if any(owned==key and owner in detached_clients for owner,owned in owners.items()):
+                return {'error':'页面已离开，需先恢复原任务。','code':'JOB_DETACHED'}
+            last_seen[key]=now + (600 if p.get('background') is True else 0)
         if not job.finished.is_set():
             stage=max(job.done.copy(),default=0)
             return dict(progress=job.live or base.PLAN_STAGES[stage][0],count=job.variant_done,
@@ -372,15 +451,7 @@ def handle(op,p):
 def stop_orphaned_jobs():
     while True:
         time.sleep(3)
-        with lock:
-            now=time.monotonic()
-            for key,(job,_) in list(jobs.items()):
-                if not job.finished.is_set() and now-last_seen.get(key,now)>15:
-                    job.cancelled.set()
-                    jobs.pop(key,None)
-                    last_seen.pop(key,None)
-                    for owner,owned_key in list(owners.items()):
-                        if owned_key==key:owners.pop(owner,None)
+        _sweep_jobs()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*_):pass

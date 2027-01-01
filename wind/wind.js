@@ -49,9 +49,10 @@ function applyRoomDefault(){if(!form.rooms_custom)form.rooms=Math.max(1,Math.cei
 function applyBudgetDefault(){if(!form.budget_custom)form.budget=budgetReference(form.budget_style,form.people,form.days)}
 function needsBrief(){return [form.max_walk_km?'步行≤'+form.max_walk_km+'公里/日':'',form.min_rest_minutes?'午休≥'+form.min_rest_minutes+'分钟':'',form.max_daily_hours?'每日活动≤'+form.max_daily_hours+'小时':'',form.strict_accessibility?'全程无障碍（硬需求）':''].filter(Boolean).join(' · ')}
 applyRoomDefault();applyBudgetDefault();
+const attachment=crypto.randomUUID?.()||String(Date.now())+'-'+Math.random().toString(36).slice(2);
 let page='home',cover=0,active=0,day=0,plan=null,choices=[],past=null,delay=30,query='',filter='全部',limit=12,job='',pdfJob='',variant=0,client='',turn=0,loading=false,prevIdea=form.idea;
 if(paused?.status==='进行中'){
- paused.status='已暂停';write('paused',paused);
+ paused.status=paused.client?'可恢复':'已暂停';write('paused',paused);
 }
 const cityIndex=n=>cities.findIndex(c=>c.name===String(n).replace(/市$/,'')),idx=()=>cityIndex(plan.city),D=()=>plan.days[day],items=()=>D().items,selected=()=>items()[active];
 function view(name,html){sheet.close();page=name;root.innerHTML=html;window.scrollTo(0,0)}
@@ -71,9 +72,10 @@ function home(){
 }
 function conditions(){return [form.local_only?'仅当地（不含往返）':form.origin?form.origin+'出发':live?'确认出发地':'当地样册',short(form.start_date)+' – '+short(dateAt(form.start_date,form.days-1)),money(form.budget)+' / '+form.people+'人'].map(t=>b('confirm',safe(t)+icon('down',15))).join('<i></i>')}
 async function api(op,data={}){
- const response=await fetch('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
- if(!response.ok)throw Error('暂时连不上本机规划服务，请重新打开新版。');
- let obj=await response.json();if(obj.error)throw Error(obj.error);return obj;
+ let response,obj;
+ try{response=await fetch('/api/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),keepalive:op==='cancel'});if(!response.ok)throw Error('HTTP '+response.status);obj=await response.json()}
+ catch{const e=Error('暂时连不上本机规划服务，请重新打开新版。');e.code='NETWORK';throw e}
+ if(obj.error){const e=Error(obj.error);e.code=obj.code||'SERVICE';throw e}return obj;
 }
 
 function field(name,label,value,type='text',attr=''){return `<label class="field">${label}<input name="${name}" type="${type}" value="${safe(value)}" ${attr}></label>`}
@@ -784,7 +786,7 @@ async function mine(){
  ${plan?'<div class="between hint"><span>正在查看 · '+safe(plan.route_title||plan.city)+'</span>'+b('trip','回到行程 →','red linkbtn')+'</div>':''}
  <section class="shelf-block"><h2>本机已保存 · 正式原件</h2><p class="small">仅展示你显式保存且当前验收通过的手册；自动历史、草稿或过期原件不自动迁入。</p><div id="localShelf" aria-live="polite">${live?'正在读取本机书架…':'当前没有连接本机规划服务。浏览器副本仍可查看。'}</div></section>
  <section class="shelf-block"><h2>浏览器副本</h2><p class="small">此浏览器最多保留20份；移除它们不会删除本机原件或历史。无源副本可能无法严验、改时或导出。</p><div id="browserShelf"></div></section>
- ${paused?'<div class="hint"><b>上次规划已暂停</b><p>'+safe(paused.form.city||'目的地')+' · '+safe(paused.form.days)+' 天。条件已保留，可以重新开始。</p>'+b('resume','重新规划','plain')+' '+b('discardPaused','清除暂停记录','plain')+'</div>':''}
+ ${paused?'<div class="hint"><b>'+safe(paused.status==='可恢复'?'可尝试恢复原规划':'上次规划已暂停')+'</b><p>'+safe(paused.form.city||'目的地')+' · '+safe(paused.form.days)+' 天。条件已保留，恢复只接回原任务。</p>'+b('resume',paused.status==='可恢复'?'接回原任务':'重新规划','plain')+' '+b('discardPaused','清除暂停记录','plain')+'</div>':''}
  <h2 style="margin:38px 0 24px">翻阅城市样册</h2><div class="library">${cities.map((c,i)=>'<article>'+book(i)+'</article>').join('')}</div></section></div>`);
  renderBrowserShelf();if(!live)return;
  try{const q=await api('library_list');if(page!=='mine'||generation!==shelfEpoch)return;localShelf=q.saved||[];$('#localShelf').innerHTML=localShelf.length?'<div class="shelf-grid">'+localShelf.map(shelfCard).join('')+'</div>':'<p class="small">暂没有显式保存且通过正式校验的原件。打开规划结果后选择保存。</p>';if(q.omitted)$('#localShelf').innerHTML+='<p class="small">另有 '+q.omitted+' 份草稿、示例或当前未通过验收的本机存档，不在正式书架展示。可在主规划器查看。</p>';renderBrowserShelf()}
@@ -817,26 +819,43 @@ function cityQuiz(){
  }
 }
 document.addEventListener('visibilitychange',()=>{
- if(loading&&job)api('poll',{job,background:document.hidden}).catch(()=>{});
+ if(loading&&job)api('poll',{job,client,attachment,background:document.hidden}).catch(()=>{});
  else if(!document.hidden)document.title='随风 · 旅行手册';
 });
-async function generate(){
- if(loading)return;loading=true;const id=++turn;
- client=crypto.randomUUID?.()||String(Date.now());
- paused={form:copy(form),client,status:'进行中'};write('paused',paused);
- view('progress',`<section class="wrap saving"><div aria-hidden="true">${stamp(cityIndex(form.city))}</div><div class="kicker">TRAVEL JOURNAL &nbsp; / &nbsp; ${safe(form.city)}</div><h1>正在编排你的 ${form.days} 天</h1><p id="progress" role="status">正在准备旅行条件…</p><p class="muted">可以切到其他标签页，保留此页即可继续规划。</p><details class="wait-quiz"><summary>等车小游戏 · 猜城市</summary><div id="city-quiz"></div></details>${b('cancel','取消规划','plain')}</section>`);
+async function generate(recover=false){
+ if(loading)return;
+ if(recover&&(!paused?.client||paused.status!=='可恢复'))return;
+ loading=true;const id=++turn;
+ if(recover){Object.assign(form,paused.form);client=paused.client;job=paused.job||''}
+ else{client=crypto.randomUUID?.()||String(Date.now());job='';paused={form:copy(form),client,status:'进行中'}}
+ const thisClient=client;
+ paused.status='进行中';write('paused',paused);
+ view('progress',`<section class="wrap saving"><div aria-hidden="true">${stamp(cityIndex(form.city))}</div><div class="kicker">TRAVEL JOURNAL &nbsp; / &nbsp; ${safe(form.city)}</div><h1>正在编排你的 ${form.days} 天</h1><p id="progress" role="status">${recover?'正在接回刚才的任务，不会重新调用模型…':'正在准备旅行条件…'}</p><p class="muted">刷新或短时离开页面可接回同一任务；服务收到离开通知后约 30 秒内有效。明确取消立即停止。</p><details class="wait-quiz"><summary>等车小游戏 · 猜城市</summary><div id="city-quiz"></div></details>${b('cancel','取消规划','plain')}</section>`);
  try{
   cityQuiz();
-  const response=await api('plan',{...form,client});
-  if(id!==turn){await api('cancel',{client});return}
-  job=response.job;
+  let response;
+  if(recover){
+   for(let i=0;i<8;i++){
+    response=await api('resume',{client:thisClient,job,attachment});if(id!==turn)return;
+    if(!response.pending)break;
+    await new Promise(resolve=>setTimeout(resolve,400));
+   }
+   if(!response?.job){const e=Error('还没有可接回的原任务，请稍后尝试恢复；不会自动重新规划。');e.code='NETWORK';throw e}
+  }else response=await api('plan',{...form,client:thisClient,attachment});
+  if(id!==turn){if(!recover)await api('cancel',{client:thisClient});return}
+  job=response.job;paused.job=job;write('paused',paused);
   while(id===turn){
-   const r=await api('poll',{job,background:document.hidden});if(id!==turn)return;
+   const r=await api('poll',{job,client:thisClient,attachment,background:document.hidden});if(id!==turn)return;
    if(r.plans){if(document.hidden)document.title="行程已排好 · 随风";compareDiff=false;comparisonContext=r.comparison_context||null;choices=r.plans;pdfJob=job;job='';paused=null;write('paused',null);if(choices.length>1)compare();else{enter(choices[0]);if(form.multi)say(r.variant_report?.message||'这次只有一套完整行程。')}return}
    $('#progress').textContent=r.progress+(r.outline?.length?'　·　已找到 '+r.outline.join('、'):'')+(form.multi?'　·　已处理 '+r.count+' / '+Number(form.variant_count||3)+' 套':'');
    await new Promise(resolve=>setTimeout(resolve,1400))
   }
- }catch(e){if(id===turn){paused=null;write('paused',null);home();modal('这次没排好','<p>'+safe(e.message)+'</p><p>刚才的条件已保留。</p>'+b('confirm','重新确认','cta wide')+b('explore','先看看目的地','wide plain'))}}
+ }catch(e){if(id===turn){
+    const reconnect=e.code==='NETWORK'||e.code==='JOB_DETACHED';
+    paused=reconnect?{form:copy(form),client:thisClient,job,status:'可恢复'}:{form:copy(form),status:'已暂停'};
+    write('paused',paused);home();
+    modal(reconnect?'尝试接回原规划':'这次没排好','<p>'+safe(e.message)+'</p><p>刚才的条件已保留，不会自动发起另一份规划。</p>'+(reconnect?b('resume','接回原任务','cta wide')+b('discardPaused','停止并清除恢复记录','plain wide'):b('confirm','重新确认','cta wide'))+b('explore','先看看目的地','wide plain'))
+ }}
  finally{if(id===turn)loading=false}
 }
 async function act(token){
@@ -862,9 +881,9 @@ async function act(token){
  case 'compare':compare();break;
  case 'diff':compareDiff=!compareDiff;compare();break;
  case 'pick':enter(choices[n]);break;
- case 'cancel':turn++;loading=false;job='';if(paused){paused.status='已暂停';write('paused',paused)}home();if(client)await api('cancel',{client});break;
- case 'resume':Object.assign(form,paused.form);home();confirmPlan();break;
- case 'discardPaused':paused=null;write('paused',null);mine();break;
+ case 'cancel':{const stopped=client;turn++;loading=false;job='';paused={form:copy(form),status:'已暂停'};write('paused',paused);home();if(stopped)await api('cancel',{client:stopped});break}
+ case 'resume':if(!paused)break;if(paused.status==='可恢复'&&paused.client&&live){await generate(true);break}Object.assign(form,paused.form);home();confirmPlan();break;
+ case 'discardPaused':{const stopped=paused?.client;if(stopped&&live)await api('cancel',{client:stopped});paused=null;write('paused',null);mine();break}
  case 'mine':mine();break;
  case 'localOpen':await openLocalSaved(n);break;
  case 'localRemove':removeLocalSaved(n);break;
@@ -912,8 +931,11 @@ document.addEventListener('click',e=>{let btn=e.target.closest('[data-a]');if(bt
 sheet.addEventListener('click',e=>{if(e.target===sheet){let r=sheet.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)sheet.close()}});
 window.addEventListener('pagehide',()=>{
  if(!loading||!paused)return;
- paused.status='已暂停';write('paused',paused);
- if(live&&client)navigator.sendBeacon('/api/cancel',new Blob([JSON.stringify({client})],{type:'application/json'}));
+ paused.status='可恢复';paused.job=job;write('paused',paused);
+ if(live&&client)navigator.sendBeacon('/api/detach',new Blob([JSON.stringify({client,job,attachment})],{type:'application/json'}));
+});
+window.addEventListener('pageshow',event=>{
+ if(event.persisted&&live&&paused?.status==='可恢复'&&paused.client){turn++;loading=false;void generate(true)}
 });
 async function bootRuntime(){
  if(localCandidate){
@@ -925,5 +947,6 @@ async function bootRuntime(){
   if(!live&&!paused?.form?.city&&!form.city)form.city='珠海';
  }
  home();
+ if(live&&paused?.status==='可恢复'&&paused.client)void generate(true);
 }
 bootRuntime();

@@ -89,8 +89,41 @@ def run():
      p.route(url+'/api/poll',lambda route:route.fulfill(json={'progress':'合成测试进度','count':1}))
      p.evaluate("Object.assign(form,{multi:true,variant_count:4,days:2,city:'梅州'});void generate()")
      p.get_by_text('已处理 1 / 4 套',exact=False).first.wait_for()
-     assert not errors,errors;progress.close();b.close()
+     assert not errors,errors;progress.close()
+     # Reload uses the real authenticated-to-loopback owner/attachment handlers.
+     # Only the model job itself is synthetic; no real network/model call starts.
+     from test_wind_reconnect import FakeJob
+     resumed=context({'width':390,'height':844});p=resumed.new_page();p.on('pageerror',lambda e:errors.append(str(e)))
+     p.goto(url+'/');p.wait_for_function('live===true')
+     with patch.object(w.config,'llm_candidates',return_value=[True]),patch.object(w.base,'_PlanJob',side_effect=FakeJob) as launch:
+      def start_browser_job():
+       p.evaluate("Object.assign(form,{idea:'梅州当地两天',city:'梅州',origin:'梅州',local_only:true,transport_mode:'auto',start_date:tomorrow(),days:2,people:2,rooms:1,budget:3000,multi:false});void generate()")
+       p.get_by_text('合成规划进度',exact=False).first.wait_for()
+       return p.evaluate('paused.job')
+      key=start_browser_job();owner=p.evaluate('paused.client');old_attachment=p.evaluate('attachment')
+      p.reload();p.get_by_text('合成规划进度',exact=False).first.wait_for()
+      assert p.evaluate('paused.job')==key and p.evaluate('paused.client')==owner
+      assert p.evaluate('attachment')!=old_attachment and launch.call_count==1
+      stale=p.request.post(url+'/api/detach',data=json.dumps({'client':owner,'job':key,'attachment':old_attachment}),headers=h).json()
+      assert stale['detached'] is False
+      job=w.jobs[key][0];job.results=[deepcopy(r)];job.finished.set()
+      p.wait_for_function('plan && plan.edition_id==='+json.dumps(old));assert launch.call_count==1
+      # An explicit cancel clears recoverability; a reload does not launch again.
+      second=start_browser_job();job2=w.jobs[second][0]
+      p.locator('[data-a=cancel]').click();p.wait_for_function("paused && paused.status==='已暂停'")
+      p.wait_for_function("!loading")
+      assert job2.cancelled.wait(3);p.reload();p.wait_for_function('live===true')
+      assert launch.call_count==2 and p.evaluate("paused.status==='已暂停'")
+      # Test a lease expiring after a sent detach, without a 30s sleep.
+      third=start_browser_job();owner3=p.evaluate('paused.client');job3=w.jobs[third][0];p.close()
+      with w.lock:
+       w.detached_clients[owner3]=time.monotonic()-1
+       w.last_seen[third]=time.monotonic()-w.ORPHAN_SECONDS-1
+      w._sweep_jobs();assert job3.cancelled.is_set()
+      p=resumed.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.goto(url+'/');p.get_by_text('刚才的规划已暂停、失效或不在本机服务中。',exact=False).first.wait_for()
+      assert launch.call_count==3 and p.evaluate("paused.status==='已暂停'")
+     assert not errors,errors;resumed.close();b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/cancel/expiry, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()
