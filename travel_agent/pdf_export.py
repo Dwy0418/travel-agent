@@ -617,40 +617,41 @@ def _route_atlas(pdf,v,result):
         pdf.set_y(max(ends)+3)
     pdf.set_draw_color(*RULE);pdf.line(x,pdf.get_y(),x+w,pdf.get_y())
 
-def _day_heading(pdf,day,index):
+def _day_heading(pdf,day,index,*,paired=False):
     x=pdf.l_margin;y=pdf.get_y()+2;tw=pdf.epw-40
     pdf.set_xy(x,y)
     _text(pdf,journal.text(day.get("date"),"日期待定")+"  /  每日行程",9,RUST,5,x,tw)
-    title=_day_title(day);size=33
+    title=_day_title(day);size=25 if paired else 33
     pdf.set_font("serif",size=size)
     while size>20 and pdf.get_string_width(title)>tw-3:
         size-=1;pdf.set_font("serif",size=size)
-    _text(pdf,title,size,INK,max(12,size*.44),x,tw,family="serif")
+    _text(pdf,title,size,INK,max(9 if paired else 12,size*.44),x,tw,family="serif")
     end=pdf.get_y()
     pdf.set_xy(x+tw+3,y-1)
     _text(pdf,"DAY",8,RUST,4,x+tw+3,37)
-    _text(pdf,f"{index:02d}",43,INK,16,x+tw+3,37,family="serif")
+    _text(pdf,f"{index:02d}",32 if paired else 43,INK,12 if paired else 16,x+tw+3,37,family="serif")
     pdf.set_y(max(end,pdf.get_y())+3)
     pdf.set_draw_color(*INK);pdf.set_line_width(.38);pdf.line(x,pdf.get_y(),x+pdf.epw,pdf.get_y());pdf.ln(3)
 
 
-def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact_opening=False):
+def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact_opening=False, paired=False):
     items=day.get("items") or []
     timeline=[it for it in items if not journal.accounting(it)]
     choices=[(row,photos[(index-1,row)]) for row,it in enumerate(items) if (index-1,row) in photos]
     hero=min(choices,key=lambda x:({"attraction":0,"hotel":1,"accommodation":1}.get(items[x[0]].get("type"),2),x[0])) if choices else None
     if new_page:pdf.add_page()
-    _day_heading(pdf,day,index)
+    _day_heading(pdf,day,index,paired=paired)
     count=len(timeline)
-    tight=compact_opening and count>4
+    tight=paired or compact_opening and count>4
     if tight:
         # The first-day editorial photo belongs beside its actual timeline stop;
         # a separate hero would duplicate the visual hierarchy and use scarce height.
         hero=None
         mins,km,start,end,depart=_day_metrics(timeline)
+        depart_label="机场接驳出发" if any(i.get("gateway_route") for i in timeline) else "建议出发"
         summary=" · ".join(x for x in [f"{start}–{end}" if start and end else "",
             f"自驾 {km:.0f} 公里" if km else "", f"接驳约 {int(mins)} 分钟" if mins else "",
-            f"建议出发 {depart}" if depart else ""] if x)
+            f"{depart_label} {depart}" if depart else ""] if x)
         if summary:_text(pdf,summary,9,MUTED,5)
     elif hero:
         dense=sum(len(journal.item_notes(it,include_price=False)) for it in timeline)>420
@@ -682,6 +683,44 @@ def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact
         _record(pdf,journal.span(item)+"\n"+kind,journal.text(item.get("name"),"未命名地点"),detail,
                 photo=photo,compact=count>=4,tight=tight,links=() if item.get("type") in ("hotel","accommodation") else _item_links(item,seen_links))
 
+
+
+def _quiet_transfer(day,index,photos):
+    """Only pure logistic days without a new venue image may share a leaf."""
+    timeline=[x for x in day.get("items") or [] if not journal.accounting(x)]
+    if not timeline or len(timeline)>7 or any((index-1,j) in photos for j in range(len(day.get("items") or []))):return False
+    logistics={"transport","hotel","accommodation","rest","food","meal","restaurant"}
+    if any(x.get("type") not in logistics for x in timeline):return False
+    return any(x.get("type")=="transport" or x.get("gateway_action") or x.get("roadtrip_anchor") or (x.get("route") or {}).get("cross_city_access") for x in timeline)
+
+
+def _chapters(pdf,days,photos,seen_links,*,inline=False):
+    """Join only consecutive sparse logistics chapters after full dry layout.
+
+    No rows, photos, booking/source links, or route metrics are omitted. If
+    either complete chronology cannot fit we render independent normal pages.
+    """
+    n=0
+    while n<len(days):
+        can_pair=(len(days)>2 and n+1<len(days) and
+                  _quiet_transfer(days[n],n+1,photos) and _quiet_transfer(days[n+1],n+2,photos))
+        if can_pair:
+            pdf.add_page()
+            with pdf.offset_rendering() as probe:
+                simulated=set(seen_links)
+                _chapter(probe,days[n],n+1,photos,simulated,new_page=False,paired=True)
+                probe.ln(7)
+                _chapter(probe,days[n+1],n+2,photos,simulated,new_page=False,paired=True)
+                probe.ln(3) # keep a quiet closing margin in addition to the footer
+            if not probe.page_break_triggered:
+                _chapter(pdf,days[n],n+1,photos,seen_links,new_page=False,paired=True)
+                pdf.ln(7)
+                _chapter(pdf,days[n+1],n+2,photos,seen_links,new_page=False,paired=True)
+                n+=2;continue
+            _chapter(pdf,days[n],n+1,photos,seen_links,new_page=False)
+        else:
+            _chapter(pdf,days[n],n+1,photos,seen_links,new_page=not (inline and n==0),compact_opening=inline and n==0)
+        n+=1
 
 
 def _lodging(pdf,v,seen_links=None, *, compact=False):
@@ -1130,8 +1169,7 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
         _cover(pdf,result,v,feature)
     _route_atlas(pdf,v,result)
     seen_links=set()
-    for n,d in enumerate(v["days"]):
-        _chapter(pdf,d,n+1,photos,seen_links,new_page=not (inline and n==0),compact_opening=inline and n==0)
+    _chapters(pdf,v["days"],photos,seen_links,inline=inline)
     # A compact credit block belongs beside the images if the final route page
     # has room, rather than creating a nearly empty page after the notes.
     source_rows=_source_rows(result,v,cover if feature else None)

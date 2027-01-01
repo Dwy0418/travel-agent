@@ -287,6 +287,7 @@ Agent 自纠错 / 迭代上限 / 同组问题连续不改善的提前止损、
 ### 私人旅行系列 · 统一封面与实景照片
 
 - PDF、伴旅、Streamlit 和离线手册统一路线标题、独立版号、人数与参考日期。封面仅从已核对的相关季节独立 CC 实景选图，与各站已经核验的照片进行像素指纹去重；交互页面只使用现存正式图片缓存，不为封面额外联网。如无可靠独立图，采用紧凑文字封面，站点原图仍保留，不重复首站、不填假景。
+- 长途 PDF 对连续纯转场/返程且没有新增地点图片的日期做完整排版试算；两天内容确实容纳于一页时保留各自日期、章节、时间轴及所有交通/办理链接并共页，不够则自动保持独立章。不裁字、不缩小正文、不复制图片填空。
 - 版记为项目原有飞鸟标识的原创路线印记，源文件 `travel_agent/assets/editorial-seal.svg` 可在 Inkscape 编辑；Inkscape 1.4.4 导出 `editorial-seal.png`（512×512 RGBA）供 PDF 印刷，网页与便携手册内嵌源 SVG。修改后用 Inkscape CLI `inkscape editorial-seal.svg --export-type=png --export-width=512 --export-height=512 --export-filename=editorial-seal.png` 重新导出，并执行 `python wind/wind.py --build`；运行旅行助手不依赖 Inkscape、GIMP 等设计软件。原始实景照片不做景物改造。
 
 ### 多方案对比 · 正式路线选择
