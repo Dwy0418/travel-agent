@@ -329,6 +329,49 @@ def export_text(result):
     return "\n".join(lines)
 
 
+def filter_execution_tip(result, raw):
+    """Keep only advice relevant to the FINAL selected itinerary.
+
+    Older local files can contain a verified engine trace identifying discarded
+    venues. This is display filtering; never delete a user's archived notes.
+    """
+    import re
+    tip=_s(raw)
+    if not tip or result.get("example") or result.get("draft"):return tip
+    it=result.get("itinerary") or {}
+    c=result.get("constraints") or {}
+    items=[x for d in it.get("days") or [] for x in d.get("items") or []]
+    if not items:return tip
+    names={_s(x.get("name")) for x in items if x.get("name") and (x.get("type") in ("attraction","food","meal","restaurant","hotel","accommodation") or x.get("roadtrip_anchor"))}
+    excluded={x for x in it.get("guide_excluded_places") or [] if isinstance(x,str)}
+    for entry in result.get("trace") or []:
+        if not isinstance(entry,dict):continue
+        line=_s(entry.get("line"))
+        if line.startswith("按每日景点上限精简了 "):excluded.update(line.removeprefix("按每日景点上限精简了 ").split("、"))
+        elif line.startswith("严格活动时长下精简未指定的重复餐次"):
+            excluded.update(line.split("：",1)[-1].split("、"))
+    excluded={x for x in excluded if x and not any(x in name or name in x for name in names)}
+    # An explicit planning decision is not a stale recommendation.
+    if tip.startswith("为了遵守你设定的单日活动时长，本版未安排可选的"):return tip
+    if any(name in tip for name in excluded):return ""
+    # Older road-trip source-specific reminders were unconditional.
+    if tip.startswith("喀纳斯与禾木："):
+        selected=[label for label in ("喀纳斯","禾木") if any(label in n for n in names)]
+        if not selected:return ""
+        if len(selected)==1:tip=tip.replace("喀纳斯与禾木：",selected[0]+"：",1)
+    if tip.startswith("赛里木湖：") and not any("赛里木湖" in n for n in names):return ""
+    local=bool(c.get("local_only") or (_city(c.get("origin")) and _city(c.get("origin"))==_city(c.get("city"))))
+    if local and "，山地景区以开放区域为准" in tip and not any(any(x in n for x in ("天池","山景区","峡谷","雪山")) for n in names):
+        tip=tip.split("，山地景区以开放区域为准",1)[0]+"。"
+    # Do not publish guessed venue rules as instructions. Preserve generic
+    # equipment advice, and exact rules already supported by a venue source.
+    rules=("脱鞋","穿鞋套","寄存行李","禁止拍照","不能拍照","禁止携带")
+    supported=" ".join(str(x.get("booking_note") or "") for x in items
+                       if _url(x.get("booking_url")) or _url(x.get("venue_url")) or _url(x.get("opening_url")))
+    fragments=re.split(r"(?<=[。！？；])",tip)
+    return "".join(fragment for fragment in fragments if any(word in fragment for word in ("询问","咨询","确认是否","如需")) or not any(rule in fragment and rule not in supported for rule in rules)).strip()
+
+
 def guide_tips(result):
     """Preserve unique advice; do not duplicate generic worklist actions or local-trip cross-city boilerplate."""
     it=result.get("itinerary") or {}
@@ -340,7 +383,7 @@ def guide_tips(result):
                   or (tools._to_float(x.get("cost")) or 0)>0}
     tips=[]
     for raw in it.get("tips") or []:
-        tip=_s(raw)
+        tip=filter_execution_tip(result,raw)
         if not tip or tip.startswith(("简短攻略：","简短攻略:")):
             continue
         if days and not (result.get("example") or result.get("draft")):
@@ -353,6 +396,8 @@ def guide_tips(result):
                 if named and named<=ticket_names:
                     continue
         tips.append(tip)
+    if any("保暖分层衣物" in t for t in tips):
+        tips=[t for t in tips if t.strip("。 ") not in ("建议穿着保暖衣物","注意保暖","建议注意保暖")]
     return list(dict.fromkeys(tips))
 
 

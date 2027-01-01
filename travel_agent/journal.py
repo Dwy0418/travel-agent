@@ -116,7 +116,7 @@ def overview(result):
     return {"city":text(it.get("city") or c.get("city"),"目的地"),"days":days,"count":len(days),
         "people":c.get("people") or 1,"start":text(c.get("start_date") or (days[0].get("date") if days else None),"日期待定"),"origin":text(c.get("origin")),
         "pace":text(c.get("pace") or c.get("preferences"),"随心而行"),"budget":budget,"total":total,"cap":cap,
-        "pending":missing,"missing_stays":missing_stays,"status":status,"issues":issues,"summary":text(it.get("summary")),
+        "pending":missing,"missing_stays":missing_stays,"status":status,"issues":issues,"summary":preparation.filter_execution_tip(result,it.get("summary")),
         "tips":preparation.guide_tips(result)}
 
 def budget_caption(v):
@@ -127,6 +127,15 @@ def budget_caption(v):
     if v["pending"] or missing_stays:
         return f"{v['pending']} 项价格待核实"+tail+"；"+(f"剩余 {money(max(0,v['cap']-v['total']))} 需覆盖未核实费用" if v["cap"] else "小计不是最终总价")
     return "参考金额，实际消费以预订及现场价格为准"
+
+
+def item_mode(item):
+    """No vehicle label for a stationary break; actual route mode takes precedence."""
+    route=item.get("route") or {}
+    if item.get("type")=="rest" and not item.get("route_minutes"):
+        return ""
+    mode=zh_labels.transport(route.get("mode") or item.get("transport"))
+    return "" if mode=="无需移动" else mode
 
 
 def item_notes(item, *, include_price=True):
@@ -191,7 +200,7 @@ def chapter_html(day, *, featured=None, embedded=None, extra=None, place_images=
         if accounting(item): continue
         label=zh_labels.item_type(item.get("type")); value=price(item)
         detail=item_notes(item)
-        mode=zh_labels.transport(item.get("transport"))
+        mode=item_mode(item)
         extras=extra(item) if extra else ""
         if place_images is not None:
             uri=place_images.get(row)

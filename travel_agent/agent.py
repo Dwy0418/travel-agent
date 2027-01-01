@@ -3192,7 +3192,16 @@ class TravelAgent:
                 if info and info.get("source")=="published_reference":travel_tips.append("航班：未来日期先以手册所列航线和时段参考筛选直飞航班，实际出票时选择相近时刻、出发前至少两小时到机场。" if info.get("future_reference") else "航班：按手册航班号购买经济舱，出发前至少两小时抵达机场；机上正餐与机场接驳已纳入大交通预算。")
             if not itinerary.get("tips") and not travel_tips:
                 travel_tips.append("出发前核对各站开放时间、预约要求与交通时间，并保存离线行程。")
-            itinerary["tips"] = _merge_tags(itinerary.get("tips") or [], travel_tips)
+            itinerary["tips"] = _merge_tags(itinerary.get("tips") or [], travel_tips)
+        if self.publication:
+            final_names={str(it.get("name") or "") for day in itinerary.get("days") or [] for it in day.get("items") or [] if it.get("name")}
+            all_tips=" ".join(str(t) for t in itinerary.get("tips") or [])+" "+str(itinerary.get("summary") or "")
+            excluded={str(p.get("name") or "") for _,p in self._poi_candidates()}
+            itinerary["guide_excluded_places"]=sorted(n for n in excluded if n and n in all_tips and not any(n in name or name in n for name in final_names))
+            from . import preparation
+            guide_context={"itinerary":itinerary,"constraints":c,"status":status,"trace":self.state.get("trace_log") or []}
+            itinerary["tips"]=preparation.guide_tips(guide_context)
+            itinerary["summary"]=preparation.filter_execution_tip(guide_context,itinerary.get("summary"))
         if budget.get("over") and status in ("ok", "needs_adjustment"):
             note = (f"行程预计合计 {budget['total']:.0f} 元，超过设定的 {cap:.0f} 元"
                     f"（超 {budget['over_by']:.0f} 元）；可改更省钱的交通方式或住宿，或提高预算")
@@ -3429,7 +3438,7 @@ def render_markdown(result: dict[str, Any], *, include_diagnostics: bool = False
             kind=zh_labels.item_type(item.get("type"))
             lines.append(f'**{journal.span(item)} · {journal.text(item.get("name"),"未命名地点")}**  ·  {kind}  ·  {journal.price(item)}')
             note=journal.item_notes(item)
-            mode=zh_labels.transport(item.get("transport"))
+            mode=journal.item_mode(item)
             if note or mode: lines.append("  "+ " · ".join(filter(None,(mode,note))))
             lines.append("")
     lines.extend(["## 住宿",""])

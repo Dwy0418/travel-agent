@@ -665,7 +665,7 @@ def _chapter(pdf, day, index, photos, seen_links=None, *, new_page=True, compact
         if journal.accounting(item):continue
         kind=zh_labels.item_type(item.get("type"))
         detail=journal.item_notes(item,include_price=False)
-        mode=zh_labels.transport(item.get("transport"))
+        mode=journal.item_mode(item)
         if mode and mode!="无需移动":
             detail=mode+(" · "+detail if detail else "")
         photo=None if hero and row==hero[0] else photos.get((index-1,row))
@@ -809,7 +809,45 @@ def _ledger(pdf,v,seen_links=None, *, compact=False,itemized=False):
         _text(pdf,v["budget"]["route_note"],8,MUTED,4.3)
 
 
-def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False):
+def _source_rows(result,v,cover=None):
+    """One compact source block; links and legally required credit stay intact."""
+    credits={}
+    for day in v["days"]:
+        for item in day.get("items") or []:
+            url=journal.image_url(item.get("photo_source"))
+            if url and url.startswith(("https://","http://")) and item.get("photo_credit"):
+                credits[url]=(journal.text(item.get("name")),journal.text(item.get("photo_credit")))
+    if cover:credits[cover[2]]=("封面",cover[0])
+    rows=[(f"{name} · {credit}",url) for url,(name,credit) in credits.items()]
+    maps=result.get("map_sources") or []
+    if maps:rows.append(("地图与路线来源："+" / ".join(str(x) for x in maps),None))
+    if "osm" in maps and not result.get("example"):
+        rows.append(("地点数据 © OpenStreetMap contributors；估算路线与价格非实时承诺。","https://www.openstreetmap.org/copyright"))
+    return rows
+
+
+def _source_height(pdf, rows, *, compact=False):
+    if not rows:return 0
+    pdf.set_font("noto",size=8)
+    lines=sum(max(1,len(pdf.multi_cell(pdf.epw,4.1,_clean(label),dry_run=True,output="LINES"))) for label,_ in rows)
+    return (6.5+4.1*lines) if compact else 14+4.3*lines
+
+
+def _sources(pdf,rows, *, compact=False):
+    if not rows:return
+    if pdf.will_page_break(_source_height(pdf,rows,compact=compact)):pdf.add_page()
+    if compact:
+        pdf.ln(.7)
+        _text(pdf,"图片与地图来源 · 点击署名查看授权",8.5,MUTED,4.4)
+        for label,url in rows:_text(pdf,label,8,MUTED,3.9,link=url or "")
+    else:
+        pdf.ln(1.5);_rule(pdf)
+        _text(pdf,"图片与地图来源",10.5,INK,5.5,family="serif")
+        _text(pdf,"点击署名可查看原始来源及授权信息。",8,MUTED,4.3)
+        for label,url in rows:_text(pdf,label,8,MUTED,4.1,link=url or "")
+
+
+def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False, show_sources=True):
     """One compact preparation checklist; attribution is a small linked appendix."""
     if start_page or not continuous or pdf.will_page_break(78):pdf.add_page()
     _section(pdf,"04   /   BEFORE YOU GO","出发攻略","把出发前真正需要做的事集中在这里。",compact=continuous)
@@ -864,8 +902,12 @@ def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False):
         if isinstance(entry,dict):
             title=journal.text(entry.get("title") or entry.get("category"))
             body=journal.text(entry.get("text") or entry.get("body") or entry.get("note"))
-            if body:tips.append((title+"：" if title else "")+body)
-        elif entry:tips.append(str(entry))
+            if body:
+                relevant=preparation.filter_execution_tip(result,(title+"：" if title else "")+body)
+                if relevant:tips.append(relevant)
+        elif entry:
+            relevant=preparation.filter_execution_tip(result,str(entry))
+            if relevant:tips.append(relevant)
     # A short numbered checklist, not a separate repeated title for every sentence.
     for n,tip in enumerate(dict.fromkeys(tips),1):
         # Preflight the full copy column before drawing the number. Otherwise the
@@ -884,28 +926,7 @@ def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False):
         _text(pdf,"每日行程中的「购票参考 / 门票信息 / 房价参考 / 航班时刻」可直接点击；请按实际库存与出票、入住政策完成预订。",9,MUTED,4.8)
     elif not prep["tasks"]:
         _text(pdf,"每日行程中的来源链接可供订票与预约参考；未代订。",8,MUTED,4.2)
-    # Preserve source/author/license and real hyperlinks without sprawling raw URLs.
-    credits={}
-    for day in v["days"]:
-        for item in day.get("items") or []:
-            url=journal.image_url(item.get("photo_source"))
-            if url and url.startswith(("https://","http://")) and item.get("photo_credit"):
-                credits[url]=(journal.text(item.get("name")),journal.text(item.get("photo_credit")))
-    if cover:
-        credits[cover[2]]=("封面",cover[0])
-    if credits:
-        pdf.ln(1.5);_rule(pdf)
-        _text(pdf,"图片来源与授权",12,INK,6,family="serif")
-        _text(pdf,"点击地点名称可查看原图及其授权信息。",8,MUTED,4.5)
-        for url,(name,credit) in credits.items():
-            _text(pdf,f"{name} · {credit}",8,MUTED,4.1,link=url)
-    maps=result.get("map_sources") or []
-    if maps:
-        pdf.ln(2)
-        _text(pdf,"地图与路线来源："+" / ".join(str(s) for s in maps),8,MUTED,4.5)
-    if "osm" in maps and not result.get("example"):
-        _text(pdf,"地点数据 © OpenStreetMap contributors；估算路线与价格非实时承诺。",8,MUTED,4.5,link="https://www.openstreetmap.org/copyright")
-
+    if show_sources:_sources(pdf,_source_rows(result,v,cover),compact=continuous)
 
 def fetch_journal_photos(days):
     """Fetch only the chosen editorial photographs, with bounded parallelism.
@@ -1064,6 +1085,11 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
     seen_links=set()
     for n,d in enumerate(v["days"]):
         _chapter(pdf,d,n+1,photos,seen_links,new_page=not (inline and n==0),compact_opening=inline and n==0)
+    # A compact credit block belongs beside the images if the final route page
+    # has room, rather than creating a nearly empty page after the notes.
+    source_rows=_source_rows(result,v,cover if feature else None)
+    sources_on_route=bool(short and source_rows and not pdf.will_page_break(_source_height(pdf,source_rows,compact=True)))
+    if sources_on_route:_sources(pdf,source_rows,compact=True)
     has_stays=any(True for _ in journal.stays(v["days"])) or v["missing_stays"]
     # Short books keep related logistics together; long books keep their
     # existing independent chapters. An empty stay chapter is never created.
@@ -1072,5 +1098,5 @@ def build_itinerary_pdf(result: dict[str,Any], *, strict=False) -> bytes:
         _lodging(pdf,v,seen_links,compact=short)
         if not short or pdf.will_page_break(105):pdf.add_page()
     _ledger(pdf,v,seen_links,compact=short,itemized=v["count"]==2)
-    _guide(pdf,result,v,cover if feature else None,continuous=short,start_page=v["count"]==2)
+    _guide(pdf,result,v,cover if feature else None,continuous=short,start_page=v["count"]==2,show_sources=not sources_on_route)
     return bytes(pdf.output())
