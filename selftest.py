@@ -829,7 +829,7 @@ def _test_ui_apptest() -> None:
                 str(page_app.session_state["f_transport_mode"]),
             )
             next(
-                box for box in page_app.selectbox if str(box.label) == "交通方式"
+                box for box in page_app.selectbox if str(box.label) == "往返大交通"
             ).set_value("高铁/动车").run()
 
         start = next((b for b in page_app.button if "开始规划" in str(b.label)), None)
