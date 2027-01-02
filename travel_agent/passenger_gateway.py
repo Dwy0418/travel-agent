@@ -76,6 +76,25 @@ def _number(value):
 def _route(a,b,measure,people,mode="driving",arrival=True):
     result=measure(g._point(a),g._point(b))
     if not isinstance(result,dict):raise g.GatewayConflict("机场接驳缺少真实国内地图路线")
+    if mode=="transit" and result.get("success") is True and result.get("map_provider")=="amap" and result.get("mode")=="transit" and result.get("estimated") is False:
+        # No second network request: the same exact map response can contain
+        # several routes. If the first is incomplete, accept only a compact,
+        # successfully parsed pure-rail candidate with all independent evidence.
+        def admissible(candidate):
+            walk=walk_evidence.meters(candidate);fare=_number(candidate.get("transit_measured_fare_yuan"))
+            dist=_number(candidate.get("distance_m"));secs=_number(candidate.get("duration_sec"))
+            return (candidate.get("success") is True and candidate.get("mode")=="transit" and candidate.get("estimated") is False
+                    and candidate.get("map_provider")=="amap" and candidate.get("transit_booking_risk") is False
+                    and _rail_chain(candidate.get("transit_rail_legs"),arrival) and walk is not None
+                    and fare is not None and fare>0 and dist is not None and dist>0 and secs is not None and secs>0)
+        options=result.get("transit_rail_alternatives")
+        if not admissible(result) and isinstance(options,list):
+            for position,candidate in enumerate(options[:4],start=1):
+                if not isinstance(candidate,dict):continue
+                option=dict(candidate,map_provider=result["map_provider"])
+                if admissible(option):
+                    result=dict(option,selected_rail_alternative=True)
+                    break
     distance=_number(result.get("distance_m"));secs=_number(result.get("duration_sec"))
     if not result.get("success") or result.get("estimated") or result.get("mode")!=mode or result.get("map_provider") not in ("amap","tencent") or distance is None or distance<=0 or secs is None or secs<=0:
         raise g.GatewayConflict("机场接驳缺少真实国内地图路线及交通预算参考")
@@ -88,7 +107,7 @@ def _route(a,b,measure,people,mode="driving",arrival=True):
             raise g.GatewayConflict("机场地铁换乘中存在未返回实际步行距离的路段，不能按零计算；请选择可核实的接驳")
         if fare is None or fare<=0:
             raise g.GatewayConflict("机场地铁接驳缺少实际参考票价，不能以通用估价替代")
-        return dict(**common,buffer_minutes=RAIL_BUFFER,reference_fare=round(fare,2),passengers=people,group_reserve=round(fare*people,2),walking_distance_m=round(walk),rail_legs=deepcopy(result["transit_rail_legs"]),rail_service_url=RAIL_SERVICE_URL,rail_notice_url=RAIL_NOTICE_URL,rail_link_url=RAIL_LINK_URL,source="高德轨道交通与公开运营参考 / 非实际购票或确认班次")
+        return dict(**common,buffer_minutes=RAIL_BUFFER,reference_fare=round(fare,2),passengers=people,group_reserve=round(fare*people,2),walking_distance_m=round(walk),rail_legs=deepcopy(result["transit_rail_legs"]),rail_service_url=RAIL_SERVICE_URL,rail_notice_url=RAIL_NOTICE_URL,rail_link_url=RAIL_LINK_URL,selected_rail_alternative=result.get("selected_rail_alternative") is True,source="高德轨道交通与公开运营参考 / 非实际购票或确认班次")
     fare=_number(result.get("cost_yuan"))
     if fare is None or fare<=0:raise g.GatewayConflict("机场驾车接驳缺少实际交通预算参考")
     cars=ceil(people/4)
@@ -103,6 +122,7 @@ def _movement(action,start,route):
         if not _rail_slot_ok(start,end):
             raise g.GatewayConflict("机场轨道交通接驳超出保守日间参考范围，缺少可核实的班次保证")
         moves=" → ".join(f"{x['line']}（{x['from']}至{x['to']}）" for x in route["rail_legs"])
+        if route.get("selected_rail_alternative"):moves="同一次高德查询的完整备用路线："+moves
         detail=(f"{route['origin']['name']} → {route['destination']['name']}；{moves}；高德约 {route['distance_m']/1000:.1f} 公里 / {route['minutes']} 分钟，接驳步行约 {route['walking_distance_m']} 米；"
                 f"额外留出 {route['buffer_minutes']} 分钟找站、携行李与换乘；{route['passengers']}人参考票价预留 ¥{route['group_reserve']:g}。按公开运营资料保守安排日间路线，非已查询指定日期班次或已购票；出行当天查运营方。")
         item=g._slot(action,name,start,end,detail,gateway_route=route,venue_url=RAIL_SERVICE_URL)

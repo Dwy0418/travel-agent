@@ -439,6 +439,95 @@ def plan_route(
     return last
 
 
+def _amap_segment_walk_m(value):
+    """Explicit distance or complete walking steps; never subtract trip totals."""
+    if value==[]:
+        return 0.
+    if not isinstance(value,dict):
+        return None
+    raw=value.get("distance")
+    if raw not in (None,""):
+        n=_to_float(raw)
+        return n if n is not None and math.isfinite(n) and n>=0 else None
+    steps=value.get("steps")
+    if not isinstance(steps,list) or not steps:
+        return None
+    distances=[_to_float(step.get("distance")) if isinstance(step,dict) else None for step in steps]
+    if any(n is None or not math.isfinite(n) or n<0 for n in distances):
+        return None
+    return sum(distances)
+
+
+def _amap_transit_evidence(first):
+    """Compact provider evidence shared by the first path and rail alternatives."""
+    result={}
+    # Amap V5 segments.walking (V3-compatible distances in metres).
+    # Missing/ambiguous fields are unknown, never assumed zero.
+    walking=0.;walk_known=bool(first.get("segments"))
+    for seg in first.get("segments") or []:
+        if not isinstance(seg,dict) or "walking" not in seg:walk_known=False;continue
+        value=seg["walking"]
+        if value==[]:continue
+        meters=_amap_segment_walk_m(value)
+        if meters is None:walk_known=False
+        else:walking+=meters
+    if walk_known:result["walking_distance_m"]=round(walking)
+    # A multimodal result may include taxi or a reservation-sensitive train.
+    # Such a result must not be offered as a simple public-transit switch.
+    result["transit_booking_risk"]=any(isinstance(seg,dict) and (bool(seg.get("taxi")) or bool(seg.get("railway"))) for seg in first.get("segments") or [])
+    # Preserve stricter evidence separately from the general fare estimate.
+    # An airport rail transfer cannot use the generic distance-based fare
+    # fallback, nor an ambiguous set of alternative bus lines.
+    fare_parts = first.get("cost") if isinstance(first.get("cost"), dict) else {}
+    for candidate in (fare_parts.get("transit_fee"), fare_parts.get("ticket_price"), first.get("cost")):
+        amount = _to_float(candidate)
+        if amount is not None and math.isfinite(amount) and amount > 0 and not isinstance(candidate, bool):
+            result["transit_measured_fare_yuan"] = round(amount, 2)
+            break
+    rail_legs = []
+    rail_known = bool(first.get("segments")) and result["transit_booking_risk"] is False
+    for segment in first.get("segments") or []:
+        if not isinstance(segment, dict):
+            rail_known = False
+            continue
+        bus = segment.get("bus")
+        if bus is None or bus == [] or bus == {}:
+            continue
+        if not isinstance(bus, dict):
+            rail_known = False
+            continue
+        choices = bus.get("buslines")
+        if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+            rail_known = False
+            continue
+        leg = choices[0]
+        depart_stop = leg.get("departure_stop")
+        arrive_stop = leg.get("arrival_stop")
+        if not isinstance(depart_stop, dict) or not isinstance(arrive_stop, dict):
+            rail_known = False
+            continue
+        info = {
+            "line": _text(leg.get("name")), "type": _text(leg.get("type")),
+            "from": _text(depart_stop.get("name")), "to": _text(arrive_stop.get("name")),
+        }
+        if not all(info.values()) or info["type"] not in ("地铁线路", "地铁"):
+            rail_known = False
+            continue
+        rail_legs.append(info)
+    if rail_known and rail_legs:
+        result["transit_rail_legs"] = rail_legs
+    lines=[]
+    for segment in first.get("segments") or []:
+        if not isinstance(segment,dict): continue
+        bus=segment.get("bus") or {}
+        for line in bus.get("buslines") or []:
+            if line.get("name"): lines.append(_text(line["name"]))
+        railway=segment.get("railway") or {}
+        if isinstance(railway,dict) and railway.get("name"): lines.append(_text(railway["name"]))
+    if lines: result["summary"]=" → ".join(dict.fromkeys(lines))
+    return result
+
+
 def _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mode, overseas):
     mode = mode if mode in ROUTE_MODES else "driving"
     straight = haversine_m(origin_lng, origin_lat, dest_lng, dest_lat)
@@ -532,70 +621,24 @@ def _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mod
             "estimated": False,
         }
         if mode=="transit":
-            # Amap V5 segments.walking (V3-compatible distances in metres).
-            # Missing/ambiguous fields are unknown, never assumed zero.
-            walking=0.;walk_known=bool(first.get("segments"))
-            for seg in first.get("segments") or []:
-                if not isinstance(seg,dict) or "walking" not in seg:walk_known=False;continue
-                value=seg["walking"]
-                if value==[]:continue
-                meters=_to_float(value.get("distance")) if isinstance(value,dict) else None
-                if meters is None or not math.isfinite(meters) or meters<0:walk_known=False
-                else:walking+=meters
-            if walk_known:result["walking_distance_m"]=round(walking)
-            # A multimodal result may include taxi or a reservation-sensitive train.
-            # Such a result must not be offered as a simple public-transit switch.
-            result["transit_booking_risk"]=any(isinstance(seg,dict) and (bool(seg.get("taxi")) or bool(seg.get("railway"))) for seg in first.get("segments") or [])
-            # Preserve stricter evidence separately from the general fare estimate.
-            # An airport rail transfer cannot use the generic distance-based fare
-            # fallback, nor an ambiguous set of alternative bus lines.
-            fare_parts = first.get("cost") if isinstance(first.get("cost"), dict) else {}
-            for candidate in (fare_parts.get("transit_fee"), fare_parts.get("ticket_price"), first.get("cost")):
-                amount = _to_float(candidate)
-                if amount is not None and math.isfinite(amount) and amount > 0 and not isinstance(candidate, bool):
-                    result["transit_measured_fare_yuan"] = round(amount, 2)
-                    break
-            rail_legs = []
-            rail_known = bool(first.get("segments")) and result["transit_booking_risk"] is False
-            for segment in first.get("segments") or []:
-                if not isinstance(segment, dict):
-                    rail_known = False
+            result.update(_amap_transit_evidence(first))
+            rail_options=[]
+            for candidate in ((data.get("route") or {}).get("transits") or [])[1:5]:
+                if not isinstance(candidate,dict):
                     continue
-                bus = segment.get("bus")
-                if bus is None or bus == [] or bus == {}:
+                options=_amap_transit_evidence(candidate)
+                distance=_to_float(candidate.get("distance"));duration=_path_duration(candidate)
+                if (not options.get("transit_rail_legs") or options.get("transit_booking_risk") is not False
+                        or options.get("walking_distance_m") is None or not options.get("transit_measured_fare_yuan")
+                        or distance is None or duration is None
+                        or not math.isfinite(distance) or not math.isfinite(duration)
+                        or _route_anomaly("transit",distance,duration,False,False)
+                        or not 0<=options["walking_distance_m"]<=distance):
                     continue
-                if not isinstance(bus, dict):
-                    rail_known = False
-                    continue
-                choices = bus.get("buslines")
-                if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
-                    rail_known = False
-                    continue
-                leg = choices[0]
-                depart_stop = leg.get("departure_stop")
-                arrive_stop = leg.get("arrival_stop")
-                if not isinstance(depart_stop, dict) or not isinstance(arrive_stop, dict):
-                    rail_known = False
-                    continue
-                info = {
-                    "line": _text(leg.get("name")), "type": _text(leg.get("type")),
-                    "from": _text(depart_stop.get("name")), "to": _text(arrive_stop.get("name")),
-                }
-                if not all(info.values()) or info["type"] not in ("地铁线路", "地铁"):
-                    rail_known = False
-                    continue
-                rail_legs.append(info)
-            if rail_known and rail_legs:
-                result["transit_rail_legs"] = rail_legs
-            lines=[]
-            for segment in first.get("segments") or []:
-                if not isinstance(segment,dict): continue
-                bus=segment.get("bus") or {}
-                for line in bus.get("buslines") or []:
-                    if line.get("name"): lines.append(_text(line["name"]))
-                railway=segment.get("railway") or {}
-                if isinstance(railway,dict) and railway.get("name"): lines.append(_text(railway["name"]))
-            if lines: result["summary"]=" → ".join(dict.fromkeys(lines))
+                rail_options.append(dict(options,success=True,estimated=False,mode="transit",distance_m=round(distance),
+                                         duration_sec=round(duration),cost_yuan=options["transit_measured_fare_yuan"]))
+            if rail_options:
+                result["transit_rail_alternatives"]=rail_options
         return result
     except Exception as exc:  # noqa: BLE001 - 降级估算
         return {

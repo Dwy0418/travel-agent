@@ -117,3 +117,55 @@ class PassengerRail(TestCase):
         plan,c=self.fixture()
         with self.assertRaisesRegex(g.GatewayConflict,"未返回实际步行距离"):
             p.install(plan,c,lambda *_:reference,evidence())
+
+
+    def test_walk_steps_require_complete_explicit_distances(self):
+        self.assertEqual(tools._amap_segment_walk_m({"steps":[{"distance":"30"},{"distance":"80"}]}),110)
+        self.assertIsNone(tools._amap_segment_walk_m({"steps":[{"distance":"30"},{}]}))
+        self.assertIsNone(tools._amap_segment_walk_m({"distance":False,"steps":[{"distance":"30"}]}))
+        self.assertIsNone(tools._amap_segment_walk_m({"distance":"-3","steps":[{"distance":"20"}]}))
+        self.assertIsNone(tools._amap_segment_walk_m(None))
+
+    def test_one_map_response_can_select_complete_rail_option_without_second_query(self):
+        plan,c=self.fixture()
+        calls=[]
+        def measure(a,b):
+            calls.append((a,b))
+            first=self.measure(a,b)
+            option=dict(first,walking_distance_m=750,duration_sec=1860,transit_measured_fare_yuan=6)
+            first.pop("walking_distance_m")
+            bad=dict(option,transit_booking_risk=True)
+            first["transit_rail_alternatives"]=[bad,option]
+            return first
+        out=p.install(plan,c,measure,evidence())
+        self.assertEqual(len(calls),2)
+        rows=[x for d in out["days"] for x in d["items"] if x.get("gateway_route")]
+        self.assertTrue(all(x["gateway_route"]["selected_rail_alternative"] for x in rows))
+        self.assertTrue(all(x["cost"]==12 and x["gateway_route"]["walking_distance_m"]==750 for x in rows))
+        self.assertTrue(all("同一次高德查询" in x["note"] for x in rows))
+        self.assertEqual(p.audit(out,c),[])
+
+    def test_parser_preserves_first_route_and_compacts_only_verified_rail_alternatives(self):
+        lines=[
+            dict(name="机场捷运",type="地铁线路",departure_stop={"name":"国际机场北"},arrival_stop={"name":"国际机场"}),
+            dict(name="地铁1号线",type="地铁线路",departure_stop={"name":"国际机场"},arrival_stop={"name":"南湖北路"}),
+        ]
+        eligible=dict(distance="18000",cost={"duration":"1500","transit_fee":"6"},segments=[
+            {"walking":{"steps":[{"distance":"200"},{"distance":"100"}]},"bus":{"buslines":[lines[0]]},"taxi":[],"railway":[]},
+            {"walking":{"distance":"50"},"bus":{"buslines":[lines[1]]},"taxi":[],"railway":[]},
+            {"walking":{"distance":"300"},"bus":{},"taxi":[],"railway":[]},
+        ])
+        first=deepcopy(eligible);first["distance"]="17000";first["segments"][1]["walking"]=None
+        taxi=deepcopy(eligible);taxi["segments"][0]["taxi"]={"price":"20"}
+        bus=deepcopy(eligible);bus["segments"][0]["bus"]["buslines"][0]["type"]="普通公交线路"
+        unknown=deepcopy(eligible);unknown["cost"].pop("transit_fee")
+        raw={"status":"1","route":{"transits":[first,taxi,bus,unknown,eligible]}}
+        with patch.object(tools.config,"AMAP_KEY","synthetic"),patch.object(tools,"_citycode",return_value="0991"),patch.object(tools,"_get_json",return_value=raw) as query:
+            result=tools._route_by_provider("amap",87.48,43.918,87.61,43.82,"transit",False)
+            self.assertEqual(query.call_count,1)
+        self.assertEqual(result["distance_m"],17000)
+        self.assertNotIn("walking_distance_m",result)
+        self.assertEqual(len(result["transit_rail_alternatives"]),1)
+        alt=result["transit_rail_alternatives"][0]
+        self.assertEqual((alt["distance_m"],alt["walking_distance_m"],alt["transit_measured_fare_yuan"]),(18000,650,6))
+        self.assertNotIn("segments",alt)
