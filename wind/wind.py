@@ -526,6 +526,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_portable('html')
         if self.path.startswith('/api/ics?'):
             return self.send_portable('ics')
+        if self.path.startswith('/api/preparation_calendar?'):
+            return self.send_portable('preparation_calendar')
         if self.path.startswith('/api/pdf'):
             return self.send_pdf()
         if self.path!='/':return self.send_error(404)
@@ -559,6 +561,9 @@ class Handler(BaseHTTPRequestHandler):
                 legacy=qs.get('checked',[])[:64] if qs.get('prep')==['1'] else None
                 res=preparation_progress.snapshot(res,include_private=private,legacy_ids=legacy)
                 data=now.carry_on_html(res,strict=True,today=date.today()).encode('utf8');mime='text/html; charset=utf-8';suffix='-离线旅行手册.html'
+            elif kind=='preparation_calendar':
+                res=preparation_progress.snapshot(res,include_private=True)
+                data=calendar_export.build_preparation_reminders(res);mime='text/calendar; charset=utf-8';suffix='-预约参考提醒.ics'
             else:
                 data=calendar_export.build(res);mime='text/calendar; charset=utf-8';suffix='-暂定行程.ics'
         except (revisions.Conflict,journal.ReleaseError,calendar_export.CalendarError,preparation_progress.ProgressError) as exc:

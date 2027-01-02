@@ -88,12 +88,30 @@ function rightsUpdate(q){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'}));a.download='随风-同行权益核对.txt';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
  };
 }
+function reminderMarkup(q){
+ if(!q.tasks.some(t=>t.booking_window&&!t.done)||q.demo||!live||!plan?.source_ref||plan.localEdited)return '';
+ return '<div class="prep-task-row"><h3>把预约参考窗口加入自己的日历</h3><p class="small">仅导出尚未确认、参考时刻未过的事项；明确北京时间且尚余15分钟的窗口设一次提前提醒；铁路起售时刻未取得时，仅设北京时间参考日期的全天待办，不代表0点起售。不是已预约或余票保证，不自动导入。请勿重复导入；修订后先删除旧提醒。</p><button id="prepReminderDownload" class="plain">下载预约参考提醒（.ics）</button><p id="prepReminderStatus" class="small" aria-live="polite"></p></div>';
+}
+async function downloadPrepReminders(){
+ const current=plan,bt=$('#prepReminderDownload'),status=$('#prepReminderStatus'),ref=current?.source_ref;
+ if(!bt||!status||!ref||current.localEdited)return;
+ bt.disabled=true;status.textContent='正在检查有效参考窗口及本机自确认状态…';
+ try{
+  const url='/api/preparation_calendar?reference='+encodeURIComponent(ref.id)+'&fingerprint='+encodeURIComponent(ref.fingerprint);
+  const response=await fetch(url);
+  if(!response.ok){let message='预约提醒暂不可导出';try{message=(await response.json()).error||message}catch{}throw Error(message)}
+  const content=await response.blob();if(plan!==current||page!=='prep')return;
+  const a=document.createElement('a');a.href=URL.createObjectURL(content);a.download='随风-预约参考提醒.ics';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+  status.textContent='文件已下载。请核对并自行导入；无需重复导入。';
+ }catch(err){if(status.isConnected)status.textContent=err.message}
+ finally{if(bt.isConnected)bt.disabled=false}
+}
 function readyMarkup(q){
  if(!q)return '';
  const blockers=(q.blockers||[]).map(x=>'<li>'+safe(x)+'</li>').join('');
  const percent=q.total?Math.round(q.done/q.total*100):0;
  const focus=q.tasks.find(t=>!t.done)?.stage||prepStages[0];
- return '<section class="prep-ready"><div class="kicker">READY TO TRAVEL / 你的出发清单</div><div class="between prep-ready-head"><div><h2>出发之前，一件一件准备好</h2><p>建议办理日用于安排准备工作，不代表官方开售或截止时间。完成标记由你自行确认，随风不会代订、查验订单或保证余票。</p></div><div class="prep-ready-count"><strong id="prep-count" aria-live="polite">'+q.done+' / '+q.total+'</strong><span>项已自行确认</span></div></div><div class="prep-progress" aria-hidden="true"><i id="prep-progress" style="width:'+percent+'%"></i></div><p id="prep-next" class="prep-next" aria-live="polite">'+safe(nextPrepText(q))+'</p>'+(q.member_count?'<div class="prep-assignment-overview"><small>本机私人分工 · 匿名编号，不发送邀请、不进入导出</small><p id="assignmentSummary" class="small" aria-live="polite">'+assignmentSummary(q)+'</p></div>':'')+(blockers?'<div class="hint"><b>先处理规划问题</b><ul class="prep-list">'+blockers+'</ul></div>':'')+rightsMarkup(q)+
+ return '<section class="prep-ready"><div class="kicker">READY TO TRAVEL / 你的出发清单</div><div class="between prep-ready-head"><div><h2>出发之前，一件一件准备好</h2><p>建议办理日用于安排准备工作，不代表官方开售或截止时间。完成标记由你自行确认，随风不会代订、查验订单或保证余票。</p></div><div class="prep-ready-count"><strong id="prep-count" aria-live="polite">'+q.done+' / '+q.total+'</strong><span>项已自行确认</span></div></div><div class="prep-progress" aria-hidden="true"><i id="prep-progress" style="width:'+percent+'%"></i></div><p id="prep-next" class="prep-next" aria-live="polite">'+safe(nextPrepText(q))+'</p>'+(q.member_count?'<div class="prep-assignment-overview"><small>本机私人分工 · 匿名编号，不发送邀请、不进入导出</small><p id="assignmentSummary" class="small" aria-live="polite">'+assignmentSummary(q)+'</p></div>':'')+(blockers?'<div class="hint"><b>先处理规划问题</b><ul class="prep-list">'+blockers+'</ul></div>':'')+reminderMarkup(q)+rightsMarkup(q)+
  prepStages.map((stage,i)=>{const tasks=q.tasks.filter(t=>t.stage===stage);return tasks.length?'<details class="prep-stage" '+(stage===focus?'open':'')+'><summary>'+safe(stage)+' <span data-stage-count="'+i+'">'+tasks.filter(t=>t.done).length+' / '+tasks.length+' 项</span></summary>'+tasks.map(t=>prepTaskRow(t,q.member_count||0)).join('')+'</details>':''}).join('')+
  '<p class="prep-footnote">完成标记只记录实际准备情况，不自动锁定或修改行程；固定预约请到对应站点设置。</p><div class="actions">'+b('copyPrep','复制随身清单','plain')+b('export','导出随身行程','cta')+'</div></section>';
 }
@@ -137,6 +155,7 @@ function renderPrep(){
  '<section class="prep-section"><div class="between"><h2>'+(plan.self_arranged_meals?'自主餐食':'吃什么')+'</h2>'+b('food','只看餐食','prep-link')+'</div>'+mealRows+'</section>'+
  '<section class="prep-section"><h2>怎么走</h2>'+(!rideRows?'<p class="prep-gap">行程没有单列交通条目。步行路线或车费请在每天行程中核实。</p>':rideRows)+'</section>'+
  '<section class="prep-section"><h2>预算参考</h2><p class="red"><b>'+safe(summary.description)+'</b></p><p>'+safe(summary.amount)+'</p>'+b('cost','打开费用明细 →','prep-link')+'</section></div></details></main></div>');
+ if($('#prepReminderDownload'))$('#prepReminderDownload').onclick=downloadPrepReminders;
  if(q)document.querySelectorAll('[data-rights-topic]').forEach(input=>input.onchange=()=>rightsUpdate(q));
  if(q)document.querySelectorAll('[data-prep-task-id]').forEach(input=>input.onchange=async()=>{
   const task=q.tasks.find(t=>t.id===input.dataset.prepTaskId),p=plan;if(!task||!p.source_ref||p.localEdited)return;

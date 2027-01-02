@@ -77,6 +77,27 @@ def run():
      p.locator('#qaRightsFixture [value=family]').uncheck()
      assert p.locator('#prepRightsDownload').is_disabled() and p.locator('#prepRightsResult').inner_text()==""
      p.evaluate("document.getElementById('qaRightsFixture').remove()")
+     # Test production preparation-calendar HTTP export and actual browser download
+     # with an isolated synthetic accepted source, not a real reservation/account.
+     from datetime import date,timedelta
+     from test_calendar_export import booking_fixture
+     cal=booking_fixture();target=(date.today()+timedelta(days=40)).isoformat()
+     cal["constraints"]["start_date"]=target;cal["itinerary"]["days"][0]["date"]=target
+     calref={"id":"calendar-booking-fixture","fingerprint":"f"*64}
+     with patch("travel_agent.wind_execution.source",return_value=cal),patch("travel_agent.journal.release_problems",return_value=[]):
+      presentation=w.present(cal,reference=None);presentation["source_ref"]=calref
+      # Render only this disposable fixture, bypassing unrelated actual routing.
+      p.evaluate("r=>{plan=r;renderPrep()}",presentation)
+      p.locator("#prepReminderDownload").wait_for()
+      before=p.evaluate("JSON.stringify(localStorage)")
+      with p.expect_download(timeout=15000) as cal_file:p.locator("#prepReminderDownload").click()
+      ics=cal_file.value.path().read_bytes()
+      assert ics.startswith(b"BEGIN:VCALENDAR") and ics.count(b"BEGIN:VEVENT")==2,ics[:80]
+      assert ics.count(b"BEGIN:VALARM")==1 and b"DTSTART;VALUE=DATE" in ics and b"T120000Z" in ics
+      assert p.evaluate("JSON.stringify(localStorage)")==before
+     stale=p.request.get(url+"/api/preparation_calendar?reference=unknown&fingerprint="+"f"*64)
+     assert stale.status==409,stale.status
+
 
      data=p.request.post(url+'/api/poll',data=json.dumps({'job':'smoke'}),headers=h).json();initial=data['plans'][0];old=initial['edition_id'];ref=initial['source_ref']
      p.evaluate('r=>{choices=r.plans;enter(choices[0],0)}',data);p.wait_for_function('plan.visit_progress!==null')
@@ -103,6 +124,7 @@ def run():
      assert p.locator('#localShelf .shelf-card').count()==2
      card=p.locator('#localShelf .shelf-card').filter(has_text=edited);card.locator('[data-a^=localOpen]').click();p.wait_for_function('plan && plan.edition_id==='+json.dumps(edited))
      p.get_by_role('button',name='查看行前总览 →',exact=True).click();p.locator('#prepRights').wait_for()
+     assert p.locator('#prepReminderDownload').count()==0
      p.locator('#prepRights summary').click();assert p.locator('#prepRightsDownload').is_disabled()
      p.locator('#prepRights [value=senior]').check()
      assert "尚无足够匹配的官方权益依据" in p.locator('#prepRightsResult').inner_text()
@@ -214,6 +236,6 @@ def run():
       access.close()
      assert not errors,errors;b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export and independent reference-calendar download, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

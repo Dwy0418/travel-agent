@@ -11350,6 +11350,16 @@ def render_preparation(result: dict[str, Any]) -> None:
                 st.text(issue)
     if not prep["tasks"]:
         return
+    if formal and any(t.get("booking_window") and not t["done"] for t in prep["tasks"]):
+        from travel_agent import calendar_export
+        try:
+            reminders=calendar_export.build_preparation_reminders(preparation_progress.snapshot(result,include_private=True))
+        except (calendar_export.CalendarError,preparation_progress.ProgressError) as exc:
+            st.caption(str(exc))
+        else:
+            st.download_button("下载预约参考提醒（.ics）",reminders,mime="text/calendar",
+                file_name="随风-预约参考提醒.ics",on_click="ignore")
+            st.caption(calendar_export.PREPARATION_NOTICE)
     if not prep["demo"]:
         from travel_agent import visitor_rights
         with st.expander("同行权益 · 学生、儿童、长者", expanded=False):

@@ -176,3 +176,78 @@ def build(result):
         if result.get('draft') or result.get('example'):desc+=' 草稿或示例，未经正式验收。'
         lines.extend(['BEGIN:VEVENT','UID:'+uid,'DTSTAMP:'+stamp,'DTSTART:'+fmt(e['start']),'DTEND:'+fmt(e['end']),'STATUS:TENTATIVE','TRANSP:TRANSPARENT','SUMMARY:'+_escape(zh_labels.item_type(e['kind'])+'：'+e['name']+'（计划）'),'LOCATION:'+_escape(e['address'] or e['name']),'DESCRIPTION:'+_escape(desc),'END:VEVENT'])
     lines.append('END:VCALENDAR');return ('\r\n'.join(_fold(line) for line in lines)+'\r\n').encode('utf8')
+
+
+PREPARATION_NOTICE = ("预约提醒仅按已知公开规则计算，不是已预约或实时余票。只导出尚未自行确认、"
+                      "参考时刻未过的事项；有明确北京时间且尚余15分钟的窗口设一次提前15分钟提醒，"
+                      "未获车站起售时刻仅设北京时间参考日期的全天待办，不代表0点起售。请自行导入，不重复导入；"
+                      "行程或政策变化时先删除旧提醒。")
+
+
+def build_preparation_reminders(result, *, now=None):
+    """Independent opt-in preparation calendar; no account access or auto import."""
+    from . import preparation
+    c=result.get("constraints") or {};it=result.get("itinerary") or {}
+    if not result.get("release_checked") or result.get("draft") or result.get("example") or journal.release_problems(result):
+        _fail("预约提醒","需先有通过正式校验的当前原件")
+    haul=it.get("long_haul") or {}
+    ref=bool(c.get("reference_date") or c.get("future_reference") or haul.get("future_reference")
+        or any(leg.get("future_reference") for leg in haul.get("legs") or [])
+        or any(row.get("future_reference") for d in it.get("days") or [] for row in d.get("items") or []))
+    if ref or not _date(c.get("start_date")):
+        _fail("预约提醒","需先明确实际计划出发日期，而非默认或远期参考日期")
+    if now is None:
+        now=datetime.now(timezone.utc)
+    if not isinstance(now,datetime) or now.tzinfo is None or now.utcoffset() is None:
+        _fail("预约提醒","当前时区不明确")
+    now=now.astimezone(timezone.utc)
+    try:beijing=now.astimezone(ZoneInfo("Asia/Shanghai"))
+    except ZoneInfoNotFoundError:_fail("预约提醒","本机缺少北京时间资料")
+    groups={}
+    for task in preparation.build(result,today=beijing.date())["tasks"]:
+        window=task.get("booking_window")
+        if task.get("done") or not window:
+            continue
+        day=_date(window["date"]);travel=_date(window["travel_date"])
+        if not day or not travel or day>travel:
+            _fail("预约提醒","来源窗口日期不完整")
+        raw=window["time"]
+        # Timed source: UTC on the exact known China standard time. Railway
+        # station start time is unknown and must remain an all-day item.
+        start=_utc(day,_clock(raw),"Asia/Shanghai",window["label"]) if raw else None
+        if (start and start<=now) or (not start and day<beijing.date()):
+            continue
+        key=(window["label"],window["date"],raw,window["travel_date"])
+        group=groups.setdefault(key,dict(source=window["source"],booking=window["booking"],
+             detail=window["detail"],date=day,time=start,visits=[]))
+        visit=task["title"]+" · "+task["when"]
+        if visit not in group["visits"]:group["visits"].append(visit)
+    if not groups:
+        _fail("预约提醒","目前没有尚未确认且参考时刻未过的官方窗口；已过的事项请打开原办理入口查询")
+    stamp=now.strftime("%Y%m%dT%H%M%SZ")
+    fmt=lambda d:d.strftime("%Y%m%dT%H%M%SZ")
+    lines=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//SUIFENG//Booking Reference Reminders//ZH",
+           "CALSCALE:GREGORIAN","METHOD:PUBLISH","X-WR-CALNAME:"+_escape("随风 · 预约参考提醒")]
+    for key,group in sorted(groups.items(),key=lambda pair:(pair[0][1],pair[0][2],pair[0][0],pair[0][3])):
+        label,_,raw,target=key
+        # Same underlying window has the same ID regardless of unrelated edits,
+        # edition name, private completion state or download timestamp.
+        uid=hashlib.sha256(json.dumps(key,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()[:40]+"@booking.suifeng.local"
+        summary="预约查询参考 · "+label+"（"+target+"）"
+        description="适用行程："+" / ".join(group["visits"])+"\n"+group["detail"]+"\n官方规则："+group["source"]+"\n办理入口："+group["booking"]+"\n"+PREPARATION_NOTICE
+        lines.extend(["BEGIN:VEVENT","UID:"+uid,"DTSTAMP:"+stamp])
+        if group["time"]:
+            lines.append("DTSTART:"+fmt(group["time"]))
+        else:
+            lines.extend(["DTSTART;VALUE=DATE:"+group["date"].strftime("%Y%m%d"),
+                          "DTEND;VALUE=DATE:"+(group["date"]+timedelta(days=1)).strftime("%Y%m%d")])
+        lines.extend(["STATUS:TENTATIVE","TRANSP:TRANSPARENT","SUMMARY:"+_escape(summary),
+                      "DESCRIPTION:"+_escape(description),"URL:"+group["booking"]])
+        # If the user only downloads within 15 minutes of the known time,
+        # a past alarm trigger is not emitted; use the event itself.
+        if group["time"] and group["time"]-timedelta(minutes=15)>now:
+            lines.extend(["BEGIN:VALARM","TRIGGER:-PT15M","ACTION:DISPLAY",
+                          "DESCRIPTION:"+_escape("按公开预约窗口参考查看官方渠道"),"END:VALARM"])
+        lines.append("END:VEVENT")
+    lines.append("END:VCALENDAR")
+    return ("\r\n".join(_fold(line) for line in lines)+"\r\n").encode("utf8")
