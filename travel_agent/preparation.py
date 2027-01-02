@@ -11,7 +11,7 @@ import json
 import math
 from urllib.parse import urlsplit
 
-from . import booking_window, config, tools
+from . import booking_window, config, tools, visitor_rights
 
 CHECKED_KEY = "_preparation_checked"
 STAGES = ("尽早办理", "出发前两天", "出发当天")
@@ -158,7 +158,7 @@ def build(result, *, today=None):
                           links=links, source_note=source_note, done=done, private_hidden=hidden, booking_window=window))
 
     if not days:
-        return dict(tasks=[], blockers=["行程暂无完整日程"], demo=demo, done=0, total=0, private_hidden=hidden)
+        return dict(tasks=[], blockers=["行程暂无完整日程"], demo=demo, done=0, total=0, private_hidden=hidden, rights=[])
     day_dates = [_date(d.get("date")) or (start + timedelta(days=i) if start else None)
                  for i, d in enumerate(days)]
     dated_plan=bool(start and day_dates[0]==start and all(d==start+timedelta(days=i) for i,d in enumerate(day_dates)))
@@ -350,7 +350,7 @@ def build(result, *, today=None):
     tasks = sorted({task["id"]:task for task in tasks}.values(),
                    key=lambda task: (STAGES.index(task["stage"]), task["due"]))
     return dict(tasks=tasks, blockers=list(dict.fromkeys(blockers)), demo=demo, private_hidden=hidden,
-                done=sum(task["done"] for task in tasks), total=len(tasks))
+                done=sum(task["done"] for task in tasks), total=len(tasks), rights=visitor_rights.collect(tasks))
 
 
 def mark(result, task_id, completed):

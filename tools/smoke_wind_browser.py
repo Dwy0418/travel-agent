@@ -60,6 +60,24 @@ def run():
      assert "2027-08-29 20:00" in rendered["text"] and "未实时查目标日期" in rendered["text"] and not rendered["checked"],rendered
      assert ticket["booking_window"]["source"] in rendered["links"],rendered
      assert p.evaluate("q=>prepTaskPrintLines({preparation:q}).some(t=>t.includes('2027-08-29 20:00'))",policy)
+     # DOM presentation uses the same production rights markup, with no identity
+     # field, no persistent selected categories and a real local text download.
+     original_storage=p.evaluate("JSON.stringify(localStorage)")
+     p.evaluate("""q=>{const e=document.createElement('section');e.id='qaRightsFixture';e.innerHTML=rightsMarkup(q);document.body.appendChild(e);e.querySelectorAll('[data-rights-topic]').forEach(x=>x.onchange=()=>rightsUpdate(q))}""",policy)
+     p.locator('#qaRightsFixture summary').click()
+     assert p.locator('#prepRightsDownload').is_disabled()
+     p.locator('#qaRightsFixture [value=family]').check()
+     assert "故宫未成年人参观" in p.locator('#prepRightsResult').inner_text()
+     assert "故宫长者票" not in p.locator('#prepRightsResult').inner_text()
+     assert p.locator('#prepRightsResult a[href*="young.dpm.org.cn"]').count()==1
+     with p.expect_download(timeout=15000) as right_download:p.locator('#prepRightsDownload').click()
+     check=right_download.value.path().read_text(encoding='utf8')
+     assert "故宫未成年人参观" in check and "故宫长者票" not in check and len(check.splitlines())>=6,check
+     assert p.evaluate("JSON.stringify(localStorage)")==original_storage
+     p.locator('#qaRightsFixture [value=family]').uncheck()
+     assert p.locator('#prepRightsDownload').is_disabled() and p.locator('#prepRightsResult').inner_text()==""
+     p.evaluate("document.getElementById('qaRightsFixture').remove()")
+
      data=p.request.post(url+'/api/poll',data=json.dumps({'job':'smoke'}),headers=h).json();initial=data['plans'][0];old=initial['edition_id'];ref=initial['source_ref']
      p.evaluate('r=>{choices=r.plans;enter(choices[0],0)}',data);p.wait_for_function('plan.visit_progress!==null')
      # Real browser executes the same grouping helper used by the hotel panel.
@@ -84,6 +102,12 @@ def run():
      print('Fresh mobile browser: two separately saved formal fixture editions',flush=True)
      assert p.locator('#localShelf .shelf-card').count()==2
      card=p.locator('#localShelf .shelf-card').filter(has_text=edited);card.locator('[data-a^=localOpen]').click();p.wait_for_function('plan && plan.edition_id==='+json.dumps(edited))
+     p.get_by_role('button',name='查看行前总览 →',exact=True).click();p.locator('#prepRights').wait_for()
+     p.locator('#prepRights summary').click();assert p.locator('#prepRightsDownload').is_disabled()
+     p.locator('#prepRights [value=senior]').check()
+     assert "尚无足够匹配的官方权益依据" in p.locator('#prepRightsResult').inner_text()
+     assert p.locator('#prepRights').evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+     p.locator('[data-a=trip]:visible').last.click();p.locator('[data-a="stop:3"]').wait_for()
      p.locator('[data-a="stop:3"]').click();p.locator('#sheet [data-a=close]').click();p.locator('[data-a=adjust]:visible').first.click();assert p.locator('#verifiedDelay').is_visible()
      assert not errors,errors;mobile.close()
      invalid=context({'width':390,'height':844});p=invalid.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.goto(url+'/');p.wait_for_function('live===true')
@@ -190,6 +214,6 @@ def run():
       access.close()
      assert not errors,errors;b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

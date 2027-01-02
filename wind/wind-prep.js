@@ -65,12 +65,35 @@ function nextPrepText(q){
  return q.blockers?.length?'先完成下面的规划问题，再按清单办理。':pending?'下一件事 · '+pending.title+'（建议 '+pending.due_label+'）':q.total?'已自行确认全部事项；实际行程仍以订单和公告为准。':'尚无具体办理事项。';
 }
 function assignmentSummary(q){return (q.assignment_summary||[]).map(v=>safe(v.label)+' '+safe(v.count)+' 项').join(' · ')}
+const rightsOptions={student:'学生票资格',family:'儿童与随行票',senior:'长者票及服务'};
+const rightsNotice='仅列本行程匹配的官方规则；不用填写姓名、年龄、证件或学校。不判断本人资格、不减预算、不代订；实际资格、日期、库存和席别以官方结果为准。';
+const rightsUnknown='本行程尚无足够匹配的官方权益依据；请按实际场馆或承运方入口确认，不推断优惠。';
+function rightsMarkup(q){
+ if(q.demo)return '';
+ return '<details id="prepRights" class="prep-stage"><summary>同行权益 · 学生、儿童、长者</summary><p class="small">'+safe(rightsNotice)+'</p>'+
+ '<fieldset style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;border:0;padding:0;margin:8px 0"><legend class="small">选择本次要核对的主题</legend>'+
+ Object.entries(rightsOptions).map(([key,label])=>'<label class="check"><input type="checkbox" value="'+key+'" data-rights-topic>'+safe(label)+'</label>').join('')+
+ '</fieldset><div id="prepRightsResult" aria-live="polite"></div><button id="prepRightsDownload" class="plain" disabled>下载本次权益核对清单</button></details>';
+}
+function rightsUpdate(q){
+ const topics=Array.from(document.querySelectorAll('[data-rights-topic]:checked')).map(x=>x.value).filter(x=>Object.hasOwn(rightsOptions,x));
+ const pane=$('#prepRightsResult'),download=$('#prepRightsDownload');if(!pane||!download)return;
+ const sections=topics.map(topic=>{const rows=(q.rights||[]).filter(x=>x.topic===topic);return {topic,rows}});
+ pane.innerHTML=sections.map(({topic,rows})=>'<h3>'+safe(rightsOptions[topic])+'</h3>'+(rows.length?rows.map(r=>'<article class="prep-task-row"><h3>'+safe(r.title)+'</h3><p class="small">适用行程：'+safe(r.visits.join(' / '))+'</p><p>'+safe(r.action)+'</p>'+external(r.source,'官方规则 · '+safe(r.checked_at)+'查阅')+'</article>').join(''):'<p class="small">'+safe(rightsUnknown)+'</p>')).join('');
+ download.disabled=!topics.length;
+ download.onclick=()=>{
+  if(!topics.length)return;
+  const lines=['随风 · 本次同行权益核对',rightsNotice,'分享前请检查以下自行选择的主题。'];
+  for(const {topic,rows} of sections){lines.push('',rightsOptions[topic]);if(!rows.length)lines.push(rightsUnknown);for(const r of rows)lines.push(r.title,'适用行程：'+r.visits.join(' / '),r.action,'官方来源（'+r.checked_at+'查阅）：'+r.source)}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/plain;charset=utf-8'}));a.download='随风-同行权益核对.txt';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);
+ };
+}
 function readyMarkup(q){
  if(!q)return '';
  const blockers=(q.blockers||[]).map(x=>'<li>'+safe(x)+'</li>').join('');
  const percent=q.total?Math.round(q.done/q.total*100):0;
  const focus=q.tasks.find(t=>!t.done)?.stage||prepStages[0];
- return '<section class="prep-ready"><div class="kicker">READY TO TRAVEL / 你的出发清单</div><div class="between prep-ready-head"><div><h2>出发之前，一件一件准备好</h2><p>建议办理日用于安排准备工作，不代表官方开售或截止时间。完成标记由你自行确认，随风不会代订、查验订单或保证余票。</p></div><div class="prep-ready-count"><strong id="prep-count" aria-live="polite">'+q.done+' / '+q.total+'</strong><span>项已自行确认</span></div></div><div class="prep-progress" aria-hidden="true"><i id="prep-progress" style="width:'+percent+'%"></i></div><p id="prep-next" class="prep-next" aria-live="polite">'+safe(nextPrepText(q))+'</p>'+(q.member_count?'<div class="prep-assignment-overview"><small>本机私人分工 · 匿名编号，不发送邀请、不进入导出</small><p id="assignmentSummary" class="small" aria-live="polite">'+assignmentSummary(q)+'</p></div>':'')+(blockers?'<div class="hint"><b>先处理规划问题</b><ul class="prep-list">'+blockers+'</ul></div>':'')+
+ return '<section class="prep-ready"><div class="kicker">READY TO TRAVEL / 你的出发清单</div><div class="between prep-ready-head"><div><h2>出发之前，一件一件准备好</h2><p>建议办理日用于安排准备工作，不代表官方开售或截止时间。完成标记由你自行确认，随风不会代订、查验订单或保证余票。</p></div><div class="prep-ready-count"><strong id="prep-count" aria-live="polite">'+q.done+' / '+q.total+'</strong><span>项已自行确认</span></div></div><div class="prep-progress" aria-hidden="true"><i id="prep-progress" style="width:'+percent+'%"></i></div><p id="prep-next" class="prep-next" aria-live="polite">'+safe(nextPrepText(q))+'</p>'+(q.member_count?'<div class="prep-assignment-overview"><small>本机私人分工 · 匿名编号，不发送邀请、不进入导出</small><p id="assignmentSummary" class="small" aria-live="polite">'+assignmentSummary(q)+'</p></div>':'')+(blockers?'<div class="hint"><b>先处理规划问题</b><ul class="prep-list">'+blockers+'</ul></div>':'')+rightsMarkup(q)+
  prepStages.map((stage,i)=>{const tasks=q.tasks.filter(t=>t.stage===stage);return tasks.length?'<details class="prep-stage" '+(stage===focus?'open':'')+'><summary>'+safe(stage)+' <span data-stage-count="'+i+'">'+tasks.filter(t=>t.done).length+' / '+tasks.length+' 项</span></summary>'+tasks.map(t=>prepTaskRow(t,q.member_count||0)).join('')+'</details>':''}).join('')+
  '<p class="prep-footnote">完成标记只记录实际准备情况，不自动锁定或修改行程；固定预约请到对应站点设置。</p><div class="actions">'+b('copyPrep','复制随身清单','plain')+b('export','导出随身行程','cta')+'</div></section>';
 }
@@ -114,6 +137,7 @@ function renderPrep(){
  '<section class="prep-section"><div class="between"><h2>'+(plan.self_arranged_meals?'自主餐食':'吃什么')+'</h2>'+b('food','只看餐食','prep-link')+'</div>'+mealRows+'</section>'+
  '<section class="prep-section"><h2>怎么走</h2>'+(!rideRows?'<p class="prep-gap">行程没有单列交通条目。步行路线或车费请在每天行程中核实。</p>':rideRows)+'</section>'+
  '<section class="prep-section"><h2>预算参考</h2><p class="red"><b>'+safe(summary.description)+'</b></p><p>'+safe(summary.amount)+'</p>'+b('cost','打开费用明细 →','prep-link')+'</section></div></details></main></div>');
+ if(q)document.querySelectorAll('[data-rights-topic]').forEach(input=>input.onchange=()=>rightsUpdate(q));
  if(q)document.querySelectorAll('[data-prep-task-id]').forEach(input=>input.onchange=async()=>{
   const task=q.tasks.find(t=>t.id===input.dataset.prepTaskId),p=plan;if(!task||!p.source_ref||p.localEdited)return;
   input.disabled=true;try{const updated=await api('preparation_mark',{reference:p.source_ref,task:task.id,done:input.checked});if(plan!==p||page!=='prep')return;plan._legacyPrepArchive=Array.from(new Set([...(plan._legacyPrepArchive||[]),...(plan._legacyPrepPending||[])]));plan._legacyPrepPending=[];applyPrepState(updated);renderPrep()}

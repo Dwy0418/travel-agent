@@ -11350,6 +11350,25 @@ def render_preparation(result: dict[str, Any]) -> None:
                 st.text(issue)
     if not prep["tasks"]:
         return
+    if not prep["demo"]:
+        from travel_agent import visitor_rights
+        with st.expander("同行权益 · 学生、儿童、长者", expanded=False):
+            st.caption(visitor_rights.NOTICE)
+            topics=st.multiselect("选择本次要核对的主题",list(visitor_rights.OPTIONS),
+                format_func=lambda x:visitor_rights.OPTIONS[x],
+                key="rights_"+journal.edition_id(result))
+            for topic in topics:
+                rows=visitor_rights.selected(prep.get("rights"),[topic])
+                st.markdown("**"+visitor_rights.OPTIONS[topic]+"**")
+                if not rows:st.caption("本行程尚无足够匹配的官方权益依据；请按实际场馆或承运方入口确认，不推断优惠。")
+                for row in rows:
+                    st.markdown("**"+row["title"]+"**")
+                    st.caption("适用行程："+" / ".join(row["visits"]))
+                    st.write(row["action"])
+                    st.link_button("官方规则 · "+row["checked_at"]+"查阅",row["source"])
+            if topics:
+                st.download_button("下载本次权益核对清单",visitor_rights.export_text(prep.get("rights"),topics),
+                    file_name="随风-同行权益核对.txt",mime="text/plain",on_click="ignore")
     n=prep.get("member_count",0)
     if n:
         st.caption("本机私人分工 · 使用匿名同行者编号；不发送邀请，不代表对方已接单，不写入任何导出。")

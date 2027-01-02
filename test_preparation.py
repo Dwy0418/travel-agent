@@ -199,6 +199,46 @@ class Preparation(unittest.TestCase):
         w=wind.prepare_current_plan(payload)
         self.assertEqual([(x["id"],x["booking_window"]) for x in w["tasks"]],[(x["id"],x["booking_window"]) for x in p["preparation"]["tasks"]])
 
+    def test_visitor_rights_are_public_per_service_and_selection_is_not_an_identity(self):
+        from travel_agent import visitor_rights
+        r=sample()
+        r["constraints"].update(city="北京市",origin="深圳市")
+        r["itinerary"]["long_haul"]["mode"]="train"
+        r["itinerary"]["days"][0]["items"][0].update(name="去程：深圳→北京（火车）",long_haul_mode="train",transport="train")
+        r["itinerary"]["days"][-1]["items"][0].update(name="返程：北京→深圳（火车）",long_haul_mode="train",transport="train")
+        p=item("故宫博物院","attraction",60,address="景山前街4号",lng=116.394,lat=39.918)
+        m=item("中国国家博物馆","attraction",0,address="东长安街16号",lng=116.398,lat=39.905)
+        r["itinerary"]["days"][1]["items"].extend((p,m))
+        snapshot=deepcopy(r)
+        q=preparation.build(r)
+        choices=q["rights"]
+        self.assertEqual(len(choices),8)
+        self.assertEqual(len({(x["service"],x["topic"]) for x in choices}),8)
+        self.assertTrue(all(len(x["visits"])==2 for x in choices if x["service"]=="12306"))
+        self.assertFalse(visitor_rights.selected(choices,[]))
+        self.assertFalse(visitor_rights.selected(choices,["姓名:private","年龄:private",{}]))
+        student=visitor_rights.selected(choices,["student"])
+        self.assertEqual({x["service"] for x in student},{"12306","故宫博物院"})
+        self.assertTrue(any("家庭居住地和学校" in x["action"] for x in student))
+        senior=visitor_rights.selected(choices,["senior"])
+        self.assertEqual(len(senior),3)
+        self.assertIn("未取得本次车次有效长者优惠票证据",next(x["action"] for x in senior if x["service"]=="12306"))
+        child=visitor_rights.selected(choices,["family"])
+        self.assertEqual(len(child),3)
+        self.assertIn("免费儿童也应提前申报",next(x["action"] for x in child if x["service"]=="12306"))
+        text=visitor_rights.export_text(choices,["family","private"])
+        self.assertIn("儿童与随行票",text)
+        self.assertNotIn("学生票资格与适用区间",text)
+        self.assertNotIn("private",text)
+        self.assertIn("\n",text)
+        self.assertIn("不判断本人资格",text)
+        self.assertEqual(r,snapshot)
+        self.assertFalse(preparation.build(sample())["rights"])
+        unknown=visitor_rights.export_text([],["student"])
+        self.assertIn("本行程尚无足够匹配的官方权益依据",unknown)
+        r["draft"]=True
+        self.assertFalse(preparation.build(r)["rights"])
+
     def test_booking_windows_reject_lookalikes_and_unverified_modes(self):
         from travel_agent import booking_window
         d=date(2027,3,1)
@@ -298,6 +338,27 @@ class Preparation(unittest.TestCase):
 class PreparationInterface(unittest.TestCase):
     setUp=test_planner.Interface.setUp
     click=test_planner.Interface.click
+
+    def test_private_rights_ui_optional_selection_and_clear(self):
+        from travel_agent import visitor_rights
+        r=sample()
+        r["constraints"].update(city="北京市",origin="北京市",local_only=True)
+        r["itinerary"]["days"][1]["items"].append(item("故宫博物院","attraction",60,address="景山前街4号",lng=116.394,lat=39.918))
+        self.a.session_state["result"]=r
+        self.a.run()
+        self.assertFalse(self.a.exception,[x.value for x in self.a.exception])
+        control=next(x for x in self.a.multiselect if x.label=="选择本次要核对的主题")
+        self.assertEqual(control.value,[])
+        control.set_value(["student"]).run()
+        self.assertFalse(self.a.exception,[x.value for x in self.a.exception])
+        body=" ".join(str(x.value) for x in list(self.a.markdown)+list(self.a.caption))
+        self.assertIn("故宫大门学生票",body)
+        self.assertNotIn("故宫长者票",body)
+        self.assertNotIn("rights",self.a.session_state["result"]["constraints"])
+        self.assertNotIn("rights",self.a.session_state["result"]["itinerary"])
+        next(x for x in self.a.multiselect if x.label=="选择本次要核对的主题").set_value([]).run()
+        body=" ".join(str(x.value) for x in list(self.a.markdown)+list(self.a.caption))
+        self.assertNotIn("故宫大门学生票",body)
 
     def test_result_tab_mark_and_revoke_survives_history(self):
         r=sample()
