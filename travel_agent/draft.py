@@ -140,7 +140,8 @@ def generate(payload, cancelled=lambda: False):
                     content="请重新输出完整 JSON。核对城市、天数、非负金额和景点去重。",
                 )
             )
-    budget = tools.apply_cap(tools.summarize_cost(itinerary), c["budget"])
+    from . import budget_intent
+    budget = tools.apply_cap(tools.summarize_cost(itinerary), budget_intent.effective_cap(c))
     result = dict(
         status="draft",
         draft=True,

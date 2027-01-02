@@ -88,7 +88,8 @@ def _apply(result,day_no,index,mode,leg,budget_locked):
                 total+=w/1000
         if total>cap+1e-6:_reject(f"园内与接驳步行合计 {total:.2f} 公里超过原 {cap:g} 公里上限")
     new["map_sources"]=list(dict.fromkeys([*(new.get("map_sources") or []),leg["provider"]]))
-    new["budget"]=tools.apply_cap(tools.summarize_cost(new["itinerary"]),float(c.get("budget") or 0));prior=str((result.get("budget") or {}).get("route_note") or "")
+    from . import budget_intent
+    new["budget"]=tools.apply_cap(tools.summarize_cost(new["itinerary"]),budget_intent.effective_cap(c));prior=str((result.get("budget") or {}).get("route_note") or "")
     new["budget"]["route_note"]="；".join(dict.fromkeys(filter(None,(prior,"单段接驳改用实测路线；旧交通预算不扣减，新预留非已支付"))))
     delta=round(journal.overview(new)["total"]-journal.overview(result)["total"],2)
     if budget_locked and delta>0:_reject("这次切换会增加全程参考预算")

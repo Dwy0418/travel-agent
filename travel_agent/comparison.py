@@ -82,7 +82,7 @@ def profile(result):
     max_known=max(drive_days,key=lambda p:p[1],default=None);peak=max(span,key=lambda p:p[1],default=None)
     return {'edition':journal.edition_id(result),'title':journal.route_title(result) or c.get('city') or '旅行','label':(result.get('variant') or {}).get('label',''),
             'formal':formal,'status':'已通过正式校验' if formal else ('示例／草稿' if result.get('draft') or result.get('example') else '尚未通过正式校验'),
-            'issues':problems[:4] if not formal else [],'base':{k:c.get(k) for k in BASE_FIELDS},'reference_date':journal.reference_date_label(result),
+            'issues':problems[:4] if not formal else [],'base':{**{k:c.get(k) for k in BASE_FIELDS},'budget':cap},'reference_date':journal.reference_date_label(result),
             'people':int(people) if people else None,'days':len(days),'total':amount,'per_person':round(amount/people,2) if amount is not None and people else None,'cap':cap,'target':_num(c.get('budget_target')),
             'pending':v['pending'],'visit_count':len(attrs),'goals':goals,'unparsed_goals':bool(c.get('must_do') and not goals),'daily':daily,'nights':max(0,len(days)-1),
             'hotel_runs':hotel_runs,'longest_stay_name':max(hotel_runs,key=lambda x:x['nights'],default={}).get('name') if not hotel_unknown else None,'hotel_switches':max(0,len(hotel_runs)-1) if not hotel_unknown else None,'longest_stay':max((x['nights'] for x in hotel_runs),default=0) if not hotel_unknown else None,

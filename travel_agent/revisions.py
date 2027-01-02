@@ -142,8 +142,12 @@ def merge_day(original, generated, number):
     errors, _ = check_day(old, c)
     if errors:
         raise Conflict(errors[0] + "，已保留原行程。")
-    budget = tools.apply_cap(tools.summarize_cost(new["itinerary"]), float(c.get("budget") or 0))
-    if budget.get("over") and budget["total"] > original["budget"]["total"]:
+    from . import budget_intent
+    budget = tools.apply_cap(tools.summarize_cost(new["itinerary"]), budget_intent.effective_cap(c))
+    hard=budget_intent._positive(c.get("budget_hard_cap"))
+    if hard is not None and budget["total"]>hard+1e-6:
+        raise Conflict("替换后总费用超出确认的预算硬上限，已保留原行程。")
+    if budget.get("over") and budget["total"] > tools.summarize_cost(original["itinerary"])["total"]:
         raise Conflict("替换后总费用超出预算，已保留原行程。")
     new["budget"] = budget
     return new

@@ -65,7 +65,8 @@ def _apply(result,day_no,index,leg,mode,*,budget_locked=False):
     if c.get('indoor'):
         attrs=[x for d in itinerary['days'] for x in d['items'] if x.get('type')=='attraction']
         if len(attrs)>=2 and sum(v.is_indoor(x) for x in attrs)*2<len(attrs):swap._reject('取消会降低已要求的室内景点比例')
-    candidate['budget']=tools.apply_cap(tools.summarize_cost(itinerary),float(c.get('budget') or 0))
+    from . import budget_intent
+    candidate['budget']=tools.apply_cap(tools.summarize_cost(itinerary),budget_intent.effective_cap(c))
     prior=str((result.get('budget') or {}).get('route_note') or '').strip()
     candidate['budget']['route_note']='；'.join(dict.fromkeys(filter(None,(prior,'取消可选免费景点，保留原交通预算，新增直达参考预留不等于实际付款'))))
     if budget_locked and candidate['budget']['total']>journal.overview(result)['total']+1e-6:swap._reject('这条实际接驳会增加参考预算')

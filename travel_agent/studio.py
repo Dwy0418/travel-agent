@@ -797,6 +797,7 @@ def sample(card, start):
         pairs = [(f"{city}经典景点", "午餐与休息") for _ in range(n)]
     p.update(start_date=start.isoformat(), days=len(pairs), origin=p["city"])
     p["preferences"] = "、".join(p.get("preferences") or [])
+    from . import budget_intent
     c = agent.build_constraints(p)
     days = []
     for i, (a, b) in enumerate(pairs):
@@ -842,7 +843,7 @@ def sample(card, start):
         tool_calls=0,
         elapsed=0,
         trace=[],
-        budget=tools.apply_cap(tools.summarize_cost(it), c["budget"]),
+        budget=tools.apply_cap(tools.summarize_cost(it), budget_intent.effective_cap(c)),
     )
     result["markdown"] = agent.render_markdown(result)
     return result

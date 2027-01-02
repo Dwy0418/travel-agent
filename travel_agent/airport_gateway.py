@@ -355,7 +355,8 @@ def qualify_saved_snapshot(result,measure,terminal=None):
     previous=updated.get("budget") or {}
     budget=tools.summarize_cost(updated["itinerary"])
     if previous.get("route_note"):budget["route_note"]=previous["route_note"]
-    updated["budget"]=tools.apply_cap(budget,float(c.get("budget") or 0))
+    from . import budget_intent
+    updated["budget"]=tools.apply_cap(budget,budget_intent.effective_cap(c))
     sources=list(updated.get("map_sources") or [])
     for day in updated["itinerary"]["days"]:
         for item in day.get("items") or []:

@@ -151,7 +151,7 @@ def present(r, reference=None):
     from travel_agent import fit
     fit_report=fit.build(r,profile=profile)
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
-                people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
+                people=c.get('people',1),budget=overview['cap'],origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),source_ref=reference,
                 route_title=journal.route_title(r),cover_title=journal.cover_title(r),edition_id=journal.edition_id(r),date_label=journal.reference_date_label(r),editorial_cover=editorial,

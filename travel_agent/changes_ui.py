@@ -338,7 +338,8 @@ def render_swap(result, preview, commit):
             st.rerun()
         return
 
-    cap = float((result.get("constraints") or {}).get("budget") or 0)
+    from . import budget_intent
+    cap = budget_intent.effective_cap(result.get("constraints") or {})
     total = float((result.get("budget") or {}).get("total") or 0)
     picked = preview.get("pick")
     if picked is not None and 0 <= int(picked) < len(preview["candidates"]):

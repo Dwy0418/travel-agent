@@ -557,7 +557,9 @@ def trim_optional_local_day(plan,c,measure):
         if not meal_stops:continue
         if c.get("complete_meals") and not (any(660<=(validator.parse_hm(it.get("start")) or 0)<=870 for it in meal_stops) and any((validator.parse_hm(it.get("start")) or 0)>=960 for it in meal_stops)):continue
         budget=tools.summarize_cost(trial)
-        if float(c.get("budget") or 0)>0 and budget["total"]+cost>float(c["budget"]):continue
+        from . import budget_intent
+        cap=budget_intent.effective_cap(c)
+        if cap>0 and budget["total"]+cost>cap:continue
         kept=[it["name"] for it in trial_day["items"] if it.get("type")=="attraction"]
         trial["summary"]="、".join(kept)+" · 留足午间休息、正餐和实测接驳时间"
         if removed["name"] in str(trial_day.get("weather_note") or ""):trial_day["weather_note"]=""

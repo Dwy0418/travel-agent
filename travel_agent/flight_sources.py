@@ -19,7 +19,8 @@ def reference_issue(c):
     if c.get("flight_reference_only") is not True:return ""
     from math import isfinite
     try:
-        amount=float(c.get("flight_budget_cap"));total=float(c.get("budget") or 0)
+        from . import budget_intent
+        amount=float(c.get("flight_budget_cap"));total=budget_intent.effective_cap(c)
         valid=not isinstance(c.get("flight_budget_cap"),bool) and isfinite(amount) and amount>0 and isfinite(total) and (not total or amount<total)
         if date.fromisoformat(str(c.get("start_date")))<date.today():valid=False
     except (TypeError,ValueError,OverflowError):valid=False

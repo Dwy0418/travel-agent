@@ -121,7 +121,8 @@ def _apply_verified(result,day_no,index,cand,*,budget_locked=False,preflight=Fal
     if c.get("indoor"):
         attrs=[it for d in new["itinerary"]["days"] for it in d["items"] if it.get("type")=="attraction"]
         if len(attrs)>=2 and sum(v.is_indoor(it) for it in attrs)*2<len(attrs):_reject("换站会降低已要求的室内景点比例")
-    new["budget"]=tools.apply_cap(tools.summarize_cost(new["itinerary"]),float(c.get("budget") or 0))
+    from . import budget_intent
+    new["budget"]=tools.apply_cap(tools.summarize_cost(new["itinerary"]),budget_intent.effective_cap(c))
     prior_note=str((result.get("budget") or {}).get("route_note") or "").strip()
     new["budget"]["route_note"]="；".join(dict.fromkeys(filter(None,(prior_note,"换站新增交通参考预留，原交通费用未扣减"))))
     if budget_locked and new["budget"]["total"]>journal.overview(result)["total"]+1e-6:_reject("换站会增加预算")

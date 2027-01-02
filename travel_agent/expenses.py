@@ -107,7 +107,8 @@ def _group(result,rows,splits):
 
 def _summary(result,rows,splits=None):
     total=sum(r['cents'] for r in rows)/100
-    cap=float((result.get('constraints') or {}).get('budget') or 0)
+    from . import budget_intent
+    cap=budget_intent.effective_cap(result.get('constraints') or {})
     group,details=_group(result,rows,splits or {})
     entries=[{'id':r['id'],'date':r['day'],'category':r['category'],'label':r['label'],'amount':r['cents']/100} for r in rows]
     if group:
