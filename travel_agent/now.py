@@ -246,6 +246,12 @@ def carry_on_html(result: dict, *, today: dt.date | None = None, include_photos:
     from . import pdf_export
     cover=pdf_export.editorial_feature(result) if strict and include_photos else None
     parts=[journal.cover_html(result,editorial=(cover[0],cover[2]) if cover else None,embedded=embedded(cover))]
+    if result.get("release_checked"):
+        from . import fit
+        report=fit.build(result)
+        if report["available"]:
+            parts.append('<details id="fit"><summary>你的要求，如何落实</summary>'+fit.html(report)+'</details>')
+
     has_stay=v["count"]>1 or any(True for _ in journal.stays(v["days"]))
     day_links="".join(f'<a href="#travel-day-{int(day.get("day") or i+1)}">第 {int(day.get("day") or i+1)} 天</a>' for i,day in enumerate(v["days"]))
     from . import road_atlas,safety_card

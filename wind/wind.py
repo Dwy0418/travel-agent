@@ -148,12 +148,14 @@ def present(r, reference=None):
     editorial=wind_execution.cover_meta(r,reference) if reference and r.get('release_checked') else None
     profile=comparison.profile(r)
     atlas=road_atlas.build(r,profile=profile)
+    from travel_agent import fit
+    fit_report=fit.build(r,profile=profile)
     return dict(city=c.get('city') or it.get('city','目的地'), start=c.get('start_date') or date.today(),
                 people=c.get('people',1),budget=c.get('budget',0),origin=c.get('origin',''),
                 label=(r.get('variant') or {}).get('label','我的路线'),days=days,
                 status=str(r.get('status') or ''),release_checked=bool(r.get('release_checked')),source_ref=reference,
                 route_title=journal.route_title(r),cover_title=journal.cover_title(r),edition_id=journal.edition_id(r),date_label=journal.reference_date_label(r),editorial_cover=editorial,
-                comparison=profile,route_atlas=atlas,hotel_quality=hotel_quality.summary(r),self_arranged_meals=self_meals.enabled(c),
+                comparison=profile,route_atlas=atlas,fit=fit_report,hotel_quality=hotel_quality.summary(r),self_arranged_meals=self_meals.enabled(c),
                 formal_budget={'total':overview['total'],'cap':overview['cap'],'pending':overview['pending'],'missing_stays':overview['missing_stays'],'caption':journal.budget_caption(overview)} if r.get('release_checked') else None,
                 prep_context=take(c,PREP_CONTEXT),long_haul_mode=(it.get("long_haul") or {}).get("mode",""),
                 preparation=prep,prep_warning=prep_warning,visit_progress=visit,visit_warning=visit_warning,

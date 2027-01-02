@@ -307,6 +307,37 @@ def _rest_variants(items, need):
         yield items[:i]+[new]+items[i:],id(new),{},True
 
 
+def day_reference_metrics(day,c,index=0,total=None):
+    """Same slot semantics as the audit: independent midday rest and active span.
+
+    Used for explanatory evidence only. Failure returns None, not an invented 0.
+    """
+    items=day.get("items") or [];required=ceil(number(c.get("min_rest_minutes")))
+    midday=[];valid_rest=None
+    for it in items:
+        if it.get("type")!="rest" or it.get("self_arranged_meal"):continue
+        a,b=v.parse_hm(it.get("start")),v.parse_hm(it.get("end"))
+        if a is None or b is None or b<=a:continue
+        available=max(0,min(b,MIDDAY[1])-max(a,MIDDAY[0]));midday.append(available)
+        if required and available>=required and valid_rest is None:valid_rest=id(it)
+    try:
+        slots=_slots(items,day,c,index,total or int(c.get("days") or 1),valid_rest,required)
+        active=[]
+        for s in slots:
+            a,b=_interval(s.item)
+            if not s.active:continue
+            route=s.item.get("route") or {}
+            if route.get("overnight_access"):
+                depart=v.parse_hm(route.get("depart_at"))
+                a=min(a-s.gap,depart) if depart is not None else a-s.gap
+            active.append((a,b))
+        return dict(activity_span=max(b for a,b in active)-min(a for a,b in active) if active else None,
+                    capacity=_route_capacity(slots),midday_rest=max(midday,default=0),
+                    active=bool(active))
+    except ScheduleConflict:
+        return None
+
+
 def audit_day(day,c,index=0,total=None):
     """Pure final gate, including isolated rest and walking (no network calls)."""
     cap=limit_minutes(c)

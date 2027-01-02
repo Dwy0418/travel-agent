@@ -101,6 +101,12 @@ def run():
 
      data=p.request.post(url+'/api/poll',data=json.dumps({'job':'smoke'}),headers=h).json();initial=data['plans'][0];old=initial['edition_id'];ref=initial['source_ref']
      p.evaluate('r=>{choices=r.plans;enter(choices[0],0)}',data);p.wait_for_function('plan.visit_progress!==null')
+     p.locator('[data-a=fit]').click();p.get_by_text('你的要求，如何落实',exact=True).wait_for()
+     assert "预算参考余量" in p.locator('#sheet').inner_text()
+     assert "独立午间休息" in p.locator('#sheet').inner_text()
+     assert "未列不等于满足" in p.locator('#sheet').inner_text()
+     p.locator('#sheet [data-a=close]').click()
+
      # Real browser executes the same grouping helper used by the hotel panel.
      groups=p.evaluate("""()=>{const h={name:'合成门店',type:'hotel',address:'测试门牌',lng:1,lat:2,hotel_quality:{state:'verified',url:'https://example.test/fixture'}};return hotelGroups({days:[{date:'2027-01-01',items:[h]},{date:'2027-01-02',items:[h]},{date:'2027-01-03',items:[{...h,lng:2}]}]}).map(g=>g.rows.length)}""")
      assert groups==[2,1],groups
@@ -123,6 +129,9 @@ def run():
      print('Fresh mobile browser: two separately saved formal fixture editions',flush=True)
      assert p.locator('#localShelf .shelf-card').count()==2
      card=p.locator('#localShelf .shelf-card').filter(has_text=edited);card.locator('[data-a^=localOpen]').click();p.wait_for_function('plan && plan.edition_id==='+json.dumps(edited))
+     p.locator('[data-a=fit]').click();p.get_by_text('你的要求，如何落实',exact=True).wait_for()
+     assert p.locator('#sheet').evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+     p.locator('#sheet [data-a=close]').click()
      p.get_by_role('button',name='查看行前总览 →',exact=True).click();p.locator('#prepRights').wait_for()
      assert p.locator('#prepReminderDownload').count()==0
      p.locator('#prepRights summary').click();assert p.locator('#prepRightsDownload').is_disabled()
@@ -236,6 +245,6 @@ def run():
       access.close()
      assert not errors,errors;b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export and independent reference-calendar download, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export and independent reference-calendar download, verified-fit evidence on desktop/mobile, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

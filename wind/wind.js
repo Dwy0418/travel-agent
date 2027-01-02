@@ -390,6 +390,12 @@ function formalPoster(){
  const edition=plan.release_checked&&!plan.localEdited?plan.edition_id:'参考旅行副本';
  return '<aside class="poster formal-poster"><header class="formal-poster-head">'+logo+'<span class="formal-edition-seal" role="img" aria-label="随风私人旅行版记"></span><div class="formal-index">PRIVATE EDITION<br><strong>'+safe(edition||'')+'</strong></div></header><div class="formal-poster-content"><div class="formal-cover-copy"><div class="formal-cover-kicker">你的私人旅行杂志</div><h2>'+safe(plan.cover_title||String(plan.city||'').replace(/市$/,''))+'</h2>'+(signature?'<p class="formal-cover-route">'+safe(signature)+'</p>':'')+'</div>'+editorialMarkup()+'</div><footer class="formal-poster-footer"><small>'+safe(plan.date_label||'计划出发日期')+' · '+safe(plan.start)+(plan.cover_title&&plan.cover_title!==String(plan.city).replace(/市$/,'')?' · 起止 '+safe(plan.city):'')+'</small><strong>'+plan.days.length+' 天 <i></i> '+safe(plan.people)+' 人</strong><small>TRAVEL JOURNAL / SUIFENG</small></footer></aside>';
 }
+function fitModal(){
+ if(!plan?.fit?.available||plan.localEdited||plan.demo)return;
+ const report=plan.fit;
+ modal('你的要求，如何落实','<div class="kicker">MADE FOR YOU / 需求落实证据</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:2px 20px">'+
+ report.rows.map(r=>'<article class="prep-task-row"><small class="muted">'+safe(r.label)+' · '+safe(({supported:'计划校验',reference:'参考依据',limited:'证据有限'})[r.tone]||'参考依据')+'</small><h3>'+safe(r.primary)+'</h3><p>'+safe(r.detail)+'</p>'+(r.links||[]).map(x=>external(x.url,safe(x.label))).join(' · ')+'</article>').join('')+'</div><p class="small">'+safe(report.notice)+'</p>');
+}
 function trip(){
  const k=idx(),c=cities[k],d=D(),x=selected(),rt=x?.route||{},sample=!!plan.demo;
  const scheduled=items().filter(it=>!accountingOnly(it)),doneAll=scheduled.length>0&&scheduled.every(it=>it.done);
@@ -405,7 +411,7 @@ function trip(){
  <section class="agenda"><div class="bar between">${b(choices.length>1?'compare':'mine',icon('back')+(choices.length>1?'方案对比':'我的行程'),'inline')}<div class="row">${ib('save','save','存到我的行程')}${ib('export','print','导出与分享')}</div></div>
  <div class="days">${plan.days.map((z,i)=>b('day:'+i,safe(short(z.date)),day===i?'on':'')).join('')}</div>
  <div class="summary">${plan.route_title?'<p class="route-edition">'+safe(plan.route_title)+'</p>':''}<span class="reading-day">DAY ${pad(day+1)} / 第 ${day+1} 天</span><h1>${safe(d.title||plan.city)}</h1>
- <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${scheduled.length} 项安排 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${plan.edition_id?'<small class="edition-chip">'+safe(plan.edition_id)+'</small>':''} ${b('prep','查看行前总览 →','red')}${plan.route_atlas&&!plan.localEdited?b('atlas','自驾总览 ↗','red'):''} ${!sample&&plan.release_checked?b('weather','刷新当天预报','red')+b('safety','应急索引','red'):''} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
+ <p class="muted">${safe(plan.people)} 人 &nbsp; / &nbsp; ${scheduled.length} 项安排 &nbsp; / &nbsp; ${safe(plan.source)}${sample?' · 未核价':''} ${plan.edition_id?'<small class="edition-chip">'+safe(plan.edition_id)+'</small>':''} ${b('prep','查看行前总览 →','red')}${!sample&&plan.fit?.available&&!plan.localEdited?b('fit','需求落实 ↗','red'):''}${plan.route_atlas&&!plan.localEdited?b('atlas','自驾总览 ↗','red'):''} ${!sample&&plan.release_checked?b('weather','刷新当天预报','red')+b('safety','应急索引','red'):''} ${plan.issues?.length?b('tips','有 '+plan.issues.length+' 条提醒','red'):''}</p></div>
  ${plan.variant_report?.accepted===1?variantNotice(plan.variant_report):''}${!plan.demo&&plan.release_checked?'<div class="visit-status">'+(plan.visit_progress?'本机自行完成 '+plan.visit_progress.completed+' / '+plan.visit_progress.total+' 项':plan.visit_warning?safe(plan.visit_warning):'自行完成进度 · 待本机同步')+(plan.legacy_visits?.length?'<small>旧浏览器完成标记未自动写入；请逐站重新确认。</small>':'')+'</div>':''}${plan.demo?journalPhoto(d):''}<div class="stops">${items().map((it,i)=>accountingOnly(it)?'':b('stop:'+i,`<time>${safe(it.start||'—')}</time><span class="dot"><i>${it.done?icon('check',14):''}</i></span>${imageOf(it)}<span class="legend"><b>${safe(it.name)} ${isFixed(it)?icon('lock',14):''}</b><small>${it.done?'已完成':i===active?'查看详情 ↗':safe(kindLabel(it))}</small></span>`,'stop '+(i===active?'active ':'')+(it.done?'done ':'')+(!it.journal_photo&&(it.photo_checked||!(it.photos||[]).length)&&(!sample||it.art==null)?'no-place-photo':''))).join('')}</div>
  <div class="bottom">${doneAll?'':b('adjust',icon('clock')+'调整时间','inline')}${x&&!isFixed(x)&&!x.self_arranged_meal?b('swap',icon('swap')+'换一站','inline'):''}${past?ib('undo','undo','撤销上次修改'):''}</div></section>
  <aside class="next">${navbox}<div class="tools">${b('trip',icon('clock',27)+'行程','mobile')}${[['hotel','hotel','住宿'],['food','food','餐食'],['cost','cost','费用'],['prep','book','准备']].filter(([a])=>a!=='hotel'||plan.days.length>1).map(([a,ic,label])=>b(a,icon(ic,27)+label)).join('')}</div></aside></section>`);
@@ -964,6 +970,7 @@ async function act(token){
  case 'trip':trip();break;
  case 'day':day=n;active=firstStop();trip();break;
  case 'atlas':atlasModal();break;
+ case 'fit':fitModal();break;
  case 'openingRefresh':await openingRefresh();break;
  case 'atlasZoom':{const wrap=$('.atlas-map-wrap'),btn=$('[data-a=atlasZoom]');if(wrap&&btn){const z=wrap.classList.toggle('zoomed');btn.setAttribute('aria-pressed',String(z));btn.textContent=z?'还原图示':'放大图示 ↗';if(z)wrap.scrollLeft=(wrap.scrollWidth-wrap.clientWidth)/2;else wrap.scrollLeft=0}break}
  case 'atlasDay':sheet.close();day=n;active=firstStop();trip();break;

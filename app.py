@@ -10553,6 +10553,12 @@ def render_dashboard(result: dict[str, Any], itinerary: dict[str, Any], days: li
         from base64 import b64encode
         st.markdown(journal.cover_html(result,editorial=(cover[0],cover[2]),embedded="data:image/jpeg;base64,"+b64encode(cover[1]).decode("ascii")),unsafe_allow_html=True)
     else:st.markdown(journal.cover_html(result),unsafe_allow_html=True)
+    if result.get("release_checked"):
+        from travel_agent import fit
+        report=fit.build(result)
+        if report["available"]:
+            with st.expander("你的要求，如何落实", expanded=False):
+                st.markdown(fit.html(report),unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
@@ -10577,7 +10583,7 @@ def render_budget(budget: dict[str, Any], cap: float) -> None:
         pending_count = len(budget.get("unknown_items") or []) + len(budget.get("verify_items") or [])
         hint = f"尚有 {pending_count} 项待核实；剩余 ¥{left:,.0f} 需覆盖未核实费用，暂不能确认预算充足"
     else:
-        hint = f"还剩 ¥{left:,.0f} 可以自由支配"
+        hint = f"参考预算余量 ¥{left:,.0f}，实际预订及现场金额可能变化"
 
     st.markdown(
         "<div class='dash-card'>"
