@@ -11,7 +11,7 @@ import json
 import math
 from urllib.parse import urlsplit
 
-from . import booking_window, config, tools, visitor_rights
+from . import booking_window, budget_intent, config, tools, visitor_rights
 
 CHECKED_KEY = "_preparation_checked"
 STAGES = ("尽早办理", "出发前两天", "出发当天")
@@ -128,7 +128,8 @@ def build(result, *, today=None):
     days = it.get("days") or []
     reference_date=c.get("reference_date") is True
     reference_scope=bool(c.get("scope_reference") is True or c.get("transport_reference") is True)
-    reference_plan=reference_date or reference_scope
+    reference_budget=c.get("budget_reference") is True
+    reference_plan=reference_date or reference_scope or reference_budget
     demo = bool(result.get("example") or result.get("draft") or reference_plan)
     hidden=bool(it.get("_preparation_hidden"))
     checked = {} if hidden else (it.get(CHECKED_KEY) or {})
@@ -175,6 +176,8 @@ def build(result, *, today=None):
         blockers.append("实际日程日期与出发日期不连续，需先重新确认日期")
     if reference_scope:
         blockers.append("实际出行范围或往返方式尚未统一确认，不能按参考路线办理预约")
+    if reference_budget:
+        blockers.append("预算金额或口径尚未确认，不按参考费用办理订单")
     if demo and not reference_plan:
         blockers.append("样册 / 草稿不代表可执行计划，不能标记预订确认")
     if not demo and result.get("status") not in (None, "", "ok"):
@@ -353,7 +356,7 @@ def build(result, *, today=None):
     budget = tools.summarize_cost(it)
     if budget.get("unknown_items") or budget.get("verify_items"):
         blockers.append(f"尚有 {len(budget.get('unknown_items') or [])+len(budget.get('verify_items') or [])} 项费用没有完整依据")
-    cap = tools._to_float(c.get("budget")) or 0
+    cap = budget_intent.effective_cap(c)
     if cap and budget.get("total",0)>cap:
         blockers.append("当前行程超出已设总预算")
     tasks = sorted({task["id"]:task for task in tasks}.values(),

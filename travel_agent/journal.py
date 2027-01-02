@@ -102,20 +102,21 @@ def price_pending(item):
     return "待核实" in price(item)
 
 def overview(result):
-    from . import preparation
+    from . import preparation,budget_intent
     c=result.get("constraints") or {}; it=result.get("itinerary") or {}
     days=it.get("days") or []; budget=tools.summarize_cost(it) if days else dict(result.get("budget") or {})
     prior=result.get("budget") or {}
     if prior.get("route_note"): budget["route_note"]=prior["route_note"]
-    tools.apply_cap(budget,number(c.get("budget")) or 0)
+    tools.apply_cap(budget,budget_intent.effective_cap(c))
     missing=int(budget.get("missing_count") or len(budget.get("unknown_items") or [])+len(budget.get("verify_items") or []))
     total=number(budget.get("total")) or 0
-    cap=number(c.get("budget")) or 0
+    cap=budget_intent.effective_cap(c)
     issues=list(dict.fromkeys(text(i) for i in result.get("issues") or [] if text(i)))
     missing_stays=sum(1 for i,d in enumerate(days) if i<len(days)-1 and not any(x.get("type") in ("hotel","accommodation") for x in d.get("items") or []))
     status=("离线样册 · 示例数据" if result.get("example") else "规划草稿 · 待核实" if result.get("draft")
             else "参考日期 · 尚未确认" if c.get("reference_date") is True
             else "参考范围 · 尚未确认" if c.get("scope_reference") or c.get("transport_reference")
+            else "参考预算 · 尚未确认" if c.get("budget_reference") is True
             else "出发前需核对" if issues or missing or missing_stays or result.get("status") in ("max_iterations","needs_adjustment","failed") else "行程已整理")
     return {"city":text(it.get("city") or c.get("city"),"目的地"),"days":days,"count":len(days),
         "people":c.get("people") or 1,"start":text(c.get("start_date") or (days[0].get("date") if days else None),"日期待定"),"origin":text(c.get("origin")),
@@ -410,6 +411,7 @@ def release_problems(result):
     if c.get("reference_date") is True:problems.append("实际出发日期尚未确认，当前日期仅是参考")
     if c.get("scope_reference") is True:problems.append("实际出发地或仅当地范围尚未确认，不默认省略往返")
     if c.get("transport_reference") is True:problems.append("实际往返交通方式尚未统一确认")
+    if c.get("budget_reference") is True:problems.append("预算金额或口径尚未确认")
     if c.get("strict_accessibility") or "无障碍" in (c.get("hard") or []):
         from .profile import accessibility_blocker
         problems.append(accessibility_blocker())
@@ -422,6 +424,9 @@ def release_problems(result):
     from . import hotel_quality
     problems.extend(hotel_quality.audit(result))
     if v["cap"] and v["total"]>v["cap"]: problems.append("总预算超出上限")
+    hard_cap=number(c.get("budget_hard_cap"))
+    if hard_cap is not None and hard_cap>0 and v["total"]>hard_cap+0.000001:
+        problems.append("已计价费用超过确认的预算硬上限")
     origin=text(c.get("origin")).removesuffix("市")
     city=text(c.get("city")).removesuffix("市")
     if origin and city and origin!=city and not c.get("local_only") and origin!="仅规划市内":

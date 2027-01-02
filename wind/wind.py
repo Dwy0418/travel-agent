@@ -76,7 +76,7 @@ def build():
 def take(d,keys):
     return {k:d[k] for k in keys.split() if k in d and isinstance(d[k],(str,float,int,bool))}
 
-PREP_CONTEXT = "rooms local_only reference_date scope_reference transport_reference transport_mode hotel_requirements hotel_style dietary max_walk_km min_rest_minutes max_daily_hours strict_accessibility self_arranged_meals self_meal_budget_pp_day"
+PREP_CONTEXT = "rooms local_only reference_date scope_reference transport_reference budget_reference transport_mode hotel_requirements hotel_style dietary max_walk_km min_rest_minutes max_daily_hours strict_accessibility self_arranged_meals self_meal_budget_pp_day"
 PREP_ROW = "name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul long_haul_mode transport query_city roadtrip_rental lat lng self_arranged_meal"
 
 

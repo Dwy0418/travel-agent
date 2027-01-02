@@ -337,7 +337,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     同行人、偏好、避雷、硬需求、美食、风格都在这里统一落成约束字段，
     前端展示与后端规划用的是同一份结果，不存在两套正则各说各话。
     """
-    raw = raw or {}
+    raw = dict(raw or {})
     city = str(raw.get("city") or "").strip()
     if not city:
         raise AgentError("请先填写目的地城市")
@@ -355,6 +355,8 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         if saved.get("companion") and not raw.get("companions"):
             raw["companions"] = [saved["companion"]]
     nat = natural.extract_all(request)
+    from . import budget_intent
+    money_report = budget_intent.details(request)
     selected = profile.normalize(raw, text=request)
     trip_needs = profile.resolve_needs(raw,request,saved)
     must_do_nat = natural.extract_all(selected["must_do"])
@@ -367,16 +369,20 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     if not 1 <= days <= 10:
         raise AgentError("行程天数需在 1-10 天之间")
     people = max(1, int(nat["people"] or raw.get("people") or 1))
-    budget = float(raw.get("budget") or 0) or float(
-        profile.suggested_budget(selected["budget_style"], people, days)
-    )
-    if nat["per_person"]:
-        budget = float(nat["per_person"]) * people
-    elif nat["budget"]:
-        budget = float(nat["budget"])
-    elif saved.get("enabled") and saved.get("budget") and not raw.get("budget"):
-        budget = float(saved["budget"])
-
+    raw_budget = budget_intent._positive(raw.get("budget"))
+    budget = raw_budget or float(profile.suggested_budget(selected["budget_style"],people,days))
+    if nat["per_person"] is not None:
+        budget=float(nat["per_person"])*people
+    elif nat["budget"] is not None:
+        budget=float(nat["budget"])
+    elif saved.get("enabled") and saved.get("budget") and not raw_budget:
+        budget=budget_intent._positive(saved["budget"]) or budget
+    budget_reference=bool(budget_intent.issue(raw,request=request))
+    if budget<=0:
+        budget=float(profile.suggested_budget(selected["budget_style"],people,days))
+    budget_hard_cap=budget_intent.hard_cap(raw,money_report,people,budget)
+    if budget_hard_cap is not None:budget=min(budget,budget_hard_cap)
+
     entered_date = _provided_plan_date(raw)
     reference_date = raw.get("reference_date") is True or entered_date is None
     start = entered_date if entered_date is not None else date.today()+timedelta(days=1)
@@ -438,8 +444,9 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         rental_cap=rental_cap or round(min(350,max(200,budget*.1375/days)))
         extra_cap=extra_cap or 200
         if mode=="flight" and "深圳" in origin:flight_cap=flight_cap or round(budget*.325/100)*100
-        if ("左右" in request or "上下" in request) and not raw.get("budget_target"):
-            budget=round(budget*1.05)
+        if not raw.get("confirmed") and not raw.get("budget_target") and budget_intent.flexible(money_report,target_budget,people):
+            budget=round(budget*1.05)
+            if budget_hard_cap is not None:budget=min(budget,budget_hard_cap)
     return {
         "origin": origin,
         "local_only": scope["local_only"],
@@ -461,6 +468,8 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         "rooms": max(1, int(raw.get("rooms") or (people + 1) // 2)),
         "hotel_requirements": hotel_requirements,
         "budget": budget,
+        "budget_hard_cap": budget_hard_cap,
+        "budget_reference": budget_reference,
         "companions": companions,
         "preferences": preferences,
         "start_date": start.isoformat(),
@@ -2623,6 +2632,8 @@ class TravelAgent:
         if self.publication and (day_issue:=date_issue(c)):raise AgentError(day_issue)
         from . import trip_scope
         if self.publication and (scope_issue:=trip_scope.issue(payload)):raise AgentError(scope_issue)
+        from . import budget_intent
+        if self.publication and (money_issue:=budget_intent.issue(payload,request=request)):raise AgentError(money_issue)
         from . import flight_sources
         if (flight_issue:=flight_sources.reference_issue(c)):raise AgentError(flight_issue)
         c["_publication"]=self.publication
@@ -3285,7 +3296,8 @@ class TravelAgent:
         budget = tools.summarize_cost(itinerary)
         if leg_notes:
             budget["route_note"] = "点间交通费按路线估算并已写入当天的交通条目"
-        cap = float(c.get("budget") or 0)
+        from . import budget_intent
+        cap = budget_intent.effective_cap(c)
         budget = tools.apply_cap(budget, cap)
         budget["remaining_for_unpriced"] = round(max(0, cap - budget["known_total"]), 1) if cap else None
         missing = {}

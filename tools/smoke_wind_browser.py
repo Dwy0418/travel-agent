@@ -67,6 +67,11 @@ def run():
        response=p.request.post(url+"/api/plan",headers=h,data=json.dumps(dict(cross,**extra))).json()
        assert "仍是参考" in response["error"] or "统一出行方式" in response["error"],response
       no_job.assert_not_called()
+     # Both explicit five-digit totals and item-specific prices must be parsed
+     # into the actual budget field, not a truncated or hotel-only amount.
+     for idea in ("深圳去北京2人，总预算10000元","酒店每晚500元，深圳去北京2人，预算10000元"):
+      money=p.request.post(url+"/api/parse",headers=h,data=json.dumps({"idea":idea})).json()
+      assert money["budget"]==10000,money
      # Public booking policy in a synthetic local-only request, not an itinerary,
      # stock query or official order. The actual browser renders backend data.
      policy=p.request.post(url+'/api/prepare',headers=h,data=json.dumps(dict(city="北京",origin="北京",start="2027-09-05",people=1,budget=1000,context={"local_only":True},status="ok",days=[dict(date="2027-09-05",items=[dict(name="故宫博物院",type="attraction",address="景山前街4号",lng=116.394,lat=39.918,start="09:00",end="10:00",cost=60,cost_basis="confirmed",reserved="09:00")])]))).json()
@@ -261,6 +266,6 @@ def run():
       access.close()
      assert not errors,errors;b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export and independent reference-calendar download, verified-fit evidence on desktop/mobile, explicit date/scope preflight with no job, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export and independent reference-calendar download, verified-fit evidence on desktop/mobile, explicit date/scope preflight with no job, correct five-digit overall budget parser, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

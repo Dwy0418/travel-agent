@@ -1044,7 +1044,9 @@ def validate(
 
     # 预算校验（纯代码计算）
     budget_result = tools.summarize_cost(itinerary)
-    budget = constraints.get("budget")
+    from . import budget_intent
+    budget = budget_intent.effective_cap(constraints)
+    if constraints.get("budget_reference") is True:issues.append("预算金额或口径尚未确认")
     if budget and budget_result.get("success"):
         total = budget_result["total"] + max(0.0, extra_transport)
         if total > float(budget):

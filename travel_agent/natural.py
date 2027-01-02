@@ -177,22 +177,9 @@ def extract_days(text: str) -> int | None:
 
 
 def extract_budget(text: str) -> dict[str, float | None]:
-    raw = str(text or "")
-    per = None
-    m = re.search(rf"(?:人均|每人|人均预算)\s*{_NUM}\s*(万|千|w|k)?", raw)
-    if m:
-        per = _money(m.group(1), m.group(2) or "")
-    total = None
-    m = re.search(
-        rf"(?:预算|花费|费用|总预算)?\s*(?:不超过|控制在|大概|约)?\s*{_NUM}\s*(万|千|w|k)?\s*(?:元|块|块钱)",
-        raw,
-    )
-    if m:
-        total = _money(m.group(1), m.group(2) or "")
-    m = re.search(rf"(?:预算|总预算)\s*{_NUM}\s*(万|千|w|k)?", raw)
-    if m and total is None:
-        total = _money(m.group(1), m.group(2) or "")
-    return {"per_person": per, "budget": total}
+    from . import budget_intent
+    report=budget_intent.details(text)
+    return {"per_person":report["per_person"],"budget":report["budget"]}
 
 
 def _negated(raw: str, index: int) -> bool:
