@@ -114,6 +114,7 @@ def overview(result):
     issues=list(dict.fromkeys(text(i) for i in result.get("issues") or [] if text(i)))
     missing_stays=sum(1 for i,d in enumerate(days) if i<len(days)-1 and not any(x.get("type") in ("hotel","accommodation") for x in d.get("items") or []))
     status=("离线样册 · 示例数据" if result.get("example") else "规划草稿 · 待核实" if result.get("draft")
+            else "参考日期 · 尚未确认" if c.get("reference_date") is True
             else "出发前需核对" if issues or missing or missing_stays or result.get("status") in ("max_iterations","needs_adjustment","failed") else "行程已整理")
     return {"city":text(it.get("city") or c.get("city"),"目的地"),"days":days,"count":len(days),
         "people":c.get("people") or 1,"start":text(c.get("start_date") or (days[0].get("date") if days else None),"日期待定"),"origin":text(c.get("origin")),
@@ -225,7 +226,7 @@ def edition_id(result):
 
 
 def reference_date_label(result):
-    return "参考出发日期" if ((result.get("itinerary") or {}).get("long_haul") or {}).get("future_reference") else "计划出发日期"
+    return "参考出发日期" if (result.get("constraints") or {}).get("reference_date") is True or ((result.get("itinerary") or {}).get("long_haul") or {}).get("future_reference") else "计划出发日期"
 
 
 def cover_title(result):
@@ -405,6 +406,7 @@ def release_problems(result):
     if result.get("status")!="ok": problems.append("规划校验未通过")
     if not v["days"]: problems.append("缺少完整日程")
     c=result.get("constraints") or {}
+    if c.get("reference_date") is True:problems.append("实际出发日期尚未确认，当前日期仅是参考")
     if c.get("strict_accessibility") or "无障碍" in (c.get("hard") or []):
         from .profile import accessibility_blocker
         problems.append(accessibility_blocker())

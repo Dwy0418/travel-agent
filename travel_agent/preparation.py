@@ -126,11 +126,12 @@ def build(result, *, today=None):
     c = result.get("constraints") or {}
     it = result.get("itinerary") or {}
     days = it.get("days") or []
-    demo = bool(result.get("example") or result.get("draft"))
+    reference_date=c.get("reference_date") is True
+    demo = bool(result.get("example") or result.get("draft") or reference_date)
     hidden=bool(it.get("_preparation_hidden"))
     checked = {} if hidden else (it.get(CHECKED_KEY) or {})
     checked = checked if isinstance(checked, dict) else {}
-    start = _date(c.get("start_date")) or (_date(days[0].get("date")) if days else None)
+    start = None if reference_date else (_date(c.get("start_date")) or (_date(days[0].get("date")) if days else None))
     people, rooms = c.get("people") or 1, c.get("rooms") or None
     origin, city = _city(c.get("origin")), _city(c.get("city") or it.get("city"))
     mode = (it.get("long_haul") or {}).get("mode") or c.get("transport_mode")
@@ -138,6 +139,8 @@ def build(result, *, today=None):
 
     def add(category, stage, title, detail, when, due, identity, items=(), action="确认已完成", source_note="", window=None):
         links = _links(items,category)
+        if reference_date:
+            due="";when="参考："+when
         if window:
             # Existing completion IDs must not imply confirmation of a changed policy.
             identity = (identity, window["date"],window["time"],window["source"],window["detail"])
@@ -162,11 +165,13 @@ def build(result, *, today=None):
     day_dates = [_date(d.get("date")) or (start + timedelta(days=i) if start else None)
                  for i, d in enumerate(days)]
     dated_plan=bool(start and day_dates[0]==start and all(d==start+timedelta(days=i) for i,d in enumerate(day_dates)))
-    if not start:
+    if reference_date:
+        blockers.append("当前仅为参考日期；请确认实际出发日再办理预约与购票")
+    elif not start:
         blockers.append("尚未确定出发日期，不能安排具体办理日")
     elif day_dates[0] != start or any(d != start+timedelta(days=i) for i,d in enumerate(day_dates)):
         blockers.append("实际日程日期与出发日期不连续，需先重新确认日期")
-    if demo:
+    if demo and not reference_date:
         blockers.append("样册 / 草稿不代表可执行计划，不能标记预订确认")
     if not demo and result.get("status") not in (None, "", "ok"):
         blockers.append("行程尚未通过完整性校验")

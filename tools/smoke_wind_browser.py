@@ -51,6 +51,15 @@ def run():
       return c
      desktop=context({'width':1440,'height':1000});p=desktop.new_page();errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
      p.goto(url+'/');p.wait_for_function('live===true')
+     # Explicit date boundary: the running HTTP endpoint cannot create a model
+     # task for a missing, vague or expressly unconfirmed calendar date.
+     from datetime import date,timedelta
+     f=dict(idea="梅州两天，夏秋出游",city="梅州市",origin="梅州市",local_only=True,transport_mode="auto",days=2,people=2,rooms=1,budget=3000)
+     with patch.object(w.base,"_PlanJob") as no_job:
+      for extra in ({},{"start_date":"6–9月"},{"start_date":str(date.today()+timedelta(days=20)),"reference_date":True}):
+       response=p.request.post(url+"/api/plan",headers=h,data=json.dumps(dict(f,**extra))).json()
+       assert "具体且有效" in response["error"],response
+      no_job.assert_not_called()
      # Public booking policy in a synthetic local-only request, not an itinerary,
      # stock query or official order. The actual browser renders backend data.
      policy=p.request.post(url+'/api/prepare',headers=h,data=json.dumps(dict(city="北京",origin="北京",start="2027-09-05",people=1,budget=1000,context={"local_only":True},status="ok",days=[dict(date="2027-09-05",items=[dict(name="故宫博物院",type="attraction",address="景山前街4号",lng=116.394,lat=39.918,start="09:00",end="10:00",cost=60,cost_basis="confirmed",reserved="09:00")])]))).json()
@@ -245,6 +254,6 @@ def run():
       access.close()
      assert not errors,errors;b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export and independent reference-calendar download, verified-fit evidence on desktop/mobile, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), private rights selection/export and independent reference-calendar download, verified-fit evidence on desktop/mobile, explicit date preflight with no job, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

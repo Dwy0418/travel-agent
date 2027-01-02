@@ -309,6 +309,27 @@ def collect_code_changes(itinerary: dict[str, Any]) -> dict[str, list[str]]:
     return {"replaced": replaced, "adjusted": adjusted, "estimated": estimated}
 
 
+def _provided_plan_date(raw):
+    """An actual calendar date, not an approximate season or a hidden default."""
+    value=(raw or {}).get("start_date")
+    if type(value) is date:return value
+    if isinstance(value,str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}",value.strip()):
+        try:return date.fromisoformat(value.strip())
+        except ValueError:return None
+    return None
+
+
+def date_issue(raw, *, today=None):
+    """Pure preflight; never starts paid map, inventory or model calls."""
+    today=today or date.today()
+    day=_provided_plan_date(raw)
+    if (raw or {}).get("reference_date") is True or day is None:
+        return "请先确认具体且有效的计划出发日期；如果只确定旅行季节，可选择一个参考日期查看，未确认前不生成正式行程。"
+    if day<today:
+        return "所选出发日期已经过去，请重新选择实际计划出发日。"
+    return ""
+
+
 def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     """把界面/命令行输入整理成结构化用户约束（含默认值）。
 
@@ -356,15 +377,11 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     elif saved.get("enabled") and saved.get("budget") and not raw.get("budget"):
         budget = float(saved["budget"])
 
-    start = raw.get("start_date")
-    if isinstance(start, str):
-        try:
-            start = date.fromisoformat(start.strip())
-        except ValueError:
-            start = date.today() + timedelta(days=1)
-    if not isinstance(start, date):
-        start = date.today() + timedelta(days=1)
-
+    entered_date = _provided_plan_date(raw)
+    reference_date = raw.get("reference_date") is True or entered_date is None
+    start = entered_date if entered_date is not None else date.today()+timedelta(days=1)
+
+
     companions = raw.get("companions") or []
     if isinstance(companions, str):
         companions = [c.strip() for c in companions.replace("，", ",").split(",") if c.strip()]
@@ -451,6 +468,7 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         "companions": companions,
         "preferences": preferences,
         "start_date": start.isoformat(),
+        "reference_date": reference_date,
         **trip_needs,
         "daily_hours": min(10 if local_self_drive else config.DAILY_HOURS, trip_needs["max_daily_hours"])
             if trip_needs["max_daily_hours"] else (10 if local_self_drive else config.DAILY_HOURS),
@@ -2606,6 +2624,7 @@ class TravelAgent:
         from . import food_safety,self_meals
         if (scope_block:=self_meals.scope_issue(c)):raise AgentError(scope_block)
         if (food_block:=food_safety.blocker(c)):raise AgentError(food_block)
+        if self.publication and (day_issue:=date_issue(c)):raise AgentError(day_issue)
         from . import flight_sources
         if (flight_issue:=flight_sources.reference_issue(c)):raise AgentError(flight_issue)
         c["_publication"]=self.publication

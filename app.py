@@ -9062,6 +9062,7 @@ def _missing_requirements(payload: dict[str, Any], idea: str = "") -> list[str]:
         missing.append("出行人数")
     if float(payload.get("budget") or 0) < 200:
         missing.append("总预算")
+    if agent.date_issue(payload):missing.append("具体出发日期")
     return missing
 
 
@@ -9152,7 +9153,7 @@ AGENT_PAYLOAD_KEYS = (
     "self_arranged_meals","self_meal_budget_pp_day","flight_reference_only",
     "must_do",
     "transport_mode",
-    "start_date",
+    "start_date", "reference_date",
     "companions",
     "preferences",
     "avoid",
@@ -9644,6 +9645,8 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         st.session_state["_form_hint"]=flight_issue;return False
     if (food_block:=food_safety.blocker(payload)):
         st.session_state["_form_hint"]=food_block;return False
+    if not config.draft_only() and (day_issue:=agent.date_issue(payload)):
+        st.session_state["_form_hint"]=day_issue;return False
     if not payload.get("edit_day"):
         st.session_state.pop("_comparison_archive",None)
         st.session_state.pop("_variant_report",None)
