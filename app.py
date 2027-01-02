@@ -9153,7 +9153,7 @@ AGENT_PAYLOAD_KEYS = (
     "self_arranged_meals","self_meal_budget_pp_day","flight_reference_only",
     "must_do",
     "transport_mode",
-    "start_date", "reference_date",
+    "start_date", "reference_date", "scope_reference", "transport_reference",
     "companions",
     "preferences",
     "avoid",
@@ -9647,6 +9647,10 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         st.session_state["_form_hint"]=food_block;return False
     if not config.draft_only() and (day_issue:=agent.date_issue(payload)):
         st.session_state["_form_hint"]=day_issue;return False
+    if not config.draft_only():
+        from travel_agent import trip_scope
+        if (scope_issue:=trip_scope.issue(dict(payload,request=request))):
+            st.session_state["_form_hint"]=scope_issue;return False
     if not payload.get("edit_day"):
         st.session_state.pop("_comparison_archive",None)
         st.session_state.pop("_variant_report",None)

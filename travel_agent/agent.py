@@ -412,19 +412,12 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
     indoor = "室内为主" in preferences
     slow_pace = elder or child or relaxed or selected["pace"] == "轻松慢游"
 
-    mode = str(raw.get("transport_mode") or long_haul.DEFAULT_MODE).strip()
-    if mode not in long_haul.MODE_LABELS:
-        mode = next(
-            (code for code, label in long_haul.MODE_LABELS.items() if label == mode),
-            long_haul.DEFAULT_MODE,
-        )
-
-    origin = str(raw.get("origin") or "").strip() or str(nat.get("origin") or "").strip()
-    # 「仅规划市内」/ 海外目的地（不走国内跨城交通）→ 出发地视为同城，不生成去程返程
-    if raw.get("local_only") or origin in ("仅规划市内", "市内", "本地") or config.is_overseas(city):
-        origin = city
-
-    local_self_drive = bool(raw.get("local_self_drive") or (not config.is_overseas(city) and (any(w in request for w in ("当地租车","租车自驾","自驾环线","自驾游")) or ("自驾" in request and "环线" in request))))
+    from . import trip_scope
+    scope = trip_scope.details(raw, parsed=nat)
+    mode = scope["transport_mode"]
+    origin = scope["origin"]
+
+    local_self_drive = bool(raw.get("local_self_drive") or scope["local_drive_intent"] or (not config.is_overseas(city) and (any(w in request for w in ("当地租车","租车自驾","自驾环线","自驾游")) or ("自驾" in request and "环线" in request))))
     roadtrip_days=raw.get("roadtrip_days") or []
     route_regions=list(dict.fromkeys(str(x).strip() for x in (raw.get("route_regions") or []) if str(x).strip()))
     hotel_requirements=str(raw.get("hotel_requirements") or profile.infer(request).get("hotel_requirements") or "").strip()[:100]
@@ -449,6 +442,9 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
             budget=round(budget*1.05)
     return {
         "origin": origin,
+        "local_only": scope["local_only"],
+        "scope_reference": scope["scope_reference"],
+        "transport_reference": scope["transport_reference"],
         "city": city,
         "days": days,
         "people": people,
@@ -2625,6 +2621,8 @@ class TravelAgent:
         if (scope_block:=self_meals.scope_issue(c)):raise AgentError(scope_block)
         if (food_block:=food_safety.blocker(c)):raise AgentError(food_block)
         if self.publication and (day_issue:=date_issue(c)):raise AgentError(day_issue)
+        from . import trip_scope
+        if self.publication and (scope_issue:=trip_scope.issue(payload)):raise AgentError(scope_issue)
         from . import flight_sources
         if (flight_issue:=flight_sources.reference_issue(c)):raise AgentError(flight_issue)
         c["_publication"]=self.publication

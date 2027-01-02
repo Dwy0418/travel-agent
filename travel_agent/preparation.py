@@ -127,7 +127,9 @@ def build(result, *, today=None):
     it = result.get("itinerary") or {}
     days = it.get("days") or []
     reference_date=c.get("reference_date") is True
-    demo = bool(result.get("example") or result.get("draft") or reference_date)
+    reference_scope=bool(c.get("scope_reference") is True or c.get("transport_reference") is True)
+    reference_plan=reference_date or reference_scope
+    demo = bool(result.get("example") or result.get("draft") or reference_plan)
     hidden=bool(it.get("_preparation_hidden"))
     checked = {} if hidden else (it.get(CHECKED_KEY) or {})
     checked = checked if isinstance(checked, dict) else {}
@@ -139,7 +141,7 @@ def build(result, *, today=None):
 
     def add(category, stage, title, detail, when, due, identity, items=(), action="确认已完成", source_note="", window=None):
         links = _links(items,category)
-        if reference_date:
+        if reference_plan:
             due="";when="参考："+when
         if window:
             # Existing completion IDs must not imply confirmation of a changed policy.
@@ -171,7 +173,9 @@ def build(result, *, today=None):
         blockers.append("尚未确定出发日期，不能安排具体办理日")
     elif day_dates[0] != start or any(d != start+timedelta(days=i) for i,d in enumerate(day_dates)):
         blockers.append("实际日程日期与出发日期不连续，需先重新确认日期")
-    if demo and not reference_date:
+    if reference_scope:
+        blockers.append("实际出行范围或往返方式尚未统一确认，不能按参考路线办理预约")
+    if demo and not reference_plan:
         blockers.append("样册 / 草稿不代表可执行计划，不能标记预订确认")
     if not demo and result.get("status") not in (None, "", "ok"):
         blockers.append("行程尚未通过完整性校验")

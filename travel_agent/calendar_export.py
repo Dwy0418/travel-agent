@@ -151,6 +151,7 @@ def build(result):
     """Complete atomic export. No partial/guessed calendar, no automatic import."""
     c=result.get('constraints') or {};it=result.get('itinerary') or {};days=it.get('days') or []
     if result.get('release_checked') and journal.release_problems(result):_fail('原手册','未通过正式校验')
+    if c.get("scope_reference") is True or c.get("transport_reference") is True:_fail("行程范围","出发地或实际交通方式尚未确认")
     haul=it.get('long_haul') or {}
     ref=bool(haul.get('future_reference') or c.get('future_reference') or c.get('reference_date') or any(leg.get('future_reference') for leg in haul.get('legs') or []) or any(row.get('future_reference') for d in days for row in d.get('items') or []))
     if ref:_fail('出发日期','为远期参考日期且交通未确认，请先确定日期和班次再导入（仍可保存离线手册）')
