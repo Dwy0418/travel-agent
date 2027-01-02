@@ -30,7 +30,7 @@ function prepLine(x,di,i){
 }
 const prepStages=['尽早办理','出发前两天','出发当天'];
 function prepPayload(p){
- const fields='name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul roadtrip_rental lat lng self_arranged_meal'.split(' ');
+ const fields='name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul long_haul_mode transport query_city roadtrip_rental lat lng self_arranged_meal'.split(' ');
  const row=x=>Object.fromEntries(fields.filter(k=>x[k]!=null).map(k=>[k,x[k]]));
  return {context:p.prep_context||{},city:p.city,origin:p.origin,start:p.start,people:p.people,budget:p.budget,
   long_haul_mode:p.long_haul_mode,localEdited:!!p.localEdited,status:p.status,issues:p.issues||[],checked:p.prepChecked||{},
@@ -52,7 +52,7 @@ function prepTaskPrintLines(p){
  if(!q)return ['样册仅供体验，不含真实订单或办理安排。'];
  return [q.private_hidden?'行前清单 · '+q.total+' 项办理事项，未附私人状态。':'行前清单 · 已自行确认 '+q.done+' / '+q.total+' 项。建议办理日不是官方截止时间。',
   ...q.blockers.map(x=>'先处理：'+x),
-  ...q.tasks.map(t=>t.stage+' · '+(t.due||'日期确定后')+' · '+t.title+' · '+t.when+(q.private_hidden?'':t.done?' · 已自行确认':' · 未标记'))];
+  ...q.tasks.map(t=>t.stage+' · '+(t.due||'日期确定后')+' · '+t.title+' · '+t.when+(t.booking_window?' · '+t.booking_window.detail:'')+(q.private_hidden?'':t.done?' · 已自行确认':' · 未标记'))];
 }
 function prepTaskRow(t,n=0){
  const links=t.links.map(link=>external(link.url,safe(link.label))).filter(Boolean).join(' · ');

@@ -51,6 +51,15 @@ def run():
       return c
      desktop=context({'width':1440,'height':1000});p=desktop.new_page();errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
      p.goto(url+'/');p.wait_for_function('live===true')
+     # Public booking policy in a synthetic local-only request, not an itinerary,
+     # stock query or official order. The actual browser renders backend data.
+     policy=p.request.post(url+'/api/prepare',headers=h,data=json.dumps(dict(city="北京",origin="北京",start="2027-09-05",people=1,budget=1000,context={"local_only":True},status="ok",days=[dict(date="2027-09-05",items=[dict(name="故宫博物院",type="attraction",address="景山前街4号",lng=116.394,lat=39.918,start="09:00",end="10:00",cost=60,cost_basis="confirmed",reserved="09:00")])]))).json()
+     ticket=next(t for t in policy["tasks"] if t["title"]=="故宫博物院")
+     assert ticket["booking_window"]["availability"]=="not_checked" and not ticket["done"]
+     rendered=p.evaluate("""t=>{const el=document.createElement('div');el.innerHTML=prepTaskRow(t);return {text:el.innerText,links:Array.from(el.querySelectorAll('a')).map(a=>a.href),checked:el.querySelector('input[type=checkbox]').checked}}""",ticket)
+     assert "2027-08-29 20:00" in rendered["text"] and "未实时查目标日期" in rendered["text"] and not rendered["checked"],rendered
+     assert ticket["booking_window"]["source"] in rendered["links"],rendered
+     assert p.evaluate("q=>prepTaskPrintLines({preparation:q}).some(t=>t.includes('2027-08-29 20:00'))",policy)
      data=p.request.post(url+'/api/poll',data=json.dumps({'job':'smoke'}),headers=h).json();initial=data['plans'][0];old=initial['edition_id'];ref=initial['source_ref']
      p.evaluate('r=>{choices=r.plans;enter(choices[0],0)}',data);p.wait_for_function('plan.visit_progress!==null')
      # Real browser executes the same grouping helper used by the hotel panel.
@@ -181,6 +190,6 @@ def run():
       access.close()
      assert not errors,errors;b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, official reference booking window render (no stock or order), explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

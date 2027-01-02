@@ -11,7 +11,7 @@ import json
 import math
 from urllib.parse import urlsplit
 
-from . import config, tools
+from . import booking_window, config, tools
 
 CHECKED_KEY = "_preparation_checked"
 STAGES = ("尽早办理", "出发前两天", "出发当天")
@@ -136,20 +136,32 @@ def build(result, *, today=None):
     mode = (it.get("long_haul") or {}).get("mode") or c.get("transport_mode")
     tasks, blockers = [], []
 
-    def add(category, stage, title, detail, when, due, identity, items=(), action="确认已完成", source_note=""):
+    def add(category, stage, title, detail, when, due, identity, items=(), action="确认已完成", source_note="", window=None):
+        links = _links(items,category)
+        if window:
+            # Existing completion IDs must not imply confirmation of a changed policy.
+            identity = (identity, window["date"],window["time"],window["source"],window["detail"])
+            detail += "；"+window["detail"]
+            source_note = (source_note+"；" if source_note else "")+window["detail"]
+            for label,value in (("官方预约规则",window["source"]),("官方日期／时刻查询",window["booking"])):
+                if not any(x["url"]==value for x in links):
+                    links.append({"label":label,"url":value})
         task_id = _digest(category, identity)
         done = not demo and checked.get(task_id) is True
         due_label = due or "日期确定后"
-        if not done and _date(due) and _date(due) < today and (not start or today <= start):
+        if window:
+            due_label += (" "+window["time"]+"（北京时间，参考）" if window["time"] else "（起售时刻另查）")
+        if not done and _date(due) and _date(due) < today and (not start or today <= start or bool(window and today.isoformat()<=window.get("travel_date",""))):
             due_label += "（建议日已过，请尽快办理）"
         tasks.append(dict(id=task_id, category=category, stage=stage, title=title,
                           detail=detail, when=when, due=due, due_label=due_label, action=action,
-                          links=_links(items,category), source_note=source_note, done=done, private_hidden=hidden))
+                          links=links, source_note=source_note, done=done, private_hidden=hidden, booking_window=window))
 
     if not days:
         return dict(tasks=[], blockers=["行程暂无完整日程"], demo=demo, done=0, total=0, private_hidden=hidden)
     day_dates = [_date(d.get("date")) or (start + timedelta(days=i) if start else None)
                  for i, d in enumerate(days)]
+    dated_plan=bool(start and day_dates[0]==start and all(d==start+timedelta(days=i) for i,d in enumerate(day_dates)))
     if not start:
         blockers.append("尚未确定出发日期，不能安排具体办理日")
     elif day_dates[0] != start or any(d != start+timedelta(days=i) for i,d in enumerate(day_dates)):
@@ -186,9 +198,10 @@ def build(result, *, today=None):
                 departure=validator.parse_hm(item.get("start"))
                 if departure is not None and departure>=120:
                     detail += "；按当前航班参考，建议"+validator.fmt_hm(departure-120)+"前到达出发机场（实际以出票与航司要求为准）。"
+            window=booking_window.rail(item,origin,city,d) if cn_rail and not demo and dated_plan else None
             add("transport", STAGES[0], label+" · "+_s(item.get("name")).removeprefix(label+"："),
-                detail, when, _due(start, -14 if cn_rail else -7), (direction, when, _identity(item), people, mode, item.get("schedule_url"), _s(item.get("note"))), [item],
-                "已核对路线" if own_car else "已确认实际车票 / 机票")
+                detail, when, window["date"] if window else _due(start, -14 if cn_rail else -7), (direction, when, _identity(item), people, mode, item.get("schedule_url"), _s(item.get("note"))), [item],
+                "已核对路线" if own_car else "已确认实际车票 / 机票", window=window)
             if cn_rail:
                 tasks[-1]["links"].insert(0,{"label":"中国铁路12306官方购票查询","url":"https://kyfw.12306.cn/index/"})
 
@@ -264,7 +277,8 @@ def build(result, *, today=None):
 
     visits = [(i,d,item) for i,d,item in flat if item.get("type") == "attraction"]
     for i,d,item in visits:
-        if not (item.get("needs_booking") or item.get("booking_required")
+        window=booking_window.venue(item,city,d) if not demo and dated_plan else None
+        if not (window or item.get("needs_booking") or item.get("booking_required")
                 or (tools._to_float(item.get("cost")) or 0)>0):
             continue
         when = f"{_due(d) or ('第'+str(i+1)+'天')} {_timing(item)}".strip()
@@ -274,11 +288,11 @@ def build(result, *, today=None):
         if item.get("open_time"):
             detail += "；已列营业参考：" + _s(item.get("open_time"))
         # 'reserved' from a historical/model result is not a ticket confirmation.
-        add("ticket",STAGES[0],_s(item.get("name")),detail,when,_due(start,-3),
+        add("ticket",STAGES[0],_s(item.get("name")),detail,when,window["date"] if window else _due(start,-3),
             (_identity(item),when,people,bool(item.get("needs_booking")),bool(item.get("booking_required")),
              _s(item.get("booking_url")), _s(item.get("booking_note")))+((_s(item.get("booking_source")),) if _url(item.get("booking_source")) else ()),[item],
-            "已确认实际预约 / 购票" if item.get("booking_required") else "已确认实际预约 / 购票或无需预约",
-            source_note=_s(item.get("booking_note")) if (_url(item.get("booking_url")) or _url(item.get("booking_source"))) else "")
+            "已确认实际预约 / 购票" if item.get("booking_required") or window else "已确认实际预约 / 购票或无需预约",
+            source_note=_s(item.get("booking_note")) if (_url(item.get("booking_url")) or _url(item.get("booking_source"))) else "",window=window)
 
     meal_items = [item for _,_,item in flat if item.get("type") in MEALS]
     dietary = _s(c.get("dietary"))

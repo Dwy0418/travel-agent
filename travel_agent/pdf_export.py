@@ -1055,7 +1055,7 @@ def _guide(pdf,result,v,cover=None, *, continuous=False, start_page=False, show_
                 pdf.set_xy(right,y)
                 _text(pdf,title,9.7,INK,title_h,right,width)
                 _text(pdf,status,8,MUTED,status_h,right,width)
-                if note:_text(pdf,note,8,MUTED,note_h,right,width)
+                if note:_text(pdf,note,8,MUTED,note_h,right,width,link=(task.get("booking_window") or {}).get("source"))
                 pdf.ln(.6)
         _text(pdf,"每日行程中的来源链接可供办理参考；在随风行前准备页标记实际完成情况。",8,MUTED,4.2)
         pdf.ln(2)

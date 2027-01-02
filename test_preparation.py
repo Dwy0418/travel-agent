@@ -141,6 +141,83 @@ class Preparation(unittest.TestCase):
         self.assertTrue(any(x["url"]==museum["opening_url"] for x in next(t for t in q["tasks"] if t["category"]=="opening")["links"]))
         self.assertIsNone(place_sources.price(dict(museum,query_city="北京市"),"北京市","2027-01-06"))
 
+    def test_official_windows_are_per_visit_not_actual_inventory_or_orders(self):
+        from travel_agent import booking_window
+        r=sample()
+        r["constraints"].update(city="北京市",origin="深圳市")
+        r["itinerary"]["long_haul"]["mode"]="high_speed"
+        out=r["itinerary"]["days"][0]["items"][0]
+        back=r["itinerary"]["days"][-1]["items"][0]
+        out.update(name="去程：深圳→北京（高铁）",long_haul_mode="high_speed",transport="high_speed")
+        back.update(name="返程：北京→深圳（高铁）",long_haul_mode="high_speed",transport="high_speed")
+        palace=item("故宫博物院","attraction",60,address="北京市东城区景山前街4号",lng=116.394,lat=39.918,query_city="北京市",reserved="09:00")
+        museum=item("中国国家博物馆","attraction",0,address="北京市东城区东长安街16号",lng=116.397,lat=39.905,query_city="北京")
+        r["itinerary"]["days"][1]["items"].append(palace)
+        r["itinerary"]["days"][2]["items"].append(museum)
+        q=preparation.build(r,today=date(2027,8,1))
+        by_title={x["title"]:x for x in q["tasks"]}
+        a=by_title["去程 · 深圳→北京（高铁）"]
+        b=by_title["返程 · 北京→深圳（高铁）"]
+        self.assertEqual(a["due"],"2027-08-22")
+        self.assertEqual(b["due"],"2027-08-26")
+        self.assertEqual(a["booking_window"]["time"],"")
+        self.assertIn("起售时刻另查",a["due_label"])
+        g=by_title["故宫博物院"]; m=by_title["中国国家博物馆"]
+        self.assertEqual((g["due"],g["booking_window"]["time"]),("2027-08-30","20:00"))
+        self.assertEqual((m["due"],m["booking_window"]["time"]),("2027-08-31","17:00"))
+        self.assertIn("北京时间",g["due_label"])
+        self.assertFalse(any(x["done"] for x in (a,b,g,m)))
+        for x in (a,b,g,m):
+            self.assertEqual(x["booking_window"]["availability"],"not_checked")
+            self.assertIn("未实时查目标日期的开放、库存或订单",x["detail"])
+            self.assertIn(x["booking_window"]["source"],{z["url"] for z in x["links"]})
+        self.assertIsNone(by_title["博物馆"]["booking_window"])
+        self.assertTrue(preparation.mark(r,g["id"],True))
+        marked=next(x for x in preparation.build(r)["tasks"] if x["id"]==g["id"])
+        self.assertTrue(marked["done"])
+        self.assertEqual(marked["booking_window"]["availability"],"not_checked")
+        self.assertIn("2027-08-30 20:00",preparation.export_text(r))
+        self.assertIn(g["booking_window"]["source"],journal.preparation_html(r))
+        self.assertIn("2027-08-30 20:00",str(preparation.markdown_lines(r)))
+        pdf=pdf_export._ItineraryPDF("电子旅行手册")
+        pdf.add_page()
+        with patch("travel_agent.pdf_export._text",wraps=pdf_export._text) as emit:
+            pdf_export._guide(pdf,r,journal.overview(r))
+        self.assertTrue(any(g["booking_window"]["source"]==call.kwargs.get("link") and "20:00" in str(call.args[1]) for call in emit.call_args_list))
+        self.assertTrue(bytes(pdf.output()).startswith(b"%PDF"))
+        sys.path.insert(0,str(Path(__file__).parent/"wind"))
+        try:
+            with patch.multiple(config,HTTP_TIMEOUT=config.HTTP_TIMEOUT,HTTP_RETRIES=config.HTTP_RETRIES,
+                                LLM_RETRIES=config.LLM_RETRIES,MAX_ITERATIONS=config.MAX_ITERATIONS):
+                import wind
+        finally:
+            sys.path.pop(0)
+        p=wind.present(r)
+        payload=dict(context=p["prep_context"],city=p["city"],origin=p["origin"],start=p["start"],
+                     people=p["people"],budget=p["budget"],long_haul_mode=p["long_haul_mode"],
+                     status=p["status"],issues=[],days=p["days"])
+        w=wind.prepare_current_plan(payload)
+        self.assertEqual([(x["id"],x["booking_window"]) for x in w["tasks"]],[(x["id"],x["booking_window"]) for x in p["preparation"]["tasks"]])
+
+    def test_booking_windows_reject_lookalikes_and_unverified_modes(self):
+        from travel_agent import booking_window
+        d=date(2027,3,1)
+        p=item("故宫博物院","attraction",60,address="景山前街4号",lng=116.394,lat=39.918)
+        self.assertEqual(booking_window.venue(p,"北京",d)["date"],"2027-02-22")
+        for bad in (dict(p,name="参观故宫博物院"),dict(p,address="景山前街9号"),dict(p,query_city="台北"),
+                    dict(p,lng=114.0),dict(p,lng=float("nan")),dict(p,type="food")):
+            self.assertIsNone(booking_window.venue(bad,"北京",d))
+        leg=item("去程：深圳→北京（高铁）","transport",500,long_haul_mode="high_speed",transport="high_speed")
+        self.assertEqual(booking_window.rail(leg,"深圳","北京",d)["date"],"2027-02-15")
+        for a,b in (("东京","北京"),("台北","北京"),("深圳","香港"),("深圳","不明地区")):
+            self.assertIsNone(booking_window.rail(leg,a,b,d))
+        self.assertIsNone(booking_window.rail(dict(leg,name="去程：深圳→北京（飞机）"),"深圳","北京",d))
+        self.assertIsNone(booking_window.rail(dict(leg,transport="flight"),"深圳","北京",d))
+        self.assertIsNone(booking_window.rail(leg,"深圳","北京",None))
+        r=sample(); r["constraints"]["city"]="北京市";r["itinerary"]["days"][1]["items"].append(p)
+        r["itinerary"]["days"][1]["date"]="2027-09-08"
+        self.assertFalse(any(x["booking_window"] for x in preparation.build(r)["tasks"]))
+
     def test_text_worklist_uses_same_tasks_and_omits_only_duplicate_boilerplate(self):
         from travel_agent import agent
         r=sample()
