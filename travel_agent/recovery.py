@@ -308,7 +308,7 @@ def canonical_required_sights(plan,c,candidates):
 
     Only replace when the map returned the exact parent and the user did not ask for the child.
     """
-    from . import destinations,place_sources
+    from . import destinations,place_sources,poi_identity
     if c.get("edit_day"):return 0
     changed=0
     targets=list(c.get("visit_targets") or [])
@@ -322,14 +322,15 @@ def canonical_required_sights(plan,c,candidates):
     for target in targets:
         if target.get("kind")!="sight":continue
         name=str(target.get("name") or "")
-        exact=[p for p in candidates if p.get("name") in (name,name+"风景区",name+"景区",name+"景点") and destinations.matches(target,p)]
+        exact=[p for p in candidates if (p.get("name") in (name,name+"风景区",name+"景区",name+"景点") or poi_identity.main_alias(name)) and destinations.matches(target,p)]
         if not exact:continue
         parent=min(exact,key=lambda p:(not bool(place_sources.price(p,c["city"],c.get("start_date"))),len(p["name"])))
         for day in plan.get("days") or []:
             for it in day.get("items") or []:
                 old=str(it.get("name") or "")
-                if (it.get("type")=="attraction" and old!=parent["name"] and old.startswith(name)
-                        and (any(x in old for x in ("-","—","·")) or any(x in old[len(name):] for x in ("取票处","售票处","停车场","出入口","卫生间","暂停营业")))
+                if (it.get("type")=="attraction" and old!=parent["name"]
+                        and ((old.startswith(name) and (any(x in old for x in ("-","—","·")) or any(x in old[len(name):] for x in ("取票处","售票处","停车场","出入口","卫生间","暂停营业"))))
+                             or (poi_identity.main_alias(name) and any(old.startswith(alias) for alias in poi_identity.HAKKA_MAIN_NAMES) and not poi_identity.main_alias(old)))
                         and old not in c.get("request","") and not it.get("locked") and not it.get("reserved")):
                     it.update(name=parent["name"],lng=parent["lng"],lat=parent["lat"],query_city=parent.get("query_city"),address=parent.get("address") or "",open_time=parent.get("open_time") or "")
                     # The old child is NOT the parent's photo or price evidence.

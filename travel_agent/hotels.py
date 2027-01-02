@@ -17,7 +17,9 @@ LOCATION_IDS = {"珠海": "g297418", "zhuhai": "g297418", "巴黎": "g187147", "
                 # https://www.tripadvisor.com/Hotels-g297466-Urumqi_Xinjiang_Uygur-Hotels.html
                 # https://www.tripadvisor.com/Hotels-g303778-Turpan_Xinjiang_Uygur-Hotels.html
                 "乌鲁木齐": "g297466", "urumqi": "g297466",
-                "吐鲁番": "g303778", "turpan": "g303778"}
+                "吐鲁番": "g303778", "turpan": "g303778",
+                # https://cn.tripadvisor.com/Hotels-g635520-Meizhou_Guangdong-Hotels.html
+                "梅州": "g635520", "meizhou": "g635520"}
 
 
 def wikidata(field, *, title="", qid=""):
@@ -79,6 +81,8 @@ def catalog(city, center, map_hotels):
         return []
     rows=_catalog_rows(loc)
     if not rows:return []
+    from . import place_sources
+    known={r["catalog_key"]:r for r in place_sources.RECORDS if r.get("catalog_key")}
     found = []
     overseas = config.is_overseas(city)
     for row in rows:
@@ -97,21 +101,24 @@ def catalog(city, center, map_hotels):
             link = row.get("url") or ""
             if not re.fullmatch(r"https://www\.tripadvisor\.com/Hotel_Review-" + key + r"-Reviews[-\w.]*\.html", link):
                 link = ""
+            identity=known.get(key)
+            if identity and name not in identity["names"]:continue
             existing = next((p for p in map_hotels
-                             if _name(name) in (_name(p["name"]), _name(p.get("name_en")))
+                             if (_name(name) in (_name(p["name"]), _name(p.get("name_en"))) or (identity and p["name"] in identity["names"]))
+                             and (not identity or (p.get("hotel_key") in (None,"",key) and all(t in str(p.get("address") or "") for t in identity["address_tokens"])))
                              and tools.haversine_m(lng, lat, p["lng"], p["lat"]) <= 1000), None)
             if existing:
                 existing["hotel_key"] = key
                 existing["hotel_url"] = link
                 continue
-            if any(p.get("name") == name for p in map_hotels):
+            if not identity and any(p.get("name") == name for p in map_hotels):
                 continue
             found.append((distance, dict(name=name, lng=lng, lat=lat, type="hotel",
                                          hotel_key=key, hotel_url=link, price_source="Xotelo", address=city,
                                          open_time="", cost=None, photos=[])))
         except (TypeError, KeyError, AttributeError, ValueError, OverflowError):
             continue
-    return [p for _, p in sorted(found, key=lambda pair: pair[0])[:6]]
+    return [p for _, p in sorted(found, key=lambda pair: (pair[1]["hotel_key"] not in known,pair[0]))[:6]]
 
 
 def _quote_live(poi, check_in, people, rooms):

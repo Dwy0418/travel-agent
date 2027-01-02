@@ -48,9 +48,10 @@ def localize_hotels(engine,c):
     for p in candidates:
         if not p.get("hotel_key"):continue
         city=p.get("query_city") or c["city"];r=place_sources.match(p,city)
-        if r and r.get("local_name") and p.get("name")!=r["local_name"]:jobs.append((p,city,r))
+        if r and r.get("local_name") and (not r.get("catalog_key") or p.get("hotel_key")==r["catalog_key"]) and (p.get("name")!=r["local_name"] or (r.get("catalog_key") and not all(t in str(p.get("address") or "") for t in r["address_tokens"]))):jobs.append((p,city,r))
     def verified(p,city,r):
         if p.get("name") not in r["names"]:return False
+        if r.get("catalog_key") and p.get("hotel_key") not in (None,"",r["catalog_key"]):return False
         address=str(p.get("address") or "")
         return bool(p.get("lng") is not None and p.get("lat") is not None and all(t in address for t in r["address_tokens"]))
     def locate(job):

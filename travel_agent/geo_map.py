@@ -74,6 +74,9 @@ def matches_sight(keyword: str, poi: dict[str, Any]) -> bool:
     if title!=keyword and re.search(r"(?:路|街|大道|巷|停车场|服务区)$",title) and not any(w in category for w in ("风景名胜","公园","旅游景点","tourism.attraction")):
         return False
     if any(w in category for w in ("道路","road","street","地名地址信息")) and title!=keyword:return False
+    from . import poi_identity
+    identity=poi_identity.match(keyword,poi)
+    if identity is not None:return identity
     return keyword in title or (len(keyword) >= 4 and keyword[:-2] in title and title.endswith(keyword[-2:]))
 
 

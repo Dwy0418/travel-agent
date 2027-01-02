@@ -203,9 +203,9 @@ def compare_hotels(candidates, ref, constraints, cache):
     nearby = sorted((p for p in candidates if (p.get("hotel_key") or p.get("website")) and distance(p) <= max_distance), key=distance)[:6]
     if not nearby:
         return None
-    items = [dict(name=p["name"], lng=p["lng"], lat=p["lat"], type="hotel") for p in nearby]
+    items = [dict(name=p["name"], lng=p["lng"], lat=p["lat"], type="hotel",query_city=p.get("query_city")) for p in nearby]
     apply({"days": [{"items": items}]}, constraints, [("酒店", p) for p in nearby], cache)
-    offers = [(p, it["cost"]) for p, it in zip(nearby, items) if it.get("cost")]
+    offers = [(p, it["cost"]) for p, it in zip(nearby, items) if not it.get("price_pending") and _positive(it.get("cost"))]
     if not offers:
         return None
     cap = constraints.get("hotel_per_night")

@@ -1259,7 +1259,7 @@ class TravelAgent:
                     same=[p for p in pool if _same_city_name(p.get("query_city") or c["city"], region)]
                     if same or (region and kind=="hotel" and c.get("local_self_drive") and not validator.required_place(item,c)):
                         pool=same
-                if kind=="hotel" and self.publication and not c.get("hotel_requirements") and not validator.required_place(item,c):
+                if kind=="hotel" and self.publication and not validator.required_place(item,c):
                     from . import publication_inventory
                     rates=self.state.get("publication_hotel_rates") or {}
                     offered=publication_inventory.dated_hotels(pool,rates,day.get("date") or c.get("start_date"))
@@ -1323,7 +1323,7 @@ class TravelAgent:
                 if self.publication and kind=="hotel" and match:
                     from . import publication_inventory
                     already_quoted=(day.get("date") or c.get("start_date")) in (self.state.get("publication_hotel_rates") or {}).get(publication_inventory.key(match),{})
-                if kind == "hotel" and match and not already_quoted and (self.publication or not match.get("hotel_key")) and not c.get("hotel_requirements") and not validator.required_place(item, c):
+                if kind == "hotel" and match and not already_quoted and (self.publication or not match.get("hotel_key")) and (self.publication or not c.get("hotel_requirements")) and not validator.required_place(item, c):
                     # 已核实酒店目录中的同区附近酒店报价可作为替代；原店无价不能套用别家价格。
                     quote_constraints = dict(c, start_date=day.get("date") or c.get("start_date"))
                     quoted = pricing.compare_hotels(pool, match, quote_constraints, self.state.setdefault("price_cache", {}))
@@ -2377,6 +2377,9 @@ class TravelAgent:
         weather: list[dict[str, Any]] = []
         pois: dict[str, list[dict[str, Any]]] = {}
 
+        from . import poi_identity
+        alternate_targets={}
+
         def collect(name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
             nonlocal weather
             if not result.get("success"):
@@ -2388,6 +2391,7 @@ class TravelAgent:
             elif name == "search_poi":
                 keyword, city = str(args.get("keyword")), str(args.get("city"))
                 result["pois"] = [p for p in result.get("pois") or [] if geo_map.visitor_candidate(p)]
+                keyword=alternate_targets.get((city,keyword),keyword)
                 if any(keyword == t["name"] for t in requested):
                     result["pois"] = [p for p in result.get("pois") or [] if geo_map.matches_sight(keyword, p)]
                     for p in result["pois"]:
@@ -2404,7 +2408,8 @@ class TravelAgent:
         # 并发预取偶尔被地图接口限流 / 超时（实测 E01 的「博物馆」整组丢失，
         # 室内占比从此无候选可用、模型空转到迭代上限）：关键候选缺失时串行补查一次。
         retry = [(name, args) for name, args in tasks if name == "search_poi"
-                 and args["keyword"] not in ("美食", "酒店")
+                 and args["keyword"] not in ("美食", "酒店")
+                 and not poi_identity.main_alias(args["keyword"])
                  and not pois.get(args["keyword"] if _same_city_name(args["city"], c["city"])
                                   else f"{args['city']}·{args['keyword']}")]
         if retry:
@@ -2415,6 +2420,16 @@ class TravelAgent:
             )
             for name, args, result in self._prefetch_results(retry, workers=1):
                 collect(name, args, result)
+        # A named umbrella campus needs the exact main venue. One distinct query, not repeated blind retries.
+        for target in requested:
+            if not poi_identity.main_alias(target["name"]):continue
+            if any(destinations.matches(target,p) for rows in pois.values() for p in rows):continue
+            city=target["city"]; alternate=poi_identity.HAKKA_MAIN_ALTERNATE
+            if alternate==target["name"]:alternate=poi_identity.HAKKA_MAIN_NAMES[0]
+            alternate_targets[(city,alternate)]=target["name"]
+            for name,args,result in self._prefetch_results([("search_poi",{"city":city,"keyword":alternate,"count":6,"exact_search":True})],workers=1):
+                collect(name,args,result)
+
         if self.publication:
             # Remote attractions need restaurants near the actual scenic entrance, not the city center.
             anchors=[]

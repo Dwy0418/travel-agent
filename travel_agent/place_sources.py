@@ -6,7 +6,7 @@ Price is public reference pricing, not remaining tickets or a booking quote.
 from pathlib import Path
 from datetime import date
 import base64
-from . import northwest_evidence
+from . import northwest_evidence, poi_identity
 
 ASSETS=Path(__file__).parent/"assets"/"place_sources"
 RECORDS=(
@@ -17,7 +17,8 @@ RECORDS=(
          source="广东省游览参观点免费目录第337项；广东省现行城市休闲公园免费政策，基本入园不含另收费项目",
          price_url="https://www.zc.gov.cn/gk/zdly/jghsfxxgk/jfbz/fwsf/201411/W020171025838225455623.pdf",
          price=0,valid_from="2027-01-01",valid_to="2027-01-31"),
-    dict(names=("中国客家博物馆","广东中国客家博物馆","客家博物馆"),regions=("梅州","梅江"),
+    dict(names=poi_identity.HAKKA_MAIN_NAMES,regions=("梅州","梅江"),identity="hakka-main",
+         official_address="梅州市东山大道2号",official_location_url=poi_identity.HAKKA_LOCATION,
          source="广东省2024年度博物馆名单第224项列为免费；博物馆官网参观导览周一闭馆、需核对预约",
          price_url="https://whly.gd.gov.cn/attachment/0/580/580061/4710888.pdf#page=151",
          price=0,valid_from="2027-01-01",valid_to="2027-01-31",hours="09:00-17:00 周一闭馆",booking=True,
@@ -80,6 +81,9 @@ RECORDS=(
     dict(names=("如家酒店·neo(乌鲁木齐南湖北路地铁站店)","如家·neo-乌鲁木齐南湖北路地铁站店","如家酒店(乌鲁木齐南湖北路地铁站店)","Home Inn Urumqi Nanhu North Road"),
          regions=("乌鲁木齐",),remote_image="https://dimg04.c-ctrip.com/images/1mc2m12000ljm5dq62E7E.jpg",credit="携程指定门店相册",photo_url="https://m.ctrip.com/html5/hotel/hoteldetail/994598.html",
          local_name="如家酒店·neo(乌鲁木齐南湖北路地铁站店)",address_tokens=("南湖西路","北三巷"),address_full="乌鲁木齐市水磨沟区南湖西路北三巷24号",identity_url="https://www.bthhotels.com/hotel/099112"),
+    dict(names=("Howard Johnson Changsheng Plaza Meizhou","梅州昌盛豪生大酒店","梅州昌盛豪生大酒店(梅州西站店)"),regions=("梅州","梅县"),
+         local_name="梅州昌盛豪生大酒店",address_tokens=("府前大道","8号"),address_full="梅州市梅县区府前大道8号",
+         catalog_key="g635520-d5545786",identity_url="https://www.tripadvisor.cn/Hotel_Review-g635520-d5545786-Reviews-Howard_Johnson_Changsheng_Plaza_Meizhou-Meizhou_Guangdong.html"),
     dict(names=("Jinxiu Jinhua Hotel","吐鲁番锦绣金华酒店","锦绣金华酒店"),regions=("吐鲁番",),local_name="吐鲁番锦绣金华酒店",address_tokens=("高昌","712"),address_full="吐鲁番市高昌区高昌路712号",
          identity_url="https://www.trip.com/hotels/turpan-hotel-detail-1872536/jinxiu-jinhua-hotel/",remote_image="https://dimg04.c-ctrip.com/images/200a0o000000ep6xz4F5B.jpg",credit="携程指定门店相册",photo_url="https://hk.trip.com/hotels/turpan-hotel-detail-1872536/jinxiu-jinhua-hotel/photo.html"),
     dict(names=("Jinhong grape hotel","锦鸿葡萄酒店(吐鲁番文化西路店)","锦鸿葡萄酒店"),regions=("吐鲁番",),local_name="锦鸿葡萄酒店(吐鲁番文化西路店)",address_tokens=("文化西路","汇金"),address_full="吐鲁番市高昌区文化西路汇金壹号H区1号楼115号",
@@ -96,7 +100,10 @@ def match(item,city=""):
     name=str(item.get("name") or "").strip()
     region=str(item.get("query_city") or city or "")
     for r in RECORDS:
-        if name in r["names"] and any(k in region for k in r["regions"]): return r
+        if not any(k in region for k in r["regions"]):continue
+        if r.get("identity")=="hakka-main":
+            if poi_identity.match(r["names"][0],item):return r
+        elif name in r["names"]:return r
     return None
 def price(item,city,when):
     r=match(item,city)
