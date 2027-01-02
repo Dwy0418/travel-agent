@@ -441,7 +441,8 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         "roadtrip_days": roadtrip_days,
         "route_regions": route_regions,
         "rental_daily_cap": rental_cap,
-        "flight_budget_cap": flight_cap,
+        "flight_budget_cap": flight_cap,
+        "flight_reference_only": raw.get("flight_reference_only") is True,
         "budget_target": target_budget,
         "roadtrip_extra_cap": extra_cap,
         "rooms": max(1, int(raw.get("rooms") or (people + 1) // 2)),
@@ -574,6 +575,14 @@ def constraint_lines(c: dict[str, Any]) -> str:
     ]
     if not c.get("origin") or _same_city_name(c.get("origin"), c.get("city")):
         lines[-1] = "- 只规划市内交通，首末日都按整天安排，不计往返大交通费用。"
+    if c.get("flight_reference_only") and not c.get("local_self_drive"):
+        from . import flight_sources
+        from . import validator as flight_validator
+        legs=flight_sources.roundtrip(c)
+        if legs:
+            arrive=flight_validator.fmt_hm(min(1439,flight_validator.parse_hm(legs[0]["arrive"])+95))
+            leave=flight_validator.fmt_hm(max(0,flight_validator.parse_hm(legs[1]["depart"])-180))
+            lines.append(f"- 普通飞机旅客参考时序：公开航线示例 {legs[0]['arrive']} 落地、{legs[1]['depart']} 返程起飞；首日城市内第一站建议不早于 {arrive}，末日城市内最后一站建议不晚于 {leave} 结束，留出行李、真实路线和机场值机缓冲。实际地图路线及最终硬校验由代码完成；不要生成自行猜测的机场、火车站或跨城行程。优先完整独立的可核实景点，不把同一场馆的内部展厅另排成一天的独立景点。")
     if c.get("origin"):
         lines.insert(0, f"- 出发地：{c['origin']}")
     else:
@@ -887,11 +896,13 @@ class TravelAgent:
             # 0 坐标是「没有坐标」的占位值，拿去查路线只会得到跨洲的离谱耗时
             return None
         pair = ((float(origin[0]), float(origin[1])), (float(dest[0]), float(dest[1])))
-        route = self._cached_route(mode, pair[0], pair[1])
+        with self._lock:
+            route = self._cached_route(mode, pair[0], pair[1])
+            if route is None:
+                if int(self.state.get("route_rank_calls") or 0) >= self.ROUTE_RANK_BUDGET:
+                    return None
+                self.state["route_rank_calls"] = int(self.state.get("route_rank_calls") or 0) + 1
         if route is None:
-            if int(self.state.get("route_rank_calls") or 0) >= self.ROUTE_RANK_BUDGET:
-                return None
-            self.state["route_rank_calls"] = int(self.state.get("route_rank_calls") or 0) + 1
             try:
                 route = self._validate_router(
                     "plan_route",
@@ -933,8 +944,20 @@ class TravelAgent:
 
         best: dict[str, Any] | None = None
         best_key: tuple[float, float] | None = None
-        for poi in sorted(usable, key=straight)[: max(1, self.ROUTE_RANK_LIMIT)]:
-            minutes = self._route_minutes(ref, (poi["lng"], poi["lat"]), mode)
+        shortlist = sorted(usable, key=straight)[: max(1, self.ROUTE_RANK_LIMIT)]
+        points = list(dict.fromkeys((float(p["lng"]), float(p["lat"])) for p in shortlist))
+        def duration(point):
+            return self._route_minutes(ref, point, mode)
+
+        remaining = self.ROUTE_RANK_BUDGET - int(self.state.get("route_rank_calls") or 0)
+        if 1 < len(points) <= remaining:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(3, len(points))) as pool:
+                times = dict(zip(points, pool.map(duration, points)))
+        else:
+            # 额度不足时按原顺序优先查近处，避免并发抢占最后几个名额。
+            times = {point: duration(point) for point in points}
+        for poi in shortlist:
+            minutes = times[(float(poi["lng"]), float(poi["lat"]))]
             key = (0.0, minutes) if minutes is not None else (1.0, straight(poi) / 1000.0)
             if best_key is None or key < best_key:
                 best, best_key = poi, key
@@ -1794,7 +1817,7 @@ class TravelAgent:
     def _cached_route(self, mode: str, origin: tuple[float, float], dest: tuple[float, float]) -> dict[str, Any] | None:
         """在工具结果缓存里找同一段路（坐标容差 1e-4 ≈ 11 米），命中就不重复请求。"""
         cache = self.state.get("tool_results_cache") or {}
-        for key, value in cache.items():
+        for key, value in cache.copy().items():
             if not str(key).startswith("plan_route:"):
                 continue
             try:
@@ -2583,9 +2606,12 @@ class TravelAgent:
         from . import food_safety,self_meals
         if (scope_block:=self_meals.scope_issue(c)):raise AgentError(scope_block)
         if (food_block:=food_safety.blocker(c)):raise AgentError(food_block)
+        from . import flight_sources
+        if (flight_issue:=flight_sources.reference_issue(c)):raise AgentError(flight_issue)
         c["_publication"]=self.publication
         if self.publication:
             c["_local_transport_evidence"]=True
+            c["_passenger_gateway_v1"]=True
             if not c.get("local_self_drive") and not config.is_overseas(c.get("city") or ""):c["_overnight_access_v1"]=True
             if c.get("max_walk_km"):c["_walk_evidence_v2"]=True
         self.state = {
@@ -2724,6 +2750,9 @@ class TravelAgent:
             self._check_cancelled()
             parsed = None
             try:
+                if self.state.get("publication_json"):
+                    action = "编排行程" if round_no == 1 else "根据核验结果调整行程"
+                    self._trace(f"{self._rp()}正在{action}，等待模型返回…", "prepare")
                 message = self._call_llm(messages)
             except llm.LLMUnavailable:
                 parsed = map_draft("模型超时或服务暂不可用")
@@ -3152,18 +3181,26 @@ class TravelAgent:
                 from . import airport_gateway
                 if airport_gateway.required(itinerary,c):
                     try:
-                        def gateway_measure(a,b):
-                            self._check_cancelled()
+                        def gateway_measure(a,b):                            self._check_cancelled()
                             def query(origin,destination):
                                 return self._validate_router("plan_route",{"origin_lng":origin[0],"origin_lat":origin[1],"dest_lng":destination[0],"dest_lat":destination[1],"mode":"driving"})
-                            return airport_gateway.measure_domestic(a,b,query)
-                        itinerary=airport_gateway.install(itinerary,c,gateway_measure)
+                            return airport_gateway.measure_domestic(a,b,query)                        itinerary=airport_gateway.install(itinerary,c,gateway_measure)
                         reused=sum(bool((i.get("gateway_route") or {}).get("cached_reference")) for d in itinerary.get("days") or [] for i in d.get("items") or [])
                         self._trace("已用实际国内地图核对机场航站区与双向接驳"+(f"（{reused}段同日精确路线参考）" if reused else "")+"；取还车和值机时序为计划缓冲，非订单承诺","validation")
                     except airport_gateway.GatewayConflict as exc:
                         issues.append("机场取还车："+str(exc))
                         if status=="ok":status="needs_adjustment"
                         self._trace("机场取还车："+str(exc),"issue")
+                from . import passenger_gateway
+                if passenger_gateway.required(itinerary,c):
+                    try:
+                        def passenger_measure(a,b):                            self._check_cancelled()
+                            def query(origin,destination):                                return self._validate_router("plan_route",{"origin_lng":origin[0],"origin_lat":origin[1],"dest_lng":destination[0],"dest_lat":destination[1],"mode":"driving"})                            return airport_gateway.measure_domestic(a,b,query,require_fare=True)                        itinerary=passenger_gateway.install(itinerary,c,passenger_measure)
+                        self._trace("已核对普通飞机旅客现役航站区、双向实测接驳及值机缓冲；不代叫车或冒称确认航班","validation")
+                    except airport_gateway.GatewayConflict as exc:
+                        issues.append("普通旅客机场接驳："+str(exc))
+                        if status=="ok":status="needs_adjustment"
+                        self._trace("普通旅客机场接驳："+str(exc),"issue")
             final_leg_cost,final_leg_notes=self._leg_transport(itinerary)
             if active_schedule.limit_minutes(c):
                 final_repair=active_schedule.repair(itinerary,c)
@@ -3176,7 +3213,7 @@ class TravelAgent:
                 self.state["leg_transport"]=(final_leg_cost,final_leg_notes)
                 _ensure_transport_items(itinerary,self.state.get("leg_by_day") or {})
             issues = [msg for msg in issues if msg not in previous_route_issues]
-            issues.extend(self.state.get("route_issues") or [])
+            # Long-haul placement may remove a last-day sight after the first            # validation pass. Discard a duplicate warning only when the final            # itinerary no longer contains that duplicate.            attraction_counts = {}            for day in itinerary.get("days") or []:                for item in day.get("items") or []:                    if item.get("type") == "attraction":                        name = str(item.get("name") or "").strip()                        attraction_counts[name] = attraction_counts.get(name, 0) + 1            issues = [msg for msg in issues if not (                (match := re.match(r"^「(.+?)」在行程中出现 \d+ 次", str(msg)))                and attraction_counts.get(match.group(1), 0) <= 1            )]            issues.extend(self.state.get("route_issues") or [])
             if not issues:
                 status = "ok"
             travel_issues = long_haul.feasibility_issues(itinerary, info)

@@ -511,12 +511,17 @@ def _dedupe_required_occurrences(itinerary, constraints):
 
 
 def autofix_duplicates(itinerary: dict[str, Any], constraints=None) -> int:
-    """同一景点被排进多天时删掉后面重复的那条（仅当该天删完还剩至少 1 个景点）。"""
+    """Remove optional duplicate sights, including travel days allowed to have no sights."""
+    constraints = constraints or {}
+    days = itinerary.get("days") or []
     seen: set[str] = set()
-    removed = _dedupe_required_occurrences(itinerary,constraints or {})
-    for day in itinerary.get("days") or []:
+    removed = _dedupe_required_occurrences(itinerary,constraints)
+    for index, day in enumerate(days):
         items = day.get("items") or []
         attrs = [it for it in items if it.get("type") == "attraction"]
+        travel_boundary = bool(constraints.get("_publication") and constraints.get("origin")
+                               and constraints.get("origin") != constraints.get("city")
+                               and index in (0, len(days) - 1))
         for item in list(attrs):
             name = str(item.get("name") or "").strip()
             if not name:
@@ -524,7 +529,7 @@ def autofix_duplicates(itinerary: dict[str, Any], constraints=None) -> int:
             if name not in seen:
                 seen.add(name)
                 continue
-            if len(attrs) > 1 and not required_place(item, constraints or {}):
+            if (len(attrs) > 1 or travel_boundary) and not required_place(item, constraints):
                 items.remove(item)
                 attrs.remove(item)
                 removed += 1

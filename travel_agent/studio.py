@@ -426,6 +426,8 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     for key, value in profile.DEFAULTS.items():
         s.setdefault("f_" + key, value)
     s.setdefault("f_dietary", "")
+    s.setdefault("f_flight_reference_only",False)
+    s.setdefault("f_flight_budget_cap",0.0)
     s.setdefault("f_self_arranged_meals",False)
     s.setdefault("f_self_meal_budget_pp_day",80.0)
     s.setdefault("f_must_do", "")
@@ -500,6 +502,12 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
                     st.selectbox(
                         "往返大交通", [long_haul.MODE_LABELS[x] for x in modes], key="f_transport_mode"
                     )
+        if not local and s.get("f_transport_mode")==long_haul.MODE_LABELS["flight"]:
+            st.checkbox("接受公开航班时刻参考（未确认目标日期或出票）",key="f_flight_reference_only",
+                        help="仅支持已有公开航线证据的深圳往返乌鲁木齐；不代订或保证目标日期航班。")
+            if s.get("f_flight_reference_only"):
+                st.number_input("全团往返机票参考预算上限（元）",min_value=0.0,max_value=1_000_000.0,step=100.0,key="f_flight_budget_cap")
+                st.caption("这是你确认的机票税费预算上限；实际航班、票价和库存尚未锁定。机场地面接驳单独预留。")
         voice_panel()
         access_context={"city":s.get("f_city"),"origin":s.get("f_origin"),"local_only":local,
                         "days":int(length),"start_date":d.isoformat(),"transport_mode":s.get("f_transport_mode"),

@@ -231,6 +231,18 @@ class Interface(TestCase):
             self.assertEqual(payload["budget"], 4600)
             self.assertEqual(payload["origin"], payload["city"])
 
+    def test_explicit_flight_reference_only_reaches_agent(self):
+        a=self.a
+        a.text_area(key="f_idea").set_value("从深圳坐飞机往返乌鲁木齐，2个人玩4天，预算8000元").run()
+        a.checkbox(key="f_flight_reference_only").set_value(True).run()
+        a.number_input(key="f_flight_budget_cap").set_value(4000.0).run()
+        with patch.object(config,"require_keys",return_value=[]),patch.object(agent.TravelAgent,"run_two_stage",side_effect=agent.AgentError("离线界面测试不调用正式修复")) as run:
+            self.click("trip_go")
+            self.assertTrue(run.called)
+            payload=run.call_args.args[1]
+            self.assertTrue(payload["flight_reference_only"])
+            self.assertEqual(payload["flight_budget_cap"],4000)
+
     def test_explicit_self_arranged_meals_reach_agent(self):
         a = self.a
         a.text_area(key="f_idea").set_value("乌鲁木齐当地一日游，两个人预算1500元").run()

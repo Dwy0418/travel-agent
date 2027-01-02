@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety, self_meals, safety_card
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety, self_meals, safety_card, flight_sources
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -212,6 +212,10 @@ def payload(p):
     if d['rooms']>d['people']:raise ValueError
     if d.get('strict_accessibility') or '无障碍' in d.get('hard',[]):
         raise FormIssue(accessibility_evidence.blocker(d))
+    if 'flight_reference_only' in p and type(p['flight_reference_only']) is not bool:raise FormIssue('请明确是否接受航班参考。')
+    d['flight_reference_only']=p.get('flight_reference_only') is True
+    d['flight_budget_cap']=p.get('flight_budget_cap') if d['flight_reference_only'] else 0
+    if (flight_issue:=flight_sources.reference_issue(d)):raise FormIssue(flight_issue)
     if 'self_arranged_meals' in p and type(p['self_arranged_meals']) is not bool:raise FormIssue('请明确是否自行安排餐食。')
     d['self_arranged_meals']=p.get('self_arranged_meals') is True
     d['self_meal_budget_pp_day']=p.get('self_meal_budget_pp_day')

@@ -14,6 +14,17 @@ from unittest.mock import patch
 from travel_agent import agent, tools, validator
 
 
+class TravelDayDuplicateAutofix(unittest.TestCase):
+    def test_last_flight_day_may_drop_its_only_duplicate_sight(self):
+        plan = {"days": [
+            {"day": 1, "items": [{"type": "attraction", "name": "国际大巴扎"}]},
+            {"day": 2, "items": [{"type": "attraction", "name": "国际大巴扎"}]},
+        ]}
+        c = {"_publication": True, "origin": "深圳市", "city": "乌鲁木齐市"}
+        self.assertEqual(validator.autofix_duplicates(plan, c), 1)
+        self.assertEqual(plan["days"][1]["items"], [])
+
+
 def _item(name, kind="attraction", start="09:00", end="10:30", **extra):
     item = {
         "name": name,

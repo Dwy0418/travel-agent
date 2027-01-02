@@ -140,7 +140,7 @@ def links_for(result,day_index,index):
         terminal_source=airport.get(key) or {}
         point=exact_point(terminal_source,context,amap_endpoint=terminal_source.get('provider')=='amap' and airport.get('reference_terminal') is True)
         terminal=bool(point)
-        if terminal:note='已核航站区定位参考；具体租车门店及交接地点以实际订单为准。'
+        if terminal:note='已核航站区定位参考；实际航站楼及乘车点以本人行程确认。' if airport.get('passenger_reference') else '已核航站区定位参考；具体租车门店及交接地点以实际订单为准。'
     elif formal and action in ('drive_to_stay','drive_to_airport'):
         r=item.get('gateway_route') or {}
         if _route_is_verified(r) and r.get('provider')=='amap':
@@ -152,7 +152,7 @@ def links_for(result,day_index,index):
                     candidates=[x for d in days for x in d.get('items') or [] if x.get('name')==point['name'] and _number(x.get('lng'))==point['lng'] and _number(x.get('lat'))==point['lat'] and x.get('address')]
                     if candidates:point['address']=str(candidates[0]['address'])
                     elif terminal and airport.get('departure',{}).get('name')==point['name']:point['address']=str(airport['departure'].get('address') or '')
-        note='航站区与住宿的地图参考接驳，非具体租车交接柜台；订单确认后选择实际交接点。'
+        note='航站区与原计划地点的实测参考接驳，不代表已叫车；实际乘车点、路线及费用以本人选择。' if airport.get('passenger_reference') else '航站区与住宿的地图参考接驳，非具体租车交接柜台；订单确认后选择实际交接点。'
     elif item.get('type') in VENUES and not item.get('long_haul') and not journal.accounting(item):
         point=exact_point(item,context,formal=formal)
         r=item.get('route') or {}

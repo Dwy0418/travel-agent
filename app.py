@@ -5260,6 +5260,8 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
     st.session_state["f_rooms"] = int(payload.get("rooms") or (st.session_state["f_people"] + 1) // 2)
     st.session_state["f_rooms_custom"] = payload.get("rooms") is not None
     st.session_state["f_hotel_requirements"] = str(payload.get("hotel_requirements") or "")
+    st.session_state["f_flight_reference_only"]=payload.get("flight_reference_only") is True or bool(payload.get("local_self_drive") and payload.get("flight_budget_cap"))
+    st.session_state["f_flight_budget_cap"]=float(payload.get("flight_budget_cap") or 0)
     st.session_state["f_self_arranged_meals"]=payload.get("self_arranged_meals") is True
     st.session_state["f_self_meal_budget_pp_day"]=float(payload.get("self_meal_budget_pp_day") or 80)
     for key, value in profile.normalize_needs(payload).items():
@@ -8961,6 +8963,8 @@ def _state_snapshot() -> dict[str, Any]:
         "transport_priority": st.session_state.get("f_transport_priority", profile.DEFAULTS["transport_priority"]),
         "pace": st.session_state.get("f_pace", profile.DEFAULTS["pace"]),
         "dietary": st.session_state.get("f_dietary", ""),
+        "flight_reference_only": st.session_state.get("f_flight_reference_only") is True,
+        "flight_budget_cap": st.session_state.get("f_flight_budget_cap",0),
         "self_arranged_meals": st.session_state.get("f_self_arranged_meals") is True,
         "self_meal_budget_pp_day": st.session_state.get("f_self_meal_budget_pp_day",80),
         "must_do": st.session_state.get("f_must_do", ""),
@@ -9013,6 +9017,8 @@ def _payload_from_state() -> dict[str, Any]:
         "transport_priority": snap["transport_priority"],
         "pace": snap["pace"],
         "dietary": snap["dietary"],
+        "flight_reference_only": snap["flight_reference_only"] if snap["origin"] not in (studio.LOCAL,snap["city"]) and _transport_mode_code(snap.get("transport_mode"))=="flight" else False,
+        "flight_budget_cap": snap["flight_budget_cap"] if snap["origin"] not in (studio.LOCAL,snap["city"]) and _transport_mode_code(snap.get("transport_mode"))=="flight" and snap["flight_reference_only"] else 0,
         "self_arranged_meals": snap["self_arranged_meals"],
         "self_meal_budget_pp_day": snap["self_meal_budget_pp_day"],
         "must_do": snap["must_do"],
@@ -9143,7 +9149,7 @@ AGENT_PAYLOAD_KEYS = (
     "transport_priority",
     "pace",
     "dietary",
-    "self_arranged_meals","self_meal_budget_pp_day",
+    "self_arranged_meals","self_meal_budget_pp_day","flight_reference_only",
     "must_do",
     "transport_mode",
     "start_date",
@@ -9204,7 +9210,7 @@ _PLAN_LIVE_KINDS = {"tool_call", "tool_result", "prepare", "cache", "constraint"
 _PLAN_LIVE_FALLBACK = {
     "decision": "正在挑下一个要查的地点…",
     "validation": "正在复核每天的时间与路程安排…",
-    "issue": "发现一处时间冲突，正在重新排一次…",
+    "issue": "正在核对行程中需要调整的细节…",
     "parse_error": "行程草稿格式不对，正在让模型重写…",
     "truncated": "输出被截断，正在让模型精简重发…",
     "budget": "正在核算门票、交通与住宿花费…",
@@ -9218,6 +9224,8 @@ def _plan_live_line(entry: dict[str, Any]) -> str:
     kind = str(entry.get("kind") or "")
     if kind in _PLAN_LIVE_KINDS:
         return str(entry.get("line") or "").strip()
+    if kind == "issue" and entry.get("detail"):
+        return zh_labels.short_issue(entry["detail"])
     return _PLAN_LIVE_FALLBACK.get(kind, "")
 
 
@@ -9631,7 +9639,9 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         from travel_agent import accessibility_evidence
         st.session_state["_form_hint"] = accessibility_evidence.blocker(payload)
         return False
-    from travel_agent import food_safety
+    from travel_agent import food_safety,flight_sources
+    if (flight_issue:=flight_sources.reference_issue(payload)):
+        st.session_state["_form_hint"]=flight_issue;return False
     if (food_block:=food_safety.blocker(payload)):
         st.session_state["_form_hint"]=food_block;return False
     if not payload.get("edit_day"):

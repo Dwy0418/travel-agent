@@ -84,21 +84,28 @@ def remember_measured_route(a,b,result):
     rows=store._read("airport_gateway_routes.json").get("routes") or {}
     if not isinstance(rows,dict):rows={}
     rows={k:v for k,v in rows.items() if isinstance(v,dict) and v.get("gateway_reference_date")==today}
-    record={k:result.get(k) for k in ("success","map_provider","distance_m","duration_sec","mode")}
+    record={k:result.get(k) for k in ("success","map_provider","distance_m","duration_sec","mode","cost_yuan","estimated","cost_estimated")}
     record.update(gateway_reference_date=today,map_attempts=[{"provider":result["map_provider"],"ok":True}])
     key=_route_key(a,b);rows.pop(key,None);rows[key]=record
     return store._write("airport_gateway_routes.json",{"routes":dict(list(rows.items())[-32:])})[0]
 
 
-def measure_domestic(a,b,query):
+def measure_domestic(a,b,query,*,require_fare=False):
     """Use verified same-day exact map reference or at most one direct domestic retry."""
     from . import store,config,tools
+    def usable(row):
+        if not _domestic_measured(row):return False
+        if not require_fare:return True
+        try:
+            fare=float(row.get("cost_yuan"))
+            return isfinite(fare) and fare>0
+        except (TypeError,ValueError):return False
     routes=store._read("airport_gateway_routes.json").get("routes") or {}
     cached=routes.get(_route_key(a,b)) if isinstance(routes,dict) else None
-    if isinstance(cached,dict) and cached.get("gateway_reference_date")==date.today().isoformat() and _domestic_measured(cached) and any(x.get("ok") and x.get("provider")==cached.get("map_provider") for x in cached.get("map_attempts") or [] if isinstance(x,dict)):
+    if isinstance(cached,dict) and cached.get("gateway_reference_date")==date.today().isoformat() and usable(cached) and any(x.get("ok") and x.get("provider")==cached.get("map_provider") for x in cached.get("map_attempts") or [] if isinstance(x,dict)):
         return dict(cached,cached_reference=True)
     result=query(a,b)
-    if _domestic_measured(result):
+    if usable(result):
         remember_measured_route(a,b,result)
         return result
     # Normal map fallback may produce a real global route, but the gateway
@@ -109,7 +116,7 @@ def measure_domestic(a,b,query):
         retry=tools._route_by_provider(provider,*a,*b,"driving",False)
         if retry.get("success") and not tools._route_anomaly("driving",retry.get("distance_m"),retry.get("duration_sec"),False,True):
             retry=dict(retry,map_provider=provider,map_attempts=[{"provider":provider,"ok":True}])
-            if _domestic_measured(retry):
+            if usable(retry):
                 remember_measured_route(a,b,retry)
                 return retry
     except Exception:
