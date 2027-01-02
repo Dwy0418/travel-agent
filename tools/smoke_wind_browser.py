@@ -153,8 +153,34 @@ def run():
       p.locator('[data-a=backConfirm]').click();p.locator('#confirm button.cta.wide').click()
       p.get_by_text('暂不发布正式餐厅行程',exact=False).first.wait_for()
       no_job.assert_not_called()
-     assert not errors,errors;dietary.close();b.close()
+     assert not errors,errors;dietary.close()
+     # Real accessibility selection and local export, no personal preference
+     # write, actual model, external network or false release of a route.
+     for viewport in ({"width":1440,"height":1000},{"width":390,"height":844}):
+      access=context(viewport);p=access.new_page();p.on("pageerror",lambda e:errors.append(str(e)));p.goto(url+"/");p.wait_for_function("live===true")
+      with patch.object(w.base,"_PlanJob") as no_job:
+       p.evaluate("Object.assign(form,{idea:'北京一日，故宫，须全程无障碍',city:'北京',origin:'北京',local_only:true,transport_mode:'auto',strict_accessibility:true,start_date:tomorrow(),days:1,people:2,rooms:1,budget:1000,multi:false});confirmPlan()")
+       p.locator("[data-a=accessGuide]").click();p.get_by_text("无障碍出行 · 官方核对",exact=True).wait_for()
+       assert p.locator("#accessFocus input:checked").count()==0
+       p.locator("#accessFocus [value=toilet]").check();p.locator("#accessFocus [value=communication]").check()
+       assert p.locator("[data-a=accessDownload]").is_disabled()
+       p.locator("[data-a=accessFocus]").click()
+       p.get_by_text("我的本次核对重点 · 待本人确认",exact=True).wait_for()
+       assert p.locator("#accessFocus input:checked").count()==2
+       assert p.evaluate("!Object.hasOwn(form,'accessibility_needs') && !JSON.stringify(localStorage).includes('communication')")
+       assert p.locator("#sheet").evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+       with p.expect_download(timeout=15000) as download:p.locator("[data-a=accessDownload]").click()
+       text=download.value.path().read_text(encoding="utf8")
+       assert "无障碍卫生间" in text and "听觉 / 视觉信息辅助" in text and "非该项证明" in text and "不是可执行行程" in text
+       p.locator("[data-a=backConfirm]").click();p.locator("[data-a=accessGuide]").click()
+       p.get_by_text("无障碍出行 · 官方核对",exact=True).wait_for()
+       assert p.locator("#accessFocus input:checked").count()==0
+       p.locator("[data-a=backConfirm]").click();p.locator("#confirm button.cta.wide").click()
+       p.get_by_text("无障碍证据核对表",exact=False).first.wait_for()
+       no_job.assert_not_called()
+      access.close()
+     assert not errors,errors;b.close()
      forbidden.assert_not_called();assert not outbound,outbound
-     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, explicit allergy preflight, zero external requests; synthetic editions',old,edited)
+     print('Offline browser smoke PASS: desktop/mobile, strict advance/undo, original and revision saved independently, valid PDF download, duplicate-photo refusal UTF-8 409, requested four-variant progress, real same-task reload/multitab/cancel/expiry, explicit allergy and accessibility focus/export preflight, zero external requests; synthetic editions',old,edited)
    finally:server.shutdown();server.server_close();thread.join(timeout=5)
 if __name__=='__main__':run()

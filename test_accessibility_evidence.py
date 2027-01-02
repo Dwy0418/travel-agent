@@ -52,6 +52,40 @@ class AccessibilityEvidence(TestCase):
         self.assertIn("未知馆",e.markdown(r))
         self.assertFalse(r["release_allowed"])
 
+    def test_explicit_focus_whitelist_does_not_infer_or_certify(self):
+        c=dict(city="乌鲁木齐市",origin="深圳市",transport_mode="flight",days=1,
+               must_do="新疆维吾尔自治区博物馆",request="轮椅旅行")
+        baseline=e.checklist(c)
+        self.assertEqual(baseline["focus"],[])
+        selected=e.checklist({**c,"accessibility_needs":["toilet","lift","room","toilet","私人诊断",{"bad":"object"}]})
+        self.assertEqual([x["key"] for x in selected["focus"]],["toilet","lift","room"])
+        self.assertFalse(selected["release_allowed"])
+        self.assertEqual(selected["rows"],baseline["rows"])
+        self.assertEqual(selected["focus"][-1]["actions"],[])
+        self.assertIn("未安排该环节",selected["focus"][-1]["note"])
+        text=e.markdown(selected)
+        self.assertIn("- [ ] 景点内部",text)
+        self.assertIn("非该项证明",text)
+        self.assertIn("尚无对应资料",text)
+        self.assertNotIn("私人诊断",text)
+        self.assertNotIn("轮椅 / 助行器适配",text)
+        self.assertFalse(e.checklist({**c,"accessibility_needs":"toilet"})["focus"])
+
+    def test_wind_actual_local_handler_has_private_download_only(self):
+        from test_first_use_wind import companion
+        from travel_agent import store
+        w=companion()
+        c=dict(city="北京",origin="北京",local_only=True,days=1,must_do="故宫",strict_accessibility=True,accessibility_needs=["step_free","communication"])
+        with patch.object(w.base,"_PlanJob") as job:
+            before=store.prefs()
+            result=w.handle("accessibility",c)
+            self.assertFalse(result["report"]["release_allowed"])
+            self.assertEqual([x["key"] for x in result["report"]["focus"]],["step_free","communication"])
+            self.assertIn("连续无台阶 / 坡道",result["markdown"])
+            self.assertIn("分享前请核对",result["markdown"])
+            self.assertEqual(store.prefs(),before)
+            job.assert_not_called()
+
     def test_real_agent_preflight_includes_source_but_still_stops(self):
         a=agent.TravelAgent()
         with patch.object(a,"_prefetch") as pf, self.assertRaisesRegex(agent.AgentError,"12306"):
@@ -82,3 +116,26 @@ class EvidenceInterface(TestCase):
             self.click("trip_go")
             run.assert_not_called()
         self.assertIn("无障碍证据核对表",a.session_state["_form_hint"])
+
+
+    def test_streamlit_focus_selected_then_cleared_without_agent(self):
+        a=self.a
+        a.text_area(key="f_idea").set_value("北京本地一天，2个人，必须全程无障碍").run()
+        a.checkbox(key="f_strict_accessibility").check().run()
+        self.assertFalse(a.exception)
+        picker=a.multiselect(key="accessibility_focus_choices")
+        picker.set_value(["toilet","communication"]).run()
+        self.assertFalse(a.exception)
+        body=" ".join(str(x.value) for x in list(a.markdown)+list(a.caption))
+        self.assertIn("我的本次核对重点",body)
+        self.assertIn("无障碍卫生间",body)
+        self.assertIn("听觉 / 视觉信息辅助",body)
+        self.assertIn("非该项证明",body)
+        picker=a.multiselect(key="accessibility_focus_choices")
+        picker.set_value([]).run()
+        body=" ".join(str(x.value) for x in list(a.markdown)+list(a.caption))
+        self.assertNotIn("我的本次核对重点",body)
+        self.assertFalse(a.exception)
+        with patch.object(config,"require_keys",return_value=[]),patch.object(agent.TravelAgent,"run_two_stage") as run:
+            self.click("trip_go")
+            run.assert_not_called()

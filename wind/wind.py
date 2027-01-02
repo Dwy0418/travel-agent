@@ -283,7 +283,9 @@ def handle(op,p):
     if op=='accessibility':
         context=take(p,'city origin days people start_date transport_mode must_do hotel_requirements local_only')
         context['request']=str(p.get('idea') or '')[:500]
-        return {'report':accessibility_evidence.checklist(context)}
+        context['accessibility_needs']=p.get('accessibility_needs')
+        report=accessibility_evidence.checklist(context)
+        return {'report':report,'markdown':accessibility_evidence.markdown(report)}
     if op in ('library_list','library_open','library_remove'):
         try:
             if op=='library_list':return wind_execution.saved_library()

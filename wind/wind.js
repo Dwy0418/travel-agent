@@ -899,6 +899,26 @@ async function generate(recover=false){
  }}
  finally{if(id===turn)loading=false}
 }
+// These selected functional requirements live only in this open guide.
+// They never enter form, preferences, localStorage, Agent payload or history.
+let accessGuideDoc=null,accessGuideSelected=[],accessGuideRequest=0;
+function clearAccessGuide(){accessGuideRequest++;accessGuideDoc=null;accessGuideSelected=[]}
+function focusedAccessKeys(){return [...document.querySelectorAll('#accessFocus input[name=focus]:checked')].map(x=>x.value)}
+async function showAccessGuide(selected=[]){
+ const request=++accessGuideRequest;
+ const input=Object.fromEntries(['city','origin','days','people','start_date','transport_mode','must_do','hotel_requirements','local_only','idea'].filter(k=>Object.hasOwn(form,k)).map(k=>[k,form[k]]));
+ const data=await api('accessibility',{...input,accessibility_needs:selected});
+ if(request!==accessGuideRequest||!sheet.open)return;
+ const r=data.report;accessGuideDoc=typeof data.markdown==='string'?data.markdown:null;accessGuideSelected=(r.focus||[]).map(x=>x.key);
+ const options=(r.focus_options||[]).map(x=>'<label class="check"><input type="checkbox" name="focus" value="'+safe(x.key)+'" '+(accessGuideSelected.includes(x.key)?'checked':'')+'>'+safe(x.label)+'</label>').join('');
+ const focus=(r.focus||[]).map(group=>'<section class="access-note"><h3>'+safe(group.label)+'</h3>'+(group.note?'<p>'+safe(group.note)+'</p>':'')+group.actions.map(a=>'<p>□ <b>'+safe(a.chain)+'</b>：'+safe(a.ask)+'</p><small>'+safe(a.reference_names.length?'相关资料线索（非该项证明）： '+a.reference_names.join('、'):'尚无对应资料；向实际服务方核对。')+'</small>').join('')+'</section>').join('');
+ const rows=(r.rows||[]).map(row=>'<section class="access-note"><h3>'+safe(row.chain)+' · '+safe(row.name)+'</h3><small>'+safe(row.status)+'</small>'+row.known.map(t=>'<p>'+safe(t)+'</p>').join('')+row.ask.map(t=>'<p><b>向现场确认：</b>'+safe(t)+'</p>').join('')+(row.contact?'<p>官方联系：'+safe(row.contact)+'</p>':'')+row.sources.map(q=>external(q.url,q.title)).join(' · ')+'</section>').join('');
+ modal('无障碍出行 · 官方核对',`<p class="hint">${safe(r.scope||'官方资料核对')} · 不是整段路线可达承诺。资料查阅 ${safe(r.checked_at||'')}，实际出行需逐项确认；无需在随风提交病历或证件。</p><section class="access-note"><h3>本次我想重点核对（可选）</h3><p>只按本人主动选择生成核对重点，不保存为常用偏好、不发送给模型。</p><fieldset id="accessFocus" aria-label="本次核对重点" style="border:0;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));column-gap:12px">${options}</fieldset>${b('accessFocus','应用本次核对重点','plain wide')}<small id="accessFocusStatus" role="status" aria-live="polite"></small></section>${focus?'<h3 id="accessFocusResults" tabindex="-1">我的本次核对重点 · 待本人确认</h3>'+focus:''}<p class="small">下载内容含本次所选重点，分享前请核对是否愿意公开；文件不是正式行程。</p>${b('accessDownload','下载本机核对表（非正式行程）','plain wide')}${rows}${b('backConfirm','返回确认本次条件','cta wide')}`);
+ const download=sheet.querySelector('[data-a=accessDownload]'),status=$('#accessFocusStatus');
+ if(download)download.disabled=!accessGuideDoc;
+ $('#accessFocus')?.addEventListener('change',()=>{if(download)download.disabled=true;if(status)status.textContent='选择已修改，请应用后再下载。'});
+ if(accessGuideSelected.length){const heading=$('#accessFocusResults'),head=sheet.querySelector('.between');if(heading){const top=heading.getBoundingClientRect().top-sheet.getBoundingClientRect().top+sheet.scrollTop-(head?.getBoundingClientRect().height||0)-12;sheet.scrollTop=Math.max(0,top);heading.focus({preventScroll:true})}}
+}
 async function act(token){
  const [cmd,val]=token.split(':'),n=Number(val);
  switch(cmd){
@@ -911,8 +931,10 @@ async function act(token){
   const r=(await api('food_safety',form)).report;
   modal('饮食安全 · 逐店核对',`<p class="hint">${safe(r.scope)} · 资料查阅 ${safe(r.checked_at)}</p><p>${safe(r.reason)}</p>${r.rows.map(x=>'<section class="access-note"><h3>'+safe(x.title)+'</h3><p>'+safe(x.ask)+'</p></section>').join('')}<details><summary>官方资料</summary>${r.sources.map(x=>'<p>'+external(x.url,safe(x.title))+' · '+safe(x.detail)+'</p>').join('')}</details>${b('backConfirm','返回确认本次条件','cta wide')}`);break
  }
- case 'accessGuide':{if($('#confirm'))readFields();const r=(await api('accessibility',form)).report;modal('无障碍出行 · 官方核对',`<p class="hint">${safe(r.scope||'官方资料核对')} · 不是整段路线可达承诺。资料查阅 ${safe(r.checked_at||'')}，实际出行需逐项确认；无需在随风提交病历或证件。</p>${(r.rows||[]).map(row=>'<section class="access-note"><h3>'+safe(row.chain)+' · '+safe(row.name)+'</h3><small>'+safe(row.status)+'</small>'+row.known.map(t=>'<p>'+safe(t)+'</p>').join('')+row.ask.map(t=>'<p><b>向现场确认：</b>'+safe(t)+'</p>').join('')+row.sources.map(q=>external(q.url,q.title)).join(' · ')+'</section>').join('')}${b('backConfirm','返回确认本次条件','cta wide')}`);break}
- case 'backConfirm':confirmPlan();break;
+ case 'accessGuide':{if($('#confirm'))readFields();clearAccessGuide();await showAccessGuide([]);break}
+ case 'accessFocus':{if(!$('#accessFocus'))break;const button=sheet.querySelector('[data-a=accessFocus]');if(button)button.disabled=true;await showAccessGuide(focusedAccessKeys());break}
+ case 'accessDownload':{if(!accessGuideDoc||!$('#accessFocus')||JSON.stringify([...focusedAccessKeys()].sort())!==JSON.stringify([...accessGuideSelected].sort()))break;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([accessGuideDoc],{type:'text/markdown;charset=utf-8'}));a.download='随风-无障碍资料核对表.md';document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);break}
+ case 'backConfirm':clearAccessGuide();confirmPlan();break;
  case 'voice':voice();break;
  case 'confirm':if(await parse()===false)break;if(page==='home'){$('#conditions').innerHTML=conditions();confirmPlan()};break;
  case 'cover':case 'prev':case 'next':cover=cmd==='cover'?n:(cover+(cmd==='prev'?2:1))%3;$('.stack').innerHTML=stack();$('#count').innerHTML=pageNames();if(!live&&!form.idea)form.city=cities[cover].name;if(cmd==='cover')$('#count .selected').focus({preventScroll:true});break;
@@ -976,6 +998,7 @@ async function act(token){
  }
 }
 document.addEventListener('click',e=>{let btn=e.target.closest('[data-a]');if(btn)act(btn.dataset.a).catch(error=>modal('暂时无法完成','<p>'+safe(error.message)+'</p>'+b('close','知道了','cta')))});
+sheet.addEventListener('close',clearAccessGuide);
 sheet.addEventListener('click',e=>{if(e.target===sheet){let r=sheet.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)sheet.close()}});
 window.addEventListener('pagehide',()=>{
  if(!loading||!paused||!ownsTask(client))return;
