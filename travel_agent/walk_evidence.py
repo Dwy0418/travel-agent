@@ -33,11 +33,19 @@ def meters(route):
     return distance if distance is not None and 0<=distance<=total else None
 
 
+def item_route(item):
+    # Airport gateway trips are represented as their own transport item,
+    # rather than hidden inside the next venue route. Count once only.
+    if item.get("gateway_action") and isinstance(item.get("gateway_route"), dict):
+        return item["gateway_route"]
+    return item.get("route") or {}
+
+
 def mode_issues(day,c):
     if not c.get("_local_transport_evidence"):return []
     issues=[]
     for item in day.get("items") or []:
-        route=item.get("route") or {};mode=route.get("mode")
+        route=item_route(item);mode=route.get("mode")
         if not mode or route.get("cross_city_access") or item.get("long_haul"):continue
         if (walking_only(c) and mode!="walking") or (car_forbidden(c) and mode=="driving"):
             issues.append(f"「{item.get('name','')}」实际市内接驳方式与原明确交通限制冲突")
@@ -51,7 +59,7 @@ def reference_summary(result):
     from . import validator
     rows=[]
     for day in (result.get("itinerary") or {}).get("days") or []:
-        items=day.get("items") or [];park=sum(validator._park_walk_km(x) for x in items if x.get("type")=="attraction");measured=[meters(x.get("route") or {}) for x in items]
+        items=day.get("items") or [];park=sum(validator._park_walk_km(x) for x in items if x.get("type")=="attraction");measured=[meters(item_route(x)) for x in items]
         if any(v is None for v in measured):return ""
         transfer=sum(measured)/1000
         rows.append(f"第{day.get('day')}天{park+transfer:.3f}/{cap:g}公里")

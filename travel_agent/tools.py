@@ -546,6 +546,47 @@ def _route_by_provider(provider, origin_lng, origin_lat, dest_lng, dest_lat, mod
             # A multimodal result may include taxi or a reservation-sensitive train.
             # Such a result must not be offered as a simple public-transit switch.
             result["transit_booking_risk"]=any(isinstance(seg,dict) and (bool(seg.get("taxi")) or bool(seg.get("railway"))) for seg in first.get("segments") or [])
+            # Preserve stricter evidence separately from the general fare estimate.
+            # An airport rail transfer cannot use the generic distance-based fare
+            # fallback, nor an ambiguous set of alternative bus lines.
+            fare_parts = first.get("cost") if isinstance(first.get("cost"), dict) else {}
+            for candidate in (fare_parts.get("transit_fee"), fare_parts.get("ticket_price"), first.get("cost")):
+                amount = _to_float(candidate)
+                if amount is not None and math.isfinite(amount) and amount > 0 and not isinstance(candidate, bool):
+                    result["transit_measured_fare_yuan"] = round(amount, 2)
+                    break
+            rail_legs = []
+            rail_known = bool(first.get("segments")) and result["transit_booking_risk"] is False
+            for segment in first.get("segments") or []:
+                if not isinstance(segment, dict):
+                    rail_known = False
+                    continue
+                bus = segment.get("bus")
+                if bus is None or bus == [] or bus == {}:
+                    continue
+                if not isinstance(bus, dict):
+                    rail_known = False
+                    continue
+                choices = bus.get("buslines")
+                if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+                    rail_known = False
+                    continue
+                leg = choices[0]
+                depart_stop = leg.get("departure_stop")
+                arrive_stop = leg.get("arrival_stop")
+                if not isinstance(depart_stop, dict) or not isinstance(arrive_stop, dict):
+                    rail_known = False
+                    continue
+                info = {
+                    "line": _text(leg.get("name")), "type": _text(leg.get("type")),
+                    "from": _text(depart_stop.get("name")), "to": _text(arrive_stop.get("name")),
+                }
+                if not all(info.values()) or info["type"] not in ("地铁线路", "地铁"):
+                    rail_known = False
+                    continue
+                rail_legs.append(info)
+            if rail_known and rail_legs:
+                result["transit_rail_legs"] = rail_legs
             lines=[]
             for segment in first.get("segments") or []:
                 if not isinstance(segment,dict): continue

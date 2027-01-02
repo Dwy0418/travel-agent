@@ -871,7 +871,8 @@ def validate(
             venue_walk = sum(_park_walk_km(it) for it in attractions)
             route_walk = 0.0
             for item in items:
-                route = item.get("route") or {}
+                from . import walk_evidence
+                route = walk_evidence.item_route(item)
                 if route.get("mode") == "walking":
                     distance = _to_positive(route.get("distance_m"), 0)
                     route_walk += distance / 1000

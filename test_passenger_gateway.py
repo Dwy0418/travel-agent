@@ -42,7 +42,8 @@ class PassengerGateway(TestCase):
         with self.assertRaises(g.GatewayConflict):p.install(invalid,c,self.measure,evidence())
         invalid=deepcopy(plan);hotel=next(x for x in invalid['days'][0]['items'] if x['type']=='hotel');hotel['start']='16:10';hotel['end']='16:40'
         with self.assertRaises(g.GatewayConflict):p.install(invalid,c,self.measure,evidence())
-        with self.assertRaises(g.GatewayConflict):p.install(plan,{**c,'request':'不打车'},lambda *_:self.fail('should not query'),evidence())
+        with self.assertRaises(g.GatewayConflict):p.install(plan,{**c,'request':'不打车'},self.measure,evidence())
+        with self.assertRaises(g.GatewayConflict):p.install(plan,{**c,'request':'全程步行'},lambda *_:self.fail('should not query'),evidence())
         with self.assertRaises(g.GatewayConflict):p.install(plan,c,lambda *a:{**self.measure(*a),'cost_yuan':None},evidence())
     def test_flexible_first_venue_moves_after_measured_gateway_but_fixed_hotel_stays(self):
         plan,c=self.fixture();first=plan['days'][0]['items'];hotel=next(x for x in first if x['type']=='hotel')

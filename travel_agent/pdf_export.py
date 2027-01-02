@@ -429,7 +429,9 @@ def _item_links(item, seen):
                  "购票参考" if kind=="transport" else "门票信息" if kind=="attraction" else "费用来源")
     fields=(("booking_source","预约渠道公告"),("price_url",price_label),("schedule_url","航班时刻"),("booking_url","预约说明"),("opening_url","开放公告"),("official_location_url","机构地址来源"))
     if item.get("gateway_action"):
-        fields=(*fields,("venue_url","乘机须知" if item.get("gateway_action")=="checkin" else "航站区指南"))
+        label=("地铁运营时刻参考" if (item.get("gateway_route") or {}).get("mode")=="transit" else
+               "乘机须知" if item.get("gateway_action")=="checkin" else "航站区指南")
+        fields=(*fields,("venue_url",label))
     for key,label in fields:
         url=journal.image_url(item.get(key))
         if url and url.startswith(("https://","http://")) and url not in seen:

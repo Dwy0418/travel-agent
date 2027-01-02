@@ -3195,7 +3195,7 @@ class TravelAgent:
                 if passenger_gateway.required(itinerary,c):
                     try:
                         def passenger_measure(a,b):                            self._check_cancelled()
-                            def query(origin,destination):                                return self._validate_router("plan_route",{"origin_lng":origin[0],"origin_lat":origin[1],"dest_lng":destination[0],"dest_lat":destination[1],"mode":"driving"})                            return airport_gateway.measure_domestic(a,b,query,require_fare=True)                        itinerary=passenger_gateway.install(itinerary,c,passenger_measure)
+                            mode=passenger_gateway.transfer_mode(c)                            def query(origin,destination):                                return self._validate_router("plan_route",{"origin_lng":origin[0],"origin_lat":origin[1],"dest_lng":destination[0],"dest_lat":destination[1],"mode":mode})                            # Metro reference is not a driving-cache entry. A legacy                            # transit result lacking stations or actual fare is rejected.                            return query(a,b) if mode=="transit" else airport_gateway.measure_domestic(a,b,query,require_fare=True)                        itinerary=passenger_gateway.install(itinerary,c,passenger_measure)
                         self._trace("已核对普通飞机旅客现役航站区、双向实测接驳及值机缓冲；不代叫车或冒称确认航班","validation")
                     except airport_gateway.GatewayConflict as exc:
                         issues.append("普通旅客机场接驳："+str(exc))

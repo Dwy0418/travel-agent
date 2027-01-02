@@ -192,6 +192,25 @@ def build(result, *, today=None):
             if cn_rail:
                 tasks[-1]["links"].insert(0,{"label":"中国铁路12306官方购票查询","url":"https://kyfw.12306.cn/index/"})
 
+    # Airport-rail reference is not a flight ticket, car booking or confirmed
+    # subway service. Verify the actual date and luggage conditions separately.
+    if (it.get("airport_gateway") or {}).get("passenger_reference"):
+        from . import passenger_gateway
+        for i,d,item in flat:
+            r=item.get("gateway_route") or {}
+            if item.get("gateway_action") not in ("drive_to_stay","drive_to_airport") or r.get("mode")!="transit":
+                continue
+            when=f"{_due(d) or ('第'+str(i+1)+'天')} {_timing(item)}".strip()
+            detail=("核对出行当天机场捷运/1号线实际运行、换乘与行李限制；保留原准备及值机时间，不以旧参考代替实际班次；"+_price([item]))
+            add("transport", STAGES[2], _s(item.get("name"))+" · 核对机场轨道交通",
+                detail, when, _due(d), (when,people,r.get("origin"),r.get("destination"),r.get("rail_legs"),r.get("walking_distance_m"),r.get("group_reserve")), (),
+                "已核对当日地铁安排")
+            tasks[-1]["links"]=[
+                {"label":"轨道运营方时刻表","url":passenger_gateway.RAIL_SERVICE_URL},
+                {"label":"机场捷运运营资料","url":passenger_gateway.RAIL_LINK_URL},
+                {"label":"历史运营时间公告","url":passenger_gateway.RAIL_NOTICE_URL},
+            ]
+
     # Group only consecutive nights in the same exact property; a later return is a new stay.
     lodging = []
     for i, d in enumerate(day_dates[:-1]):
