@@ -11,7 +11,7 @@ ROOT = Path(os.getenv('TRAVEL_AGENT_ROOT', str(HERE.parent))).resolve()
 sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 import app as base
-from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety, self_meals, safety_card, flight_sources
+from travel_agent import config, profile, covers, pdf_export, journal, preparation, natural, long_haul, agent, zh_labels, accessibility_evidence, wind_execution, revisions, navigation, expenses, calendar_export, now, comparison, weather_refresh, preparation_progress, local_runtime, visit_progress, road_atlas, opening_refresh, hotel_quality, food_safety, self_meals, safety_card, flight_sources, confirmed_stay
 from rail import add_rail
 
 # Bound repeated waits in the interactive local edition.
@@ -77,7 +77,7 @@ def take(d,keys):
     return {k:d[k] for k in keys.split() if k in d and isinstance(d[k],(str,float,int,bool))}
 
 PREP_CONTEXT = "rooms local_only reference_date scope_reference transport_reference budget_reference transport_mode hotel_requirements hotel_style dietary max_walk_km min_rest_minutes max_daily_hours strict_accessibility self_arranged_meals self_meal_budget_pp_day"
-PREP_ROW = "name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul long_haul_mode transport query_city roadtrip_rental lat lng self_arranged_meal"
+PREP_ROW = "name start end type cost cost_basis price_pending price_source price_url schedule_url booking_url booking_note opening_url venue_url menu_url website address note open_time needs_booking booking_required long_haul long_haul_mode transport query_city roadtrip_rental lat lng self_arranged_meal user_confirmed_hotel"
 
 
 def prepare_current_plan(p):
@@ -112,7 +112,7 @@ def present(r, reference=None):
         rows=[]
         for index,row in enumerate(day.get('items') or []):
             if not row.get('name'): continue
-            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source gateway_action roadtrip_anchor long_haul_mode reference_budget_cap activity_buffer_before coordinate_system query_city self_arranged_meal')
+            x=take(row,'name start end type cost cost_basis price_pending price_source price_url venue_url menu_url website menu address note open_time locked reserved needs_booking transport route_minutes budget_item long_haul lat lng unit_price price_quantity price_currency schedule_url booking_url booking_note opening_url booking_required roadtrip_rental photo_credit photo_source gateway_action roadtrip_anchor long_haul_mode reference_budget_cap activity_buffer_before coordinate_system query_city self_arranged_meal user_confirmed_hotel')
             if row.get('type') in ('hotel','accommodation'):x['hotel_quality']=hotel_quality.public(row)
             x['source_index']=index
             x['navigation']=navigation.links_for(r,day_number-1,index)
@@ -120,7 +120,7 @@ def present(r, reference=None):
             x['accounting_only']=journal.accounting(row)
             amount=journal.number(row.get('cost'))
             display=journal.price(row)
-            label=('待核实' if journal.price_pending(row) else '预算上限' if '预算上限' in display else '估算' if '估算' in display else '免费' if display=='免费' else '¥0' if amount==0 else '来源价格')
+            label=('待核实' if journal.price_pending(row) else '预算上限' if '预算上限' in display else '估算' if '估算' in display else '免费' if display=='免费' else '¥0' if amount==0 else '本人确认房费' if row.get('user_confirmed_hotel') is True else '来源价格')
             x['source_price']={'amount':amount,'pending':journal.price_pending(row),'label':label,'display':display}
             x['route']=take(row.get('route') or {},'from mode minutes distance_m walking_distance_m driving_distance_m driving_minutes drive_rest_buffer_minutes scenic_shuttle estimated provider summary depart_at cross_city_access overnight_access from_previous_night self_drive')
             x['journal_photo']=str(row.get('journal_photo') or '')
@@ -222,6 +222,12 @@ def payload(p):
     d['flight_reference_only']=p.get('flight_reference_only') is True
     d['flight_budget_cap']=p.get('flight_budget_cap') if d['flight_reference_only'] else 0
     if (flight_issue:=flight_sources.reference_issue(d)):raise FormIssue(flight_issue)
+    if "confirmed_hotel" in p and type(p["confirmed_hotel"]) is not bool:raise FormIssue("请明确是否已经确认住宿。")
+    d["confirmed_hotel"]=p.get("confirmed_hotel") is True
+    if d["confirmed_hotel"]:
+        for key in ("confirmed_hotel_name","confirmed_hotel_address"):d[key]=str(p.get(key) or "").strip()
+        d["confirmed_hotel_nightly"]=p.get("confirmed_hotel_nightly")
+        if (stay_issue:=confirmed_stay.scope_issue(agent.build_constraints(dict(d,request=text)))):raise FormIssue(stay_issue)
     if 'self_arranged_meals' in p and type(p['self_arranged_meals']) is not bool:raise FormIssue('请明确是否自行安排餐食。')
     d['self_arranged_meals']=p.get('self_arranged_meals') is True
     d['self_meal_budget_pp_day']=p.get('self_meal_budget_pp_day')

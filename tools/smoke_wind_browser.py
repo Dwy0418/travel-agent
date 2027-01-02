@@ -239,6 +239,21 @@ def run():
       p.get_by_text('暂不发布正式餐厅行程',exact=False).first.wait_for()
       no_job.assert_not_called()
      assert not errors,errors;dietary.close()
+     # Explicit already-booked hotel form: default hides private fields; empty
+     # address blocks before any model task (synthetic field values only).
+     stay_ctx=context({'width':390,'height':844});p=stay_ctx.new_page();p.on('pageerror',lambda e:errors.append(str(e)));p.goto(url+'/');p.wait_for_function('live===true')
+     with patch.object(w.base,'_PlanJob') as no_job:
+      p.evaluate("Object.assign(form,{idea:'梅州两天',city:'梅州',origin:'梅州',local_only:true,transport_mode:'auto',start_date:tomorrow(),days:2,people:2,rooms:1,budget:3000,multi:false});confirmPlan()")
+      assert p.locator('#confirmedHotelFields').is_hidden()
+      p.locator('[name=confirmed_hotel]').check()
+      assert p.locator('#confirmedHotelFields').is_visible()
+      p.locator('[name=confirmed_hotel_name]').fill('测试酒店（东山店）')
+      p.locator('[name=confirmed_hotel_address]').fill('梅州')
+      p.locator('[name=confirmed_hotel_nightly]').fill('480.5')
+      p.locator('#confirm button.cta.wide').click()
+      p.get_by_text('准确门店名称与详细地址',exact=False).first.wait_for()
+      no_job.assert_not_called()
+     assert not errors,errors;stay_ctx.close()
      # Real accessibility selection and local export, no personal preference
      # write, actual model, external network or false release of a route.
      for viewport in ({"width":1440,"height":1000},{"width":390,"height":844}):

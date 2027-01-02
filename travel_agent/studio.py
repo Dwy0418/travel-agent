@@ -428,6 +428,10 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
     s.setdefault("f_dietary", "")
     s.setdefault("f_flight_reference_only",False)
     s.setdefault("f_flight_budget_cap",0.0)
+    s.setdefault("f_confirmed_hotel",False)
+    s.setdefault("f_confirmed_hotel_name","")
+    s.setdefault("f_confirmed_hotel_address","")
+    s.setdefault("f_confirmed_hotel_nightly",0.0)
     s.setdefault("f_self_arranged_meals",False)
     s.setdefault("f_self_meal_budget_pp_day",80.0)
     s.setdefault("f_must_do", "")
@@ -573,7 +577,13 @@ def planner(*, cities, parse, city_to_region, modes, defaults, missing):
             st.button("保存以上限制为我的常用值",key="save_common_needs",on_click=save_common_needs,width="stretch",
                       help="只在明确点击后保存四项操作性限制到本机；不保存个人身份或病史，不变更原消费偏好。")
             st.text_input("忌口或饮食要求", key="f_dietary", placeholder="例如：素食、不吃辣、花生过敏", max_chars=80)
-            from . import food_safety,self_meals
+            from . import food_safety,self_meals,confirmed_stay
+            st.checkbox("我已确认同城全程住宿及房费",key="f_confirmed_hotel")
+            if s.get("f_confirmed_hotel"):
+                st.text_input("酒店准确门店名称",key="f_confirmed_hotel_name",max_chars=100)
+                st.text_input("酒店详细地址",key="f_confirmed_hotel_address",max_chars=160)
+                st.number_input("每晚全部房间合计（元）",min_value=0.0,max_value=100000.0,step=0.1,key="f_confirmed_hotel_nightly")
+                st.caption(confirmed_stay.NOTICE+" 不填写订单号、住客姓名或预约凭证；仅支持同城完整多日非自驾。")
             st.checkbox("本次自行安排餐食（不推荐餐厅）",key="f_self_arranged_meals",
                         help="显式选择后仅保留午晚餐时间及预算预留，不证实餐食或过敏原安全；目前支持同城全日非自驾行程。")
             if s.get("f_self_arranged_meals"):

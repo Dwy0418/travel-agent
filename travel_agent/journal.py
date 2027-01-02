@@ -33,6 +33,8 @@ def price(item):
     pending = bool(item.get("price_pending") or item.get("draft_price") or basis in ("unknown","未核实","待核实"))
     if pending or n is None:
         return (money(n) + " · 待核实") if n is not None and n > 0 else "待核实"
+    if n > 0 and item.get("user_confirmed_hotel") is True and basis=="user_confirmed":
+        return money(n)+" · 本人确认房费"
     if n > 0 and item.get("reference_budget_cap"):
         return money(n)+" · 预算上限"
     if n > 0:
@@ -319,7 +321,7 @@ def lodging_html(result):
         q=hotel_quality.public(it)
         if q["url"]:links.setdefault(q["url"],text(it.get("name")))
     source_links=" · ".join(f'<a href="{escape(url,quote=True)}" target="_blank" rel="noopener noreferrer">{escape(name)} 来源 ↗</a>' for url,name in links.items())
-    sub="每晚单独查看 · 不代表已完成预订"
+    sub="本人确认本次住宿与房费 · 随风未核订单或库存" if (result.get("constraints") or {}).get("confirmed_hotel") else "每晚单独查看 · 不代表已完成预订"
     if summary["total"]:
         sub+=f" · 门店公开资料可复核 {summary['verified']}/{summary['total']} 晚"
         if summary["recorded"]:sub+=f" · {summary['recorded']} 晚保存原稿来源记录"
@@ -415,9 +417,10 @@ def release_problems(result):
     if c.get("strict_accessibility") or "无障碍" in (c.get("hard") or []):
         from .profile import accessibility_blocker
         problems.append(accessibility_blocker())
-    from . import food_safety,self_meals
+    from . import food_safety,self_meals,confirmed_stay
     if (food_block:=food_safety.blocker(c)):problems.append(food_block)
     problems.extend(self_meals.audit(result))
+    problems.extend(confirmed_stay.audit(result))
     if c.get("days") and len(v["days"])!=int(c["days"]): problems.append("日程天数不完整")
     if v["pending"]: problems.append(f"还有 {v['pending']} 项费用没有可靠金额")
     if v["missing_stays"]: problems.append(f"住宿缺少 {v['missing_stays']} 晚")

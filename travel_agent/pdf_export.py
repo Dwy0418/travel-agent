@@ -830,7 +830,10 @@ def _chapters(pdf,days,photos,seen_links,*,inline=False,adaptive_short=False,cre
 
 
 def _lodging(pdf,v,seen_links=None, *, compact=False):
-    if compact:
+    confirmed=any(i.get("user_confirmed_hotel") is True for d in v["days"] for i in d.get("items") or [])
+    if confirmed:
+        _section(pdf,"02   /   STAYS","已确认住宿","房费由本人确认 · 随风未代订、未查询订单或库存。",compact=True)
+    elif compact:
         _section(pdf,"02   /   STAYS","住宿与入住","参考房费 · 不代表完成预订。",compact=True)
     else:
         _section(pdf,"02   /   STAYS","夜宿之选","每一晚独立列出 · 参考房费与住客卫生评价，不等于完成预订。",compact=True)
@@ -866,6 +869,8 @@ def _lodging(pdf,v,seen_links=None, *, compact=False):
         if q["state"]!="unavailable":detail+=" · "+q["note"]
         total=sum(journal.number(it.get("cost")) or 0 for _,it in stays)
         price=journal.money(total)
+        if all(it.get("user_confirmed_hotel") is True for _,it in stays):
+            detail+=" · 本人确认房费，随风未核订单或库存"
         if any(it.get("reference_budget_cap") for _,it in stays):
             detail+=" · 含远期订房预算上限，非实时房价或房态"
         links=_item_links(first,seen_links)

@@ -5262,6 +5262,10 @@ def _payload_to_state(payload: dict[str, Any]) -> None:
     st.session_state["f_hotel_requirements"] = str(payload.get("hotel_requirements") or "")
     st.session_state["f_flight_reference_only"]=payload.get("flight_reference_only") is True or bool(payload.get("local_self_drive") and payload.get("flight_budget_cap"))
     st.session_state["f_flight_budget_cap"]=float(payload.get("flight_budget_cap") or 0)
+    st.session_state["f_confirmed_hotel"]=payload.get("confirmed_hotel") is True
+    for field in ("confirmed_hotel_name","confirmed_hotel_address"):
+        st.session_state["f_"+field]=str(payload.get(field) or "") if payload.get("confirmed_hotel") is True else ""
+    st.session_state["f_confirmed_hotel_nightly"]=float(payload.get("confirmed_hotel_nightly") or 0) if payload.get("confirmed_hotel") is True else 0.0
     st.session_state["f_self_arranged_meals"]=payload.get("self_arranged_meals") is True
     st.session_state["f_self_meal_budget_pp_day"]=float(payload.get("self_meal_budget_pp_day") or 80)
     for key, value in profile.normalize_needs(payload).items():
@@ -8965,6 +8969,10 @@ def _state_snapshot() -> dict[str, Any]:
         "dietary": st.session_state.get("f_dietary", ""),
         "flight_reference_only": st.session_state.get("f_flight_reference_only") is True,
         "flight_budget_cap": st.session_state.get("f_flight_budget_cap",0),
+        "confirmed_hotel": st.session_state.get("f_confirmed_hotel") is True,
+        "confirmed_hotel_name": st.session_state.get("f_confirmed_hotel_name") if st.session_state.get("f_confirmed_hotel") is True else "",
+        "confirmed_hotel_address": st.session_state.get("f_confirmed_hotel_address") if st.session_state.get("f_confirmed_hotel") is True else "",
+        "confirmed_hotel_nightly": st.session_state.get("f_confirmed_hotel_nightly") if st.session_state.get("f_confirmed_hotel") is True else None,
         "self_arranged_meals": st.session_state.get("f_self_arranged_meals") is True,
         "self_meal_budget_pp_day": st.session_state.get("f_self_meal_budget_pp_day",80),
         "must_do": st.session_state.get("f_must_do", ""),
@@ -9640,7 +9648,12 @@ def _start_plan(request: str, payload: dict[str, Any]) -> bool:
         from travel_agent import accessibility_evidence
         st.session_state["_form_hint"] = accessibility_evidence.blocker(payload)
         return False
-    from travel_agent import food_safety,flight_sources
+    from travel_agent import food_safety,flight_sources,confirmed_stay
+    if confirmed_stay.enabled(payload):
+        if config.draft_only():
+            st.session_state["_form_hint"]="已订住宿需要正式地图核对模式，当前不生成未经定位的草稿。";return False
+        if (stay_issue:=confirmed_stay.scope_issue(agent.build_constraints(dict(payload,request=request)))):
+            st.session_state["_form_hint"]=stay_issue;return False
     if (flight_issue:=flight_sources.reference_issue(payload)):
         st.session_state["_form_hint"]=flight_issue;return False
     if (food_block:=food_safety.blocker(payload)):

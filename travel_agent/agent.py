@@ -478,6 +478,10 @@ def build_constraints(raw: dict[str, Any] | None = None) -> dict[str, Any]:
         "daily_hours": min(10 if local_self_drive else config.DAILY_HOURS, trip_needs["max_daily_hours"])
             if trip_needs["max_daily_hours"] else (10 if local_self_drive else config.DAILY_HOURS),
         "food_per_person_per_day": tools._to_float(raw.get("food_per_person_per_day")),
+        "confirmed_hotel": raw.get("confirmed_hotel") is True,
+        "confirmed_hotel_name": str(raw.get("confirmed_hotel_name") or "").strip() if raw.get("confirmed_hotel") is True else "",
+        "confirmed_hotel_address": str(raw.get("confirmed_hotel_address") or "").strip() if raw.get("confirmed_hotel") is True else "",
+        "confirmed_hotel_nightly": raw.get("confirmed_hotel_nightly") if raw.get("confirmed_hotel") is True else None,
         "self_arranged_meals": raw.get("self_arranged_meals") is True,
         "self_meal_budget_pp_day": tools._to_float(raw.get("self_meal_budget_pp_day")),
         "hotel_per_night": tools._to_float(raw.get("hotel_per_night")),
@@ -858,7 +862,10 @@ class TravelAgent:
     def _poi_candidates(self) -> list[tuple[str, dict[str, Any]]]:
         """收集本次运行 search_poi 查到的全部真实地点（带来源关键词），供代码兜底换点用。"""
         out: list[tuple[str, dict[str, Any]]] = []
-        seen: set[tuple[str, str]] = set()
+        seen: set[tuple[str, str]] = set()
+        if fixed:=self.state.get("confirmed_hotel_poi"):
+            out.append(("酒店",fixed))
+            seen.add(("酒店",str(fixed["name"])))
         for key, result in list((self.state.get("tool_results_cache") or {}).items()):
             if not str(key).startswith("search_poi:") or not isinstance(result, dict) or not result.get("success"):
                 continue
@@ -1250,7 +1257,15 @@ class TravelAgent:
                 if kind not in pools:
                     continue
                 name = str(item.get("name") or "").strip()
-                pool = pools[kind]
+                pool = pools[kind]
+                if kind=="hotel" and c.get("confirmed_hotel"):
+                    fixed=self.state.get("confirmed_hotel_poi")
+                    if not fixed:raise AgentError("已订酒店未完成地图门店核对。")
+                    if (item.get("locked") or item.get("reserved")) and name and name!=fixed["name"]:
+                        raise AgentError("既有固定酒店与本人确认的已订酒店冲突，不擅自替换。")
+                    pool=[fixed]
+                    name=fixed["name"]
+                    item.update(name=name,locked=True)
                 if self.publication and kind=="hotel" and not validator.required_place(item,c) and (quality_req:=hotel_quality.requirements(c)):
                     from . import roadtrip_sources
                     pool=[p for p in pool if hotel_quality.satisfies(roadtrip_sources.match(p),quality_req)]
@@ -1323,7 +1338,7 @@ class TravelAgent:
                 if self.publication and kind=="hotel" and match:
                     from . import publication_inventory
                     already_quoted=(day.get("date") or c.get("start_date")) in (self.state.get("publication_hotel_rates") or {}).get(publication_inventory.key(match),{})
-                if kind == "hotel" and match and not already_quoted and (self.publication or not match.get("hotel_key")) and (self.publication or not c.get("hotel_requirements")) and not validator.required_place(item, c):
+                if kind == "hotel" and match and not c.get("confirmed_hotel") and not already_quoted and (self.publication or not match.get("hotel_key")) and (self.publication or not c.get("hotel_requirements")) and not validator.required_place(item, c):
                     # 已核实酒店目录中的同区附近酒店报价可作为替代；原店无价不能套用别家价格。
                     quote_constraints = dict(c, start_date=day.get("date") or c.get("start_date"))
                     quoted = pricing.compare_hotels(pool, match, quote_constraints, self.state.setdefault("price_cache", {}))
@@ -1381,7 +1396,7 @@ class TravelAgent:
                         located = [p for p in candidates if p.get("address") and p.get("address") not in (c["city"],p.get("query_city"))]
                         if located:
                             candidates = located
-                    if kind == "hotel" and not c.get("hotel_requirements") and c.get("hotel_style") in (None, "", "交通方便", "省钱实用"):
+                    if kind == "hotel" and not c.get("confirmed_hotel") and not c.get("hotel_requirements") and c.get("hotel_style") in (None, "", "交通方便", "省钱实用"):
                         match = pricing.compare_hotels(candidates, ref, dict(c, start_date=day.get("date") or c.get("start_date")), self.state.setdefault("price_cache", {}))
                     if not match:
                         match = min(candidates, key=rank)
@@ -1399,7 +1414,9 @@ class TravelAgent:
                                     cost_basis="confirmed" if match.get("cost") else "unknown", needs_booking=False)
                     continue
                 if kind == "hotel":
-                    hotel = match
+                    hotel = match
+                    if c.get("confirmed_hotel"):
+                        item.update(confirmed_stay_map_provider=match.get("confirmed_stay_map_provider"),locked=True)
                 if changed or not _item_cost(item):
                     item["cost"] = 0
                     item["note"] = "办理入住" if kind == "hotel" else ("午餐" if validator.parse_hm(item["start"]) < 960 else "晚餐")
@@ -2338,7 +2355,7 @@ class TravelAgent:
                 )
             )
         requires_stays = int(c["days"]) > 1
-        keywords = [(kw,n) for kw,n in self.PREFETCH_KEYWORDS if requires_stays or kw != "酒店"]
+        keywords = [(kw,n) for kw,n in self.PREFETCH_KEYWORDS if (requires_stays and not c.get("confirmed_hotel")) or kw != "酒店"]
         keywords.append(("博物馆", 8))
         # 点名景点和跨城目的地优先检索，独立城市的候选不能沿用主城市中心坐标。
         targets = c.get("visit_targets") or []
@@ -2460,7 +2477,7 @@ class TravelAgent:
                         pois[f"{city}·{p['name']}·美食"]=result.get("pois") or []
                         self.state["tool_call_count"]=self.state.get("tool_call_count",0)+1
                         self._trace(f"已按{p['name']}的实际坐标补查周边 {len(result.get('pois') or [])} 家餐厅","prepare")
-        if (c["days"] > 1 and c.get("lng") is not None and c.get("lat") is not None
+        if (c["days"] > 1 and not c.get("confirmed_hotel") and c.get("lng") is not None and c.get("lat") is not None
                 and any(r.get("map_provider") for r in self.state["tool_results_cache"].values())):
             existing = pois.get("酒店", [])
             extra = hotels.catalog(c["city"], (c["lng"], c["lat"]), existing)
@@ -2603,7 +2620,7 @@ class TravelAgent:
                             from . import publication_inventory
                             hint=publication_inventory.quote_label(poi,self.state["publication_hotel_rates"])
                             if not hint:continue
-                            hint=("每晚全团参考预算（远期无订单报价时是上限而非实际房价）：" if c.get("local_self_drive") else "已查每晚全团参考价：")+hint
+                            hint=("本人确认每晚全团房费（非供应商报价或库存）：" if c.get("confirmed_hotel") else "每晚全团参考预算（远期无订单报价时是上限而非实际房价）：" if c.get("local_self_drive") else "已查每晚全团参考价：")+hint
                             if poi.get("hotel_quality_note"):
                                 hint+=" | "+poi["hotel_quality_note"]
                         if keyword == "美食" and (poi.get("menu") or poi.get("website")):
@@ -2624,7 +2641,7 @@ class TravelAgent:
                     if c.get("local_self_drive"):
                         lines.append("自驾环线必须顺路过夜离开上一个片区，优先选择上面有开业年份和卫生评分证据的旅宿；远期无实时报价时仅用明确的住宿预算上限，不假称有房。")
                     else:
-                        lines.append("只允许使用上述实际列出对应日期房价的酒店；如果某个片区没有已查房价酒店，安排当天往返已查价住宿城市，不能在该片区过夜。")
+                        lines.append("已确认住宿每晚都固定同一地图门店，费用由本人确认，不声称供应商库存或订单状态。" if c.get("confirmed_hotel") else "只允许使用上述实际列出对应日期房价的酒店；如果某个片区没有已查房价酒店，安排当天往返已查价住宿城市，不能在该片区过夜。")
                     lines.append(f"往返大交通预留 ¥{self._longhaul_budget(c):.0f}，当地住宿、餐食、门票、点间交通总预算仅 ¥{max(0,c['budget']-self._longhaul_budget(c)):.0f}。优先匹配用户交通及住宿品质要求，并控制预算。")
         return "\n".join(lines)
 
@@ -2641,7 +2658,9 @@ class TravelAgent:
             # Stop early rather than let the model assert unsupported accessibility or spend retry tokens.
             from . import accessibility_evidence
             raise AgentError(accessibility_evidence.blocker(c))
-        from . import food_safety,self_meals
+        from . import food_safety,self_meals,confirmed_stay
+        if confirmed_stay.enabled(c) and not self.publication:raise AgentError("已订住宿仅支持正式行程模式。")
+        if (stay_block:=confirmed_stay.scope_issue(c)):raise AgentError(stay_block)
         if (scope_block:=self_meals.scope_issue(c)):raise AgentError(scope_block)
         if (food_block:=food_safety.blocker(c)):raise AgentError(food_block)
         if self.publication and (day_issue:=date_issue(c)):raise AgentError(day_issue)
@@ -2680,7 +2699,17 @@ class TravelAgent:
             "constraint",
         )
         self._seed_city(c)
-        self._prefetch(c)
+        self._prefetch(c)
+        if confirmed_stay.enabled(c):
+            result=tools.search_poi(c["city"],c["confirmed_hotel_name"],6,exact_search=True)
+            poi=confirmed_stay.choose(result.get("pois") or [],c) if result.get("success") else None
+            if not poi or result.get("map_provider") not in ("amap","tencent","geoapify","osm"):
+                raise AgentError("未能在地图精确定位本次已订酒店，请核对门店名及详细地址；不替换或虚构住宿。")
+            poi=dict(poi,confirmed_stay_map_provider=result["map_provider"])
+            self.state["confirmed_hotel_poi"]=poi
+            self.state["prefetch"]["pois"]["酒店"]=[poi]
+            self.state["tool_results_cache"]["search_poi:"+json.dumps({"city":c["city"],"keyword":"酒店","source":"confirmed_stay"},ensure_ascii=False,sort_keys=True)]={"success":True,"pois":[poi],"map_provider":result["map_provider"]}
+            self._remember_places({"success":True,"pois":[poi]})
         pools = (self.state.get("prefetch") or {}).get("pois", {})
         if not any(items for keyword, items in pools.items() if keyword not in ("美食", "酒店")):
             raise AgentError("地图暂时没有返回可核实的景点，请稍后重试，避免生成未经核实的行程。")
@@ -2697,7 +2726,13 @@ class TravelAgent:
         from . import active_schedule
         if self.publication and not c.get("edit_day") and "publication_hotel_rates" not in self.state:
             from . import publication_inventory
-            if int(c["days"]) > 1:
+            if c.get("confirmed_hotel"):
+                from . import confirmed_stay
+                poi=self.state.get("confirmed_hotel_poi")
+                if not poi:raise AgentError("已订住宿未完成地图核对。")
+                rates={publication_inventory.key(poi):{when:confirmed_stay.amount(c) for when in confirmed_stay.nights(c)}}
+                self._trace("住宿金额由本人确认；地图核对指定门店，不查询供应商房量或代订","prepare")
+            elif int(c["days"]) > 1:
                 restored=publication_inventory.ensure_primary_catalog(self,c)
                 if restored:self._trace(f"主目的地住宿候选补查成功，恢复 {restored} 家真实酒店目录","prepare")
                 mapped=publication_inventory.localize_hotels(self,c)
@@ -2715,7 +2750,7 @@ class TravelAgent:
                 rates={}
                 self._trace("一日行程无过夜住宿：不等待酒店目录、门店匹配或房价服务","prepare")
             self.state["publication_hotel_rates"]=rates
-            if int(c["days"]) > 1:
+            if int(c["days"]) > 1 and not c.get("confirmed_hotel"):
                 self._trace(f"已按每晚入住日期查实 {sum(map(len,rates.values()))} 笔酒店参考报价，仅用有来源参考金额的地点","prepare")
             self._trace("正在验证景点与住宿实景；自主餐食不查询餐厅" if c.get("self_arranged_meals") else "正在并行验证餐厅参考价与各地点真实高清图","prepare")
             photos,food_rates=publication_inventory.venue_inventory(self,c,rates)

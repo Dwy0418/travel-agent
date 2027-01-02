@@ -242,6 +242,20 @@ def apply(itinerary, constraints, candidates, cache=None):
                             date.fromisoformat(constraints["start_date"]) + timedelta(days=index))
             except (KeyError, ValueError, TypeError, OverflowError):
                 pass
+        if kind=="hotel" and constraints.get("confirmed_hotel"):
+            from . import confirmed_stay
+            poi=next((p for _,p in candidates if p.get("name")==name and p.get("lng")==item.get("lng") and p.get("lat")==item.get("lat") and p.get("confirmed_stay_map_provider") and confirmed_stay.matches(p,constraints)),{})
+            proof=poi.get("confirmed_stay_map_provider")
+            value=confirmed_stay.price(item,constraints,check_in)
+            for field in ("price_url","booking_url","booking_note","unit_price","price_quantity","price_currency"):
+                item.pop(field,None)
+            valid=proof in ("amap","tencent","geoapify","osm") and value is not None
+            item.update(cost=value if valid else None,cost_basis="user_confirmed" if valid else "unknown",
+                        price_pending=not valid,priced_by_agent=True,budget_item="hotel",
+                        user_confirmed_hotel=valid,confirmed_stay_map_provider=proof,locked=True,
+                        price_note=confirmed_stay.NOTICE if valid else "已订住宿与确认日期/门店不匹配",
+                        note=confirmed_stay.NOTICE if valid else "已订住宿与确认日期/门店不匹配")
+            continue
         quote_city = poi.get("query_city") or item.get("query_city") or city
         key = (quote_city, kind, name, item.get("lng"), item.get("lat"), poi.get("hotel_key"), check_in, people, rooms)
         clean = {k: item.get(k) for k in ("name", "lng", "lat")}
